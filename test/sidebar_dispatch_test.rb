@@ -23,11 +23,25 @@ module Switchboard
 
     # --- rows ---------------------------------------------------------------------
 
-    def test_a_build_git_does_not_list_yet_shows_first_in_its_project
+    def test_a_build_git_does_not_list_yet_shows_last_in_its_project
       record(path: "/wt/quiet-otter")
       sb = hydrated([proj("app"), ws("alpha"), ws("beta"), proj("other"), ws("x", project: "other")])
-      assert_equal %w[quiet-otter alpha beta], rows_of(sb).select { |n| n.project == "app" && n.kind == "ws" }.map(&:name)
+      assert_equal %w[alpha beta quiet-otter], rows_of(sb).select { |n| n.project == "app" && n.kind == "ws" }.map(&:name)
       assert rows_of(sb).find { |n| n.name == "quiet-otter" }.creation
+    end
+
+    # Value: protects=several builds in the last project land at its bottom, oldest first;
+    # fails_when=inject_creations drops the created_at sort or misplaces rows when no project
+    # follows; why_new=the test above has one record and a following project; seam=none;
+    # no_claim=real worktree creation (records only)
+    def test_several_builds_in_the_last_project_land_at_its_bottom_oldest_first
+      Creation.create(project: "app", name: "late-otter", path: "/wt/late-otter", task: "t", now: Time.at(2000))
+      Creation.create(project: "app", name: "early-otter", path: "/wt/early-otter", task: "t", now: Time.at(1000))
+      sb = sidebar(nodes: [proj("other"), ws("x", project: "other"), proj("app"), ws("alpha"), ws("beta")])
+      sb.send(:inject_creations, Creation.all.reverse)
+      sb.send(:recompute_rows)
+      assert_equal %w[x alpha beta early-otter late-otter], rows_of(sb).select { |n| n.kind == "ws" }.map(&:name)
+      assert_equal "app", rows_of(sb).last.project
     end
 
     def test_a_listed_worktree_uses_its_real_row_not_a_synthetic_one

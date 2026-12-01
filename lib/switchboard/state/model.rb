@@ -5,7 +5,8 @@ module Switchboard
   # (git truth). Its folder never moves; what it's CALLED is the stored name for its
   # realpath (Names), else the folder name. Anything shown, matched or typed uses
   # display_name; folder_name is only for paths on disk (test/name_folder_guard_test.rb).
-  # `rank` orders it in its project, highest first (Order); nil on the main checkout.
+  # `rank` orders it in its project, lowest first (Order); nil on the main checkout, or when
+  # git's creation time is unreadable (sorted last; a J/K move renumbers it).
   Worktree = Struct.new(:project, :path, :branch, :dirty, :pr, :base, :primary, :rank, keyword_init: true) do
     def folder_name
       File.basename(path)
@@ -106,16 +107,17 @@ module Switchboard
       head + ranked(rest)
     end
 
-    # Newest first (Order), ties by realpath so every sidebar agrees. real_or_self, never
+    # Oldest first, so a new workspace lands at the bottom (Order); an unknown time sinks
+    # below it, out of the way. Ties by realpath so every sidebar agrees. real_or_self, never
     # real_or_nil: a pruned worktree has no realpath, and nil can't compare with a String.
     def ranked(trees)
       ranks = order_ranks
       keyed = trees.map do |t|
         real = Paths.real_or_self(t.path)
-        t.rank = ranks[real] || Git.created_at(t.path) || 0.0
+        t.rank = ranks[real] || Git.created_at(t.path)
         [t, real]
       end
-      keyed.sort_by { |t, real| [-t.rank, real] }.map(&:first)
+      keyed.sort_by { |t, real| [t.rank ? 0 : 1, t.rank || 0.0, real] }.map(&:first)
     rescue StandardError
       trees
     end

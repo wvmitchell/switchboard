@@ -172,10 +172,11 @@ so `search_key` ignores them. Once the search is committed they resize as usual.
 
 ## Workspace and project order
 
-Within a project, workspaces are listed newest first, and `J`/`K` move the highlighted
-workspace (or project header) down or up, taking a count like `j`/`k`.
+Within a project, workspaces are listed oldest first, so a new one lands at the bottom, and
+`J`/`K` move the highlighted workspace (or project header) down or up, taking a count like
+`j`/`k`.
 
-### Newest first, by when git made the worktree
+### Oldest first, by when git made the worktree
 
 A workspace's folder keeps the placeholder name it was born with, so sorting by name would
 sort by something you can't see. Instead each workspace has a rank, and the default rank is
@@ -183,11 +184,13 @@ the moment git created the worktree: the birth time of its admin folder
 (`.git/worktrees/<id>`), or, where the filesystem has no birth time, the time of the
 `commondir` file git writes there once. `Git.created_at` reads it with a file read and a
 stat rather than a git call, because every rebuild and every hook command builds this
-order. A workspace dispatched with `n` shows on top from the moment you press ↵, and stays
-there when git starts listing it.
+order. A workspace dispatched with `n` shows at the bottom from the moment you press ↵, and
+stays there when git starts listing it.
 
 A copy or restore that resets file times (`cp -R`, some backup tools) gives every
 workspace the same rank, and the order falls back to A–Z by folder until you move some.
+A workspace whose creation time can't be read at all (its folder was deleted outside
+switchboard) sorts last in its project, out of the way, until a `J`/`K` move next to it gives it a rank.
 
 ### A move is one file, written once
 
@@ -196,8 +199,8 @@ workspace the same rank, and the order falls back to A–Z by folder until you m
 and rank (`SWITCHBOARD_ORDER_DIR`). One keypress is one atomic write, so two sidebars never
 read-modify-write a shared list, and delete clears the file like any other per-workspace
 store. A moved workspace keeps its rank over its creation time; a workspace created later
-still lands above it. When repeated moves use up the room between two ranks, the move first
-respaces the whole project above its highest rank, top to bottom, so a failure halfway
+still lands below it. When repeated moves use up the room between two ranks, the move first
+respaces the whole project above its highest rank, bottom to top, so a failure halfway
 leaves the visible order as it was. A rank whose folder has gone missing is kept for 30
 days, in case the folder is on a volume that's only unmounted.
 
@@ -212,7 +215,7 @@ once, and a background reload keeps each sidebar's highlight on the row it was o
 that fails says so on the tmux status line, naming the folder and the reason.
 
 To try it, highlight the second workspace in a project and press `K`; `J` puts it back. To
-go back to plain newest-first, delete the files in the order folder (by default
+go back to plain oldest-first, delete the files in the order folder (by default
 `~/.local/state/switchboard/order`) and the `project_order` file beside it, then run
 `switchboard reload-sidebars`. Both are view preferences and safe to delete.
 

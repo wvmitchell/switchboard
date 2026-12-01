@@ -5,8 +5,8 @@ require_relative "../support/paths"
 
 module Switchboard
   # Where a workspace you moved with J/K sits in its project. Rows sort by a rank,
-  # highest first: by default the time git created the worktree (Git.created_at), so the
-  # newest is on top. A move writes the moved workspace's own rank here, between its new
+  # lowest first: by default the time git created the worktree (Git.created_at), so the
+  # newest is at the bottom. A move writes the moved workspace's own rank here, between its new
   # neighbours, so one keypress is one atomic write and two sidebars never
   # read-modify-write a shared list. Unmoved workspaces have no entry.
   #
