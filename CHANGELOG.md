@@ -10,6 +10,19 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.85.0] — New workspaces appear at the bottom of their project (2026-12-01)
+
+### Changed
+- Workspaces in each project are now listed oldest first, so a new one lands at the bottom
+  of its project instead of the top. A workspace you dispatch with `n` shows its `◌` row at
+  the bottom from the moment you press `↵`, and stays there once git lists it. `J`/`K`
+  work as before, and a workspace created after you move one still lands below it.
+- A workspace whose creation time can't be read, such as a worktree whose folder was
+  deleted outside switchboard, sorts last in its project.
+- An order you set earlier with `J`/`K` now shows mirrored, once: a workspace you moved to
+  the top sits near the bottom. Move it again, or delete the files in the order folder to
+  go back to plain oldest-first.
+
 ## [0.84.0] — Click a sidebar row to pick it, click again to open it (2026-11-22)
 
 ### Added
