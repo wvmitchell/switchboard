@@ -232,9 +232,9 @@ module Switchboard
         node.kind == "proj" ? move_project(node.project, delta) : move_workspace(node, delta)
       end
 
-      # Ranks sort highest first. The moved workspace gets a rank between its new
+      # Ranks sort lowest first. The moved workspace gets a rank between its new
       # neighbours: one write. Only real rows count: a ◌ row git doesn't list yet stays
-      # pinned on top, and a row being deleted is passed over.
+      # pinned at the bottom, and a row being deleted is passed over.
       def move_workspace(node, delta)
         all = @nodes.select { |n| n.kind == "ws" && n.project == node.project && !n.creation }
         rows = all.reject { |n| @pending_delete.include?(n.path) }
@@ -260,13 +260,13 @@ module Switchboard
         Tmux.broadcast_warm(except: ENV["TMUX_PANE"]) # every other sidebar shows the new order now
       end
 
-      # A rank strictly between the row above (higher) and the one below, or past the end;
+      # A rank strictly between the row above (lower) and the one below, or past the end;
       # nil when the gap is used up (or a neighbour's rank is unusable), so the caller renumbers.
       def slot_rank(ranks, above, below)
-        hi = above && ranks[above]
-        lo = below && ranks[below]
-        rank = if above.nil? then lo + Order::STEP
-               elsif below.nil? then hi - Order::STEP
+        lo = above && ranks[above]
+        hi = below && ranks[below]
+        rank = if above.nil? then hi - Order::STEP
+               elsif below.nil? then lo + Order::STEP
                else (hi + lo) / 2.0
                end
         rank if Order.usable?(rank) && (hi.nil? || rank < hi) && (lo.nil? || rank > lo)
@@ -275,12 +275,12 @@ module Switchboard
       end
 
       # Respace every real workspace in the project above its highest rank, keeping their
-      # order, written top-down: after each write the rewritten ones still sit above the
+      # order, written bottom-up: after each write the rewritten ones still sit below the
       # rest in order, so a failure part-way shuffles nothing. Updates `ranks` in place.
       def renumber(all, ranks)
         top = all.map { |n| ranks[n.path] || 0.0 }.max || 0.0
-        all.each_with_index do |n, k|
-          rank = top + (all.size - k) * Order::STEP
+        all.each_with_index.reverse_each do |n, k|
+          rank = top + (k + 1) * Order::STEP
           if (why = Order.set(n.path, rank))
             order_unsaved(Order.state_dir, why)
             return false

@@ -3,7 +3,7 @@
 require_relative "support/sidebar_case"
 
 module Switchboard
-  # Workspace and project order: newest first by default, J/K to move, every sidebar
+  # Workspace and project order: oldest first (new at the bottom) by default, J/K to move, every sidebar
   # agreeing. Real repos and worktrees; creation times are stubbed so the order under
   # test never depends on how fast the fixture ran.
   class WorkspaceOrderTest < SidebarCase
@@ -52,15 +52,32 @@ module Switchboard
 
     # --- default order --------------------------------------------------------------
 
-    # Value: protects=newest on top whatever the folder name; fails_when=the Model keeps
+    # Value: protects=newest at the bottom whatever the folder name; fails_when=the Model keeps
     # git's path order; why_new=new default; seam=none; no_claim=real birthtimes (stubbed)
-    def test_workspaces_are_newest_first_whatever_their_names
-      with_times { assert_equal %w[beta gamma delta alpha], ws_names(built) }
+    def test_workspaces_are_oldest_first_whatever_their_names
+      with_times { assert_equal %w[alpha delta gamma beta], ws_names(built) }
     end
 
     def test_an_unknown_creation_time_sorts_last
       @times["beta"] = nil
-      with_times { assert_equal %w[gamma delta alpha beta], ws_names(built) }
+      with_times { assert_equal %w[alpha delta gamma beta], ws_names(built) }
+    end
+
+    # Value: protects=J/K past a row with no creation time still lands where pressed;
+    # fails_when=slot_rank treats the missing rank as 0 or the move skips renumber;
+    # why_new=an unknown rank is nil, not 0.0, since rows went oldest first; seam=none
+    def test_a_move_past_an_unknown_creation_time_lands
+      @times["beta"] = nil
+      with_times do
+        sb = built
+        on(sb, "gamma")
+        _, notes = press(sb, 1)
+        assert_empty notes
+        assert_equal %w[alpha delta beta gamma], ws_names(sb)
+        on(sb, "beta")
+        press(sb, -1)
+        assert_equal %w[alpha beta delta gamma], ws_names(built)
+      end
     end
 
     # Value: protects=the main checkout stays first when its config path is spelled
@@ -78,7 +95,7 @@ module Switchboard
     def test_a_pruned_worktree_neither_crashes_nor_misorders
       FileUtils.rm_rf(path("wt", "gamma"))
       names = with_times { Model.new(Config.new, with_dirty: false).projects.first.worktrees.map { |w| File.basename(w.path) } }
-      assert_equal %w[app beta gamma delta alpha], names
+      assert_equal %w[app alpha delta gamma beta], names
     end
 
     def test_the_stored_order_is_read_once_per_model
@@ -100,23 +117,23 @@ module Switchboard
     def test_k_moves_a_workspace_up_and_the_cursor_follows
       with_times do
         sb = built
-        on(sb, "delta")
+        on(sb, "gamma")
         bcast, notes = press(sb, -1)
-        assert_equal %w[beta delta gamma alpha], ws_names(sb)
-        assert_equal "delta", current_node(sb).name
+        assert_equal %w[alpha gamma delta beta], ws_names(sb)
+        assert_equal "gamma", current_node(sb).name
         assert_equal 1, bcast
         assert_empty notes
-        assert_equal %w[beta delta gamma alpha], ws_names(built), "a fresh sidebar reads the same order"
+        assert_equal %w[alpha gamma delta beta], ws_names(built), "a fresh sidebar reads the same order"
       end
     end
 
     def test_j_moves_down_and_a_count_clamps_at_the_end
       with_times do
         sb = built
-        on(sb, "beta")
+        on(sb, "alpha")
         press(sb, 9)
-        assert_equal %w[gamma delta alpha beta], ws_names(sb)
-        assert_equal "beta", current_node(sb).name
+        assert_equal %w[delta gamma beta alpha], ws_names(sb)
+        assert_equal "alpha", current_node(sb).name
       end
     end
 
@@ -125,7 +142,7 @@ module Switchboard
     def test_a_press_at_the_end_does_nothing
       with_times do
         sb = built
-        on(sb, "beta")
+        on(sb, "alpha")
         assert_equal [0, []], press(sb, -1)
         assert_empty order_entries
       end
@@ -137,23 +154,23 @@ module Switchboard
         sb = built
         sb.instance_variable_set(:@cursor, rows_of(sb).index { |n| n.kind == "br" && n.path.end_with?("gamma") })
         press(sb, -1)
-        assert_equal %w[gamma beta delta alpha], ws_names(sb)
+        assert_equal %w[alpha gamma delta beta], ws_names(sb)
         assert_equal ["ws", "gamma"], [current_node(sb).kind, current_node(sb).name]
       end
     end
 
-    # Value: protects=a row git doesn't list yet stays pinned on top; fails_when=eligibility
+    # Value: protects=a row git doesn't list yet stays pinned at the bottom; fails_when=eligibility
     # ignores node.creation; why_new=new action; seam=none
     def test_a_workspace_that_does_not_exist_yet_does_not_move_and_nothing_passes_it
       Creation.create(project: "app", name: "quiet-otter", path: path("wt", "quiet-otter"), task: "t")
       with_times do
         sb = built
-        assert_equal %w[quiet-otter beta gamma delta alpha], ws_names(sb)
+        assert_equal %w[alpha delta gamma beta quiet-otter], ws_names(sb)
         on(sb, "quiet-otter")
-        assert_equal [0, []], press(sb, 1)
-        on(sb, "beta")
         assert_equal [0, []], press(sb, -1)
-        assert_equal %w[quiet-otter beta gamma delta alpha], ws_names(sb)
+        on(sb, "beta")
+        assert_equal [0, []], press(sb, 1)
+        assert_equal %w[alpha delta gamma beta quiet-otter], ws_names(sb)
       end
     end
 
@@ -163,8 +180,8 @@ module Switchboard
       with_times do
         sb = built
         on(sb, "alpha")
-        press(sb, -1)
-        assert_equal %w[beta gamma alpha delta], ws_names(sb)
+        press(sb, 1)
+        assert_equal %w[delta alpha gamma beta], ws_names(sb)
       end
     end
 
@@ -173,7 +190,7 @@ module Switchboard
     def test_a_failed_save_says_where_and_why_and_changes_nothing
       with_times do
         sb = built
-        on(sb, "delta")
+        on(sb, "gamma")
         stub_method(Order, :set, ->(*) { "Permission denied" }) do
           bcast, notes = press(sb, -1)
           assert_equal 0, bcast
@@ -181,7 +198,7 @@ module Switchboard
           assert_includes notes.first, Order.state_dir
           assert_includes notes.first, "Permission denied"
         end
-        assert_equal %w[beta gamma delta alpha], ws_names(built)
+        assert_equal %w[alpha delta gamma beta], ws_names(built)
       end
     end
 
@@ -200,15 +217,15 @@ module Switchboard
       with_times do
         sb = built
         on(sb, "alpha")
-        _, notes = press(sb, -1) # delta is hidden: one row up is the used-up gap
+        _, notes = press(sb, 1) # delta is hidden: one row down is the used-up gap
         assert_empty notes
-        assert_equal %w[beta alpha gamma], ws_names(sb)
+        assert_equal %w[gamma alpha beta], ws_names(sb)
         assert_equal 4, Order.ranks.size, "the hidden row is renumbered too"
       end
     end
 
     # Value: protects=a renumber that fails part-way reorders nothing; fails_when=ranks are
-    # written bottom-up or below the old top; why_new=new algorithm; seam=none
+    # written top-down or below the old top; why_new=new algorithm; seam=none
     def test_a_renumber_that_fails_part_way_leaves_the_order_as_it_was
       adjacent_ranks
       real = Order.method(:set)
@@ -219,10 +236,10 @@ module Switchboard
           on(sb, "alpha")
           calls = 0
           stub_method(Order, :set, ->(*args) { (calls += 1) == k ? "No space left on device" : real.call(*args) }) do
-            _, notes = press(sb, -2)
+            _, notes = press(sb, 2)
             assert_equal 1, notes.size, "write #{k}"
           end
-          assert_equal %w[beta gamma delta alpha], ws_names(built), "write #{k} failed"
+          assert_equal %w[alpha delta gamma beta], ws_names(built), "write #{k} failed"
         end
       end
     end
@@ -269,7 +286,7 @@ module Switchboard
         sb.define_singleton_method(:reload) { |**| rebuild }
         Order.set(path("wt", "alpha"), 1000.0)
         sb.send(:reload_in_place)
-        assert_equal %w[alpha beta gamma delta], ws_names(sb)
+        assert_equal %w[delta gamma beta alpha], ws_names(sb)
         assert_equal "gamma", current_node(sb).name
       end
     end
