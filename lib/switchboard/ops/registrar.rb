@@ -15,10 +15,16 @@ module Switchboard
     # repo's directory leaf unless one is given. Returns [entry, nil] on success
     # or [nil, error_message].
     def register(config, path, name: nil, base: nil)
+      # Before git: a folder project inside some repo would otherwise register that repo.
+      if FolderMarkers.project?(File.expand_path(path.to_s))
+        return [nil, "#{path} is a folder project, which needs a newer switchboard; run `switchboard upgrade`"]
+      end
+
       repo = Git.toplevel(File.expand_path(path.to_s))
       return [nil, "not a git repo: #{path}"] unless repo
 
       name ||= File.basename(repo)
+      return [nil, "invalid name (can't start with -): #{name}"] if name.start_with?("-")
       return [nil, "name taken: #{name}"] if config.project(name)
 
       # Pick the base ref new worktrees branch from. Prefer an explicit base
@@ -71,7 +77,7 @@ module Switchboard
     def create(config, name, base: nil)
       name = name.to_s.strip
       return [nil, "name required"] if name.empty?
-      return [nil, "invalid name (letters, digits, . _ - only)"] unless name.match?(/\A[\w.-]+\z/) && !name.start_with?(".")
+      return [nil, "invalid name (letters, digits, . _ - only)"] unless name.match?(/\A[\w.-]+\z/) && !name.start_with?(".", "-")
       return [nil, "name taken: #{name}"] if config.project(name)
 
       root = config.projects_root

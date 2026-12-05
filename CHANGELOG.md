@@ -10,6 +10,18 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.86.1] — Ready for folder projects (2026-12-05)
+
+### Changed
+- Groundwork for folder projects, projects with no git behind them that a coming release
+  adds. This release can't create one, but it recognizes one and leaves it alone: it lists
+  no workspaces for it, never prunes its sessions, never calls its folders strays or their
+  state leftovers, and leaves its delete receipts for the newer release to finish. A
+  folder project inside some other git repo is never mistaken for that repo.
+- `switchboard create --folder` (either position) and `switchboard add` on a folder project
+  refuse and point at `switchboard upgrade`, instead of registering a git project. A
+  project name can no longer start with `-`, so an option is never read as a name.
+
 ## [0.86.0] — Restart out-of-date Claude sessions in one command (2026-12-05)
 
 ### Added

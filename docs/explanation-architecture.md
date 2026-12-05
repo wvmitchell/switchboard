@@ -73,6 +73,23 @@ replacing it. Around that:
   write run under a lock on the cache file, and the branch lists are read inside it, so a
   refresh that fetched before a delete can't write the deleted branch's badge back.
 
+### Folder projects are left alone
+
+A coming release adds folder projects: projects with no git behind them, whose sessions
+are plain subfolders. A folder project's own folder holds a `.switchboard-project` marker
+file, and each of its sessions holds a `.switchboard-session` marker.
+
+This release can't create one, but it recognizes the marker and leaves the project alone:
+it lists no workspaces for it, never prunes its sessions or calls their state orphaned,
+never treats its folders as strays, and leaves its delete receipts for newer code. That
+matters because a folder project can sit inside some git repo (a home directory that's a
+dotfiles repo puts the default worktree root inside one), and asking git about it would
+list that repo's worktrees as the project's own. `switchboard create --folder` and
+`switchboard add` on a marked folder refuse and point at `switchboard upgrade`.
+
+The markers are a cross-version contract: their names and meaning never change, so code
+from any release can tell what it's looking at.
+
 ## One data model, one front-end
 
 ```
