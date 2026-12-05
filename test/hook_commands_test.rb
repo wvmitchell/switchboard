@@ -306,6 +306,19 @@ module Switchboard
       assert_empty Dir.children(Monitoring.owner_dir), "a clear drops the owner too"
     end
 
+# Value: protects=the owner store sits beside the markers, so the marker GC and its readers
+# never see it; fails_when=owner files land in the marker dir (live_paths would read one as a
+# marker) or the GC removes them; why_new=new store; seam=none; no_claim=prune (leftovers_test)
+def test_the_marker_gc_leaves_the_owner_store_alone
+  wt = monitoring_wt
+  Monitoring.mark(wt.path, ttl: 1)
+  Monitoring.own(wt.path, { pid: 1, proc_start: "x" })
+  refute_equal Monitoring.state_dir, Monitoring.owner_dir
+  Monitoring.live_paths(Time.now + 60) # the marker is stale and GC'd
+  assert_empty Dir.children(Monitoring.state_dir)
+  assert_equal 1, Dir.children(Monitoring.owner_dir).size
+end
+
     def test_monitoring_on_outside_claude_records_no_owner
       wt = monitoring_wt
       Monitoring.own(wt.path, { pid: 1, proc_start: "x" })

@@ -321,6 +321,25 @@ end
       end
     end
 
+    # Value: protects=a /restart we couldn't take back out of a prompt is announced, so
+    # Enter isn't pressed on it with someone's own words around it; fails_when=warn_leftover
+    # needs the command plus a trailing space (a bare /restart has none) and stays silent
+    # when words precede it; why_new=session_name_test covers only `/rename x`, the argument
+    # form; seam=none; no_claim=the notice's wording beyond naming the command
+    def test_a_restart_stuck_in_the_prompt_is_announced
+      fake = FakePane.new
+      fake.define_singleton_method(:type) { |text| (@box = "hi #{@box}#{text}") && true } # their words land first
+      notices = []
+      with_pane(fake) do
+        stub_method(Tmux, :notify_everyone, ->(msg, **) { notices << msg }) do
+          assert_equal :failed_send, Restart::Claude.restart(entry)
+        end
+      end
+      refute fake.entered?
+      assert_equal "hi /restart", fake.box, "never touched: it isn't only ours"
+      assert_equal ["switchboard: '/restart' is still in a Claude prompt; clear it before you send"], notices
+    end
+
     # --- Outcomes ---
 
     def test_an_outcome_holds_until_the_session_catches_up_or_goes
@@ -362,6 +381,20 @@ end
       assert_empty Restart::Outcome.all
     ensure
       ENV.delete("SWITCHBOARD_SANDBOX")
+    end
+
+    # Value: protects=only known kinds are kept and read back; fails_when=a typo'd kind is
+    # written (doctor would print a KeyError) or a torn/foreign row in the store is listed;
+    # why_new=the kind table is new; seam=none; no_claim=row contents
+    def test_an_unknown_kind_is_refused_and_a_torn_row_is_not_listed
+      Restart::Outcome.record(entry, :typo_kind)
+      assert_empty Restart::Outcome.all
+      Restart::Outcome.record(entry, :failed_send)
+      FileUtils.mkdir_p(Restart::Outcome.dir)
+      File.write(File.join(Restart::Outcome.dir, "torn"), "{\"kind\":")
+      File.write(File.join(Restart::Outcome.dir, "foreign"), JSON.generate("kind" => "nope"))
+      File.write(File.join(Restart::Outcome.dir, "array"), "[1]")
+      assert_equal ["failed_send"], Restart::Outcome.all.map { |o| o["kind"] }
     end
 
     # --- the worker ---
@@ -482,6 +515,22 @@ end
       assert_equal :failed, Restart::Worker.hand_off("sock", req, spawn: -> { false }).first
     end
 
+    # Value: protects=a torn request never wedges the worker and a good one is served once;
+    # fails_when=take raises on a corrupt file or leaves it to be re-read forever, or serves a
+    # request twice; why_new=the hand-off protocol is new; seam=none; no_claim=other sockets
+    def test_a_corrupt_request_is_dropped_and_a_good_one_served_once
+      good = Restart::Requests.write("sock", all: true)
+      bad = File.join(Restart::Requests.dir, "#{Restart::Requests.prefix('sock')}-torn")
+      File.write(bad, "{\"all\":")
+      other = Restart::Requests.write("other-sock", all: false)
+      assert_equal [{ "all" => true, "initiator" => nil, "socket" => "sock" }], Restart::Requests.take("sock")
+      refute File.exist?(bad), "the torn file is gone"
+      refute File.exist?(good)
+      assert File.exist?(other), "another server's request is not ours to take"
+      assert_empty Restart::Requests.take("sock")
+      refute Restart::Requests.pending?("sock")
+    end
+
     # --- the CLI's contract ---
 
     def cli(*args)
@@ -534,6 +583,128 @@ end
         assert_includes out, "[failed-send]"
       end
       stub_method(Restart::Outcome, :holds?, ->(*) { false }) { assert_equal 0, cli("--status", "--check").first }
+    end
+
+    # Value: protects=--stop signals only the worker it can prove is still itself;
+    # fails_when=a reused pid gets TERM, or a worker that already exited is an error;
+    # why_new=restart_stop is new; seam=Process.kill and the worker state stubbed;
+    # no_claim=the worker's TERM handling
+    def test_stop_signals_only_a_verified_worker
+      state = { "pid" => 31_337, "proc_start" => "w" }
+      killed = []
+      stub_method(Process, :kill, ->(sig, pid) { killed << [sig, pid] }) do
+        stub_method(Restart::Worker, :running, ->(_) { state }) do
+          stub_method(ProcessIdentity, :same?, ->(*) { false }) do
+            code, out, = cli("--stop")
+            assert_equal 1, code
+            assert_includes out, "nothing signalled"
+            assert_empty killed, "a reused pid is never signalled"
+          end
+          stub_method(ProcessIdentity, :same?, ->(*) { true }) do
+            assert_equal 0, cli("--stop").first
+            assert_equal [["TERM", 31_337]], killed
+          end
+          stub_method(Process, :kill, ->(*) { raise Errno::ESRCH }) do
+            stub_method(ProcessIdentity, :same?, ->(*) { true }) { assert_equal 0, cli("--stop").first }
+          end
+        end
+        stub_method(Restart::Worker, :running, ->(_) {}) do
+          code, out, = cli("--stop")
+          assert_equal 0, code
+          assert_includes out, "no restart running"
+        end
+      end
+    end
+
+    # Value: protects=the listing and --status say what's owed, what's by hand and why;
+    # fails_when=an rc session reads as restarted, a skip loses its token or fix, or --status
+    # hides a running worker's queue; why_new=output is new; seam=plan and worker state
+    # stubbed; no_claim=exact spacing
+    def test_listing_and_status_name_each_session_and_its_fix
+      rc = entry(pid: 2, label: "app/rc")
+      rc.rc = true
+      skipped = entry(pid: 3, label: "app/lost-cwd")
+      skipped.reason = :skipped_unknown_cwd
+      plan = Restart::Plan.new(stale: [entry, rc], skipped: [skipped], current: 0, outside: 2, targets: [NEW])
+      lines = CLI.send(:restart_listing, plan, all: false)
+      assert_includes lines, "  app/one (pane %1): 2.1.335 → 2.1.337"
+      assert(lines.any? { |l| l.include?("app/rc") && l.include?("Remote Control on — not restarted") })
+      assert(lines.any? { |l| l.include?("app/lost-cwd: [skipped-unknown-cwd]") && l.include?(Restart::BY_HAND) })
+      assert_includes lines, "  2 more Claude session(s) outside workspaces (use --all)"
+      refute(CLI.send(:restart_listing, plan, all: true).any? { |l| l.include?("outside workspaces") })
+
+      now = Time.now.to_i
+      row = { "label" => "app/one", "pane" => "%1", "running" => "2.1.335", "target" => "2.1.337", "step" => "waiting",
+              "since" => now - 30, "deadline" => now + 3570 }
+      st = { "pid" => 99, "version" => "9.9.9", "sessions" => [row] }
+      stub_method(Restart::Worker, :running, ->(_) { st }) do
+        code, out, = cli("--status")
+        assert_equal 0, code
+        assert_includes out, "restarting 1 session(s) (worker 99, switchboard 9.9.9)"
+        assert_match(/app\/one \(pane %1\): 2\.1\.335 → 2\.1\.337 — waiting, \d+s so far, gives up in 59m/, out)
+      end
+    end
+
+    # Value: protects=doctor names every session a run couldn't restart, with its fix, and a
+    # reader never deletes a row (only the worker does); fails_when=doctor drops the line, shows
+    # one fixed by hand, or deletes a row it hides; why_new=doctor_restarts is new; seam=holds?
+    # stubbed; no_claim=doctor's other lines
+    def test_doctor_lists_rows_that_hold_and_never_deletes_one
+      Restart::Outcome.record(entry, :restart_unconfirmed)
+      out = nil
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) { out, = capture_io { Doctor.doctor_restarts } }
+      assert_match(/agent restart: \[restart-unconfirmed\] app\/one \(pane %1\).*type \/restart there/, out)
+      stub_method(Restart::Outcome, :holds?, ->(*) { false }) { out, = capture_io { Doctor.doctor_restarts } }
+      assert_equal "", out, "fixed by hand: not shown"
+      assert_equal 1, Restart::Outcome.all.size, "and not deleted by a reader"
+    end
+
+    # Value: protects=a Remote Control bridge id never reaches the listing, a row or the log;
+    # fails_when=a plan field or Outcome copies the session's bridgeSessionId; why_new=the plan
+    # requires it (session URLs are private); seam=stubbed sessions; no_claim=Claude's own output
+    def test_no_bridge_id_reaches_the_listing_or_an_outcome
+      one, w1 = workspace("one")
+      secret = "session_01SECRETbridge"
+      plan = with_sessions([rec(1, one, bridge: secret), rec(2, one)], cwds: { 1 => one, 2 => one },
+                           ttys: { 1 => "ttys001", 2 => "ttys002" }) { Restart.plan({ one => w1 }) }
+      plan.stale.each { |e| Restart::Outcome.record(e, :restart_unconfirmed) }
+      text = CLI.send(:restart_listing, plan, all: false).join("\n") +
+             Dir.glob(File.join(Restart::Outcome.dir, "*")).map { |f| File.read(f) }.join
+      refute_includes text, secret
+      assert_includes text, "Remote Control on"
+    end
+
+    def test_a_worker_state_file_from_a_dead_or_reused_process_is_no_worker
+      MarkerBlock.atomic_write(Restart::Worker.state_file("sock"), JSON.generate("pid" => 4242, "proc_start" => "x"), follow: false)
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) { assert_nil Restart::Worker.running("sock") }
+      stub_method(ProcessIdentity, :identity, ->(*) { :unknown }) { refute_nil Restart::Worker.running("sock"), "ps failing is no proof" }
+      File.write(Restart::Worker.state_file("sock"), "{torn")
+      assert_nil Restart::Worker.running("sock")
+    end
+
+    # Value: protects=a handed-off run exits 0 and says how it was taken, and an unreadable
+    # sessions folder is exit 3, never "nothing to restart"; fails_when=the success line loses
+    # its [started]/[joined] token or a read failure plans nothing silently; why_new=the exit
+    # contract's other rows were covered; seam=hand_off stubbed; no_claim=a real spawn
+    def test_a_handed_off_run_exits_0_and_an_unreadable_sessions_folder_exits_3
+      one = plan_of(entry)
+      stub_method(Restart, :plan, ->(*, **) { one }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) {}) do
+          stub_method(Restart::Worker, :hand_off, ->(*, **) { [:joined] }) do
+            code, out, = cli
+            assert_equal 0, code
+            assert_includes out, "restarting 1 session(s) in the background [joined]"
+          end
+        end
+      end
+      dir = ClaudeSessions.sessions_dir # the sandbox already points it into the test dir
+      FileUtils.mkdir_p(dir)
+      File.chmod(0o000, dir)
+      code, _, err = cli
+      assert_equal 3, code
+      assert_includes err, "[sessions-unreadable]"
+    ensure
+      File.chmod(0o755, dir) if dir
     end
   end
 end
