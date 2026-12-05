@@ -1020,5 +1020,27 @@ module Switchboard
       end
       assert_includes out, "agent restart: [rc-off-interrupted] app/monitor (pane %5)"
     end
+
+    # Value: protects=a worker with nothing asked exits even with an unrelated Pending row;
+    # fails_when=a late worker after a failed hand-off restarts sessions; why_new=the idle guard
+    def test_a_worker_with_no_request_exits_despite_a_pending_row_not_ours
+      Restart::RemoteControl::Pending.write(entry(pid: 5, label: "app/x"), "had_rc" => true, "refused" => true)
+      planned = false
+      stub_method(Restart, :plan, ->(*, **) { planned = true }) do
+        assert_equal :idle, Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) {})
+      end
+      refute planned
+    end
+
+    def test_a_failed_version_probe_is_tried_again
+      calls = 0
+      stub_method(Restart, :installed, ->(_) { (calls += 1) == 1 ? nil : NEW }) do
+        probes = {}
+        assert_nil Restart.probe("/bin/sh", probes)
+        assert_equal NEW, Restart.probe("/bin/sh", probes)
+        assert_equal NEW, Restart.probe("/bin/sh", probes)
+      end
+      assert_equal 2, calls
+    end
   end
 end

@@ -73,7 +73,7 @@ module Switchboard
     # Claude in one pane, as RC sees it.
     class FakeRCPane
       attr_accessor :box, :status, :focused, :version, :bridge, :menu, :status_at, :connects, :alive, :keys, :menu_screen,
-                    :accepts_restart, :drift, :restarts
+                    :accepts_restart, :drift, :restarts, :talk, :lag, :menu_late
 
       def initialize
         @box = ""
@@ -93,6 +93,10 @@ module Switchboard
       def screen(test)
         return @menu_screen if @menu && @menu_screen
         if @menu
+          if @stale&.last&.positive? # Claude hasn't redrawn since the key
+            @stale[1] -= 1
+            return test.menu_at(@stale.first)
+          end
           @at_disconnect += 1 if @menu.zero?
           return test.menu_at(2) if @drift && @menu.zero? && @at_disconnect >= 2 # the cursor moved under us
 
@@ -133,7 +137,9 @@ module Switchboard
               @bridge = nil # a restart never brings RC back
             end
           when "/remote-control"
-            if @bridge
+            if @bridge && @menu_late
+              @late_menu = true # opens after our wait
+            elsif @bridge
               @menu = 2
               @status = "waiting"
             elsif @connects
@@ -146,7 +152,9 @@ module Switchboard
 
       def menu_key(name)
         case name
-        when "Up" then @menu = [@menu - 1, 0].max
+        when "Up"
+          @stale = [@menu, @lag.to_i]
+          @menu = [@menu - 1, 0].max
         when "Escape" then close
         when "Enter"
           @bridge = nil if @menu.zero?
@@ -163,13 +171,13 @@ module Switchboard
 
       def record
         { pid: 4242, proc_start: "start", status: @status, version: @version, bridge_id: @bridge,
-          status_at: @status_at, kind: "interactive" }
+          status_at: @status_at, kind: "interactive", session_id: @talk || "talk-1" }
       end
     end
 
     def entry
       Restart::Entry.new(pid: 4242, proc_start: "start", real: path("w"), label: "app/monitor", running: OLD,
-                         target: NEW, pane: "%1", rc: true, binary: "/bin/claude")
+                         target: NEW, pane: "%1", rc: true, binary: "/bin/claude", session_id: "talk-1")
     end
 
     def with_pane(fake, &blk)
@@ -338,7 +346,7 @@ module Switchboard
       stuck.status = "waiting"
       def stuck.menu_key(name) = (name == "Escape" ? close : nil) # Up never moves the cursor
       with_pane(stuck) { assert_equal :menu_unrecognized, Menu.disconnect(entry, Time.now.to_i) }
-      assert_equal [["Up"], ["Up"], ["Escape"]], stuck.keys
+      assert_equal [["Up"], ["Escape"]], stuck.keys, "a cursor that didn't move ends it at once"
       assert_equal "bridge-1", stuck.bridge
       assert_nil Pending.read(entry.key)
       assert File.exist?(File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt"))
@@ -574,6 +582,107 @@ module Switchboard
         Restart::Worker.order([asker, other_rc, plain_one], initiator, {})
       end
       assert_equal [1, 3], order.map(&:pid), "the RC-off asker, then sessions without RC; never the other RC session"
+    end
+
+    # Value: protects=a menu that redraws a beat after each Up still gets Disconnect pressed;
+    # fails_when=the capture right after the key reads the old cursor and the run aborts;
+    # why_new=Menu.disconnect read the screen once per key; seam=FakeRCPane lag; no_claim=real ms
+    def test_a_menu_that_redraws_late_still_reaches_disconnect
+      fake = FakeRCPane.new
+      fake.lag = 2
+      assert_equal :confirmed, cycle(fake)
+      assert_equal "bridge-2", fake.bridge
+    end
+
+    # Value: protects=a menu opening after our wait doesn't stay over the user's prompt;
+    # fails_when=Pending is dropped and nothing ever closes it; why_new=late(); seam=FakeRCPane;
+    # no_claim=how late a real menu can be
+    def test_a_menu_that_opens_after_the_wait_is_closed_by_the_next_worker
+      fake = FakeRCPane.new
+      fake.menu_late = true
+      result = with_pane(fake) do
+        Restart::RemoteControl.visit(entry) # /restart refused
+        Restart::RemoteControl.visit(entry) # /remote-control: no menu in time
+      end
+      assert_equal :menu_unrecognized, result
+      assert Pending.read(entry.key)["menu_late"], "kept for take_over"
+      refute Pending.ours?(Pending.read(entry.key))
+      fake.menu = 2 # it opened after all
+      fake.status = "waiting"
+      with_pane(fake) { Restart::RemoteControl.take_over }
+      assert_nil fake.menu
+      assert_equal "bridge-1", fake.bridge
+    end
+
+    # Value: protects=a slow disconnect stays ours; fails_when=the press is reset once the menu
+    # closes and a late landing reads as the owner's, so RC is never turned back on;
+    # why_new=disconnect_pending's window; seam=FakeRCPane; no_claim=bridge timing
+    def test_a_disconnect_that_lands_late_is_still_ours
+      fake = FakeRCPane.new
+      now = Time.now.to_i
+      with_pane(fake) { Pending.write(entry, ours("disconnect_at" => now - 20)) } # pressed, menu closed, RC on
+      assert_equal :waiting, with_pane(fake) { Restart::RemoteControl.visit(entry, now: now) }
+      assert Pending.ours?(Pending.read(entry.key)), "still inside the window: ours"
+      fake.bridge = nil # it lands
+      assert_equal :confirmed, cycle(fake, now: now)
+      assert_equal "bridge-2", fake.bridge
+    end
+
+    # Value: protects=RC is never turned on for a conversation that isn't the one we disconnected;
+    # fails_when=an in-process /resume during the reconnect gets RC; why_new=same_talk?;
+    # seam=FakeRCPane session id; no_claim=Claude's ids
+    def test_rc_isnt_turned_on_for_another_conversation
+      fake = FakeRCPane.new
+      fake.bridge = nil
+      fake.version = "2.1.337"
+      fake.talk = "talk-2"
+      with_pane(fake) { Pending.write(entry, ours("rc_off_at" => Time.now.to_i)) }
+      assert_equal :rc_left_off, with_pane(fake) { Restart::RemoteControl.visit(entry) }
+      assert_nil fake.bridge
+      refute(fake.keys.any? { |k| k == [:literal, "/remote-control"] })
+    end
+
+    # Value: protects=the refused probe isn't counted as a try at the update (no canary from it);
+    # fails_when=on_send fires for a /restart Claude refused; why_new=rc_off_step; seam=FakeRCPane
+    def test_a_refused_restart_is_no_try
+      fake = FakeRCPane.new
+      tries = 0
+      with_pane(fake) { Restart::RemoteControl.visit(entry, on_send: -> { tries += 1 }) }
+      assert_equal 0, tries
+      assert Pending.read(entry.key)["refused"]
+    end
+
+    def test_an_older_refusal_above_our_command_isnt_this_one
+      fake = FakeRCPane.new
+      fake.accepts_restart = true
+      screen = "  Can't restart while Remote Control is connected.\n❯ /restart\n"
+      stub_method(Tmux, :capture_pane, ->(_) { screen }) do
+        refute Restart::Claude.refused_on_screen?(entry, { bridge_id: "b" })
+      end
+      stub_method(Tmux, :capture_pane, ->(_) { "❯ /restart\n  Can't restart while Remote Control is connected.\n" }) do
+        assert Restart::Claude.refused_on_screen?(entry, { bridge_id: "b" })
+      end
+    end
+
+    # Value: protects=discovery failing never drops a session whose RC we turned off;
+    # fails_when=no launcher or a failed probe skips it and RC stays off with no notice;
+    # why_new=sort_into's skips came before the RC-off check
+    def test_an_rc_off_session_is_owed_even_when_its_launcher_cant_be_probed
+      ws = path("w")
+      FileUtils.mkdir_p(ws)
+      rec = { pid: 7, proc_start: "s7", cwd: ws, version: "2.1.335", kind: "interactive", bridge_id: nil, status: "idle" }
+      e = Restart::Entry.new(pid: 7, proc_start: "s7", label: "x", running: OLD, target: NEW)
+      Pending.write(e, ours)
+      wt = Struct.new(:project, :display_name).new("app", "w")
+      stubs = [
+        [ClaudeSessions, :records, -> { [rec] }], [ProcessIdentity, :alive?, ->(_) { true }],
+        [ProcessIdentity, :same?, ->(*) { true }], [Tmux, :panes_by_tty, -> { { "ttys007" => { pane: "%7" } } }],
+        [Agents, :cwds_of, ->(_) { { 7 => ws } }], [PaneKeys, :tty_of, ->(_) { "ttys007" }],
+        [Restart, :binary_of, ->(*) { "/bin/claude" }], [Restart, :installed, ->(_) {}]
+      ]
+      plan = stubs.reverse.reduce(-> { Restart.plan({ Paths.real_or_self(ws) => wt }) }) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
+      assert_equal [7], plan.owed.map(&:pid)
+      assert_operator plan.owed.first.running, :>=, plan.owed.first.target, "nothing to restart: it just gets RC back"
     end
   end
 end

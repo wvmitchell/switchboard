@@ -119,12 +119,17 @@ module Switchboard
         entry.label = Paths.home_relative(cwd)
       end
 
-      entry.running = parse_version(rec[:version]) or return skip(out, entry, :skipped_unknown_version)
-      entry.binary = binary_of(rec[:pid], workspaces.keys)
+      rc_off = RemoteControl::Pending.rc_off?(entry.key)
+      entry.running = parse_version(rec[:version])
+      entry.binary = entry.running && binary_of(rec[:pid], workspaces.keys)
       entry.target = entry.binary && (seen[entry.binary] = probe(entry.binary, probes))
+      # Our RC-off session is owed whatever discovery says: with no target it just gets RC back.
+      entry.target ||= entry.running || Gem::Version.new("0") if rc_off
+      entry.running ||= entry.target if rc_off
+      return skip(out, entry, :skipped_unknown_version) unless entry.running
       return skip(out, entry, :skipped_no_binary) unless entry.target
       # On target, unless we turned its RC off: then it's owed until RC is back.
-      if entry.running >= entry.target && !RemoteControl::Pending.rc_off?(entry.key)
+      if entry.running >= entry.target && !rc_off
         out.current_keys << entry.key
         return out.current += 1
       end
@@ -179,10 +184,13 @@ module Switchboard
       found.map { |p| Paths.real_or_self(p) }.uniq.size == 1 ? found.first : nil
     end
 
-    # `installed`, cached by path and mtime: an update moves the mtime.
+    # `installed`, cached by path and mtime: an update moves the mtime. A failed probe isn't
+    # kept, so one timeout doesn't last the run.
     def probe(binary, probes)
       stamp = [binary, (File.mtime(binary).to_f rescue nil)]
-      probes.key?(stamp) ? probes[stamp] : probes[stamp] = installed(binary)
+      return probes[stamp] if probes[stamp]
+
+      (v = installed(binary)) ? probes[stamp] = v : nil
     end
 
     # An executable file you (or root) own, nobody else can write, in a known install

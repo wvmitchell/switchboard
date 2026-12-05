@@ -797,7 +797,9 @@ job comes back with the conversation), so clearing its `∞` there would be wron
 `monitoring on` also records which Claude process declared it, by pid and start time, in a
 store of its own (`monitoring-owner`, beside the markers rather than inside them, so older
 readers of the marker files see nothing new). On a `SessionStart` from that very process the
-clear is skipped. A real resume or a fork is a new process and still clears, and so does any
+clear is skipped, as long as it is still the same conversation: a restart keeps the
+conversation's id, while an in-process `/resume` into another conversation leaves the old loop
+behind and clears. A real resume or a fork is a new process and still clears, and so does any
 case where either side is unknown, such as a marker declared from outside Claude.
 
 **Renames leave the marker alone.** It is keyed by the workspace folder's realpath, and a
@@ -1165,10 +1167,12 @@ to become the next test fixture.
 Turning someone's Remote Control off is the one step that could cut a person off, so it is
 the most guarded. It waits until the session has been quiet for five minutes, so a phone
 conversation isn't interrupted. Only one session is ever without Remote Control at a time,
-and they all go after the sessions without it. Before pressing Disconnect, the worker
+and once it is off, that session comes first, with sessions that never had Remote Control
+restarted alongside it. Before pressing Disconnect, the worker
 records that it is about to, so a worker that crashes and a successor that picks up know
 whether Remote Control went off by its hand: one the owner turned off is never turned back
-on. If the restart doesn't happen within half an hour, Remote Control is turned back on and
+on, and neither is a session that has since switched to another conversation (that one is
+reported left off instead). If the restart doesn't happen within half an hour, Remote Control is turned back on and
 the session is reported. If it doesn't reconnect, the run stops touching other Remote
 Control sessions, and doctor names any session a crashed run left without it.
 

@@ -152,7 +152,10 @@ module Switchboard
       def refused_on_screen?(entry, now)
         return false if now.nil? || now[:bridge_id].to_s.empty?
 
-        (screen = Tmux.capture_pane(entry.pane)) ? screen.include?(REFUSAL) : false
+        screen = Tmux.capture_pane(entry.pane) or return false
+        lines = screen.lines
+        from = lines.rindex { |l| l.include?(COMMAND) } or return false # an older refusal above isn't this one
+        lines[from..].any? { |l| l.include?(REFUSAL) }
       end
     end
   end

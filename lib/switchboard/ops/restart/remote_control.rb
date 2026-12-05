@@ -51,16 +51,14 @@ module Switchboard
         rc_off_step(entry, fresh, now, on_send)
       end
 
-      # We pressed Disconnect but RC is still on. A menu still up after a minute means our Enter
-      # never landed: close it. Without the menu the press didn't take: one more try, then an
-      # Outcome (RC was never off).
+      # We pressed Disconnect but RC is still on. For a minute the press stays ours (a slow
+      # disconnect that lands then is still ours to undo). After that a menu still up means our
+      # Enter never landed: close it. One more try, then an Outcome (RC was never off).
       def disconnect_pending(entry, pending, now)
-        screen = entry.pane && Tmux.capture_pane(entry.pane)
-        if screen && Menu.present?(screen)
-          return :waiting if now - pending["disconnect_at"].to_i < setting("MENU_WAIT", 60)
+        return :waiting if now - pending["disconnect_at"].to_i < setting("MENU_WAIT", 60)
 
-          Menu.key(entry, "Escape")
-        end
+        screen = entry.pane && Tmux.capture_pane(entry.pane)
+        Menu.key(entry, "Escape") if screen && Menu.present?(screen)
         tries = pending["disconnect_tries"].to_i + 1
         if tries > 1
           Pending.delete(entry.key)
@@ -76,7 +74,9 @@ module Switchboard
         return :waiting unless quiet?(fresh, now)
 
         unless Pending.read(entry.key)&.[]("refused")
-          result = Claude.restart(entry, on_send: on_send, rc: true)
+          typed = false
+          result = Claude.restart(entry, on_send: -> { typed = true }, rc: true)
+          on_send&.call if typed && result != :refused # a refusal is no try at the update
           # Accepted with RC on (a Claude that allows it) but RC didn't survive: it was on, so
           # it goes back on, as if we had turned it off ourselves.
           if %i[confirmed unconfirmed].include?(result) && !rc_on?(entry)
@@ -143,9 +143,10 @@ module Switchboard
         return done(entry) if rc_on?(entry)
 
         age = now - (pending&.[]("rc_off_at") || now).to_i
-        return :rc_left_off if age >= setting("LEFT_OFF", 14_400)
+        return :rc_left_off if age >= setting("LEFT_OFF", 14_400) || !same_talk?(entry, pending)
 
-        sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { !rc_on?(entry) })
+        sent = Claude.send_command(entry, COMMAND, rc: true,
+                                   before_enter: -> { !rc_on?(entry) && same_talk?(entry, pending) })
         return done(entry) if sent == :sent && poll { rc_on?(entry) }
         return sent if %i[lost gone failed_send].include?(sent)
 
@@ -158,6 +159,13 @@ module Switchboard
       end
 
       def rc_on?(entry) = !Claude.current(entry.pid)&.[](:bridge_id).to_s.empty?
+
+      # Still the conversation whose RC we turned off (an in-process `/resume` into another one
+      # must not get it). Unknown on either side is no.
+      def same_talk?(entry, pending)
+        was = pending&.[]("session_id").to_s
+        !was.empty? && Claude.current(entry.pid)&.[](:session_id).to_s == was
+      end
 
       # RC is off by our hand in this session right now.
       def rc_off?(entry) = Pending.ours?(Pending.read(entry.key))
@@ -298,7 +306,7 @@ module Switchboard
 
         # After our Enter on `/remote-control`: wait for the menu, move to Disconnect, press it.
         def disconnect(entry, now)
-          screen = await(entry) or return unrecognized(entry, nil, escape: false)
+          screen = await(entry) or return late(entry)
           menu = parse(screen)
           return unrecognized(entry, screen) if menu == :unrecognized
 
@@ -306,8 +314,12 @@ module Switchboard
             break if menu[:cursor] == DISCONNECT
             return unrecognized(entry, screen) unless key(entry, "Up")
 
-            menu = parse(screen = Tmux.capture_pane(entry.pane).to_s)
-            return unrecognized(entry, screen) if menu == :unrecognized
+            was = menu[:cursor] # Claude redraws a beat after the key
+            RemoteControl.poll(RemoteControl.setting("MENU_REDRAW", 2)) do
+              (m = parse(screen = Tmux.capture_pane(entry.pane).to_s)).is_a?(Hash) && m[:cursor] != was
+            end
+            menu = parse(screen)
+            return unrecognized(entry, screen) unless menu.is_a?(Hash) && menu[:cursor] == was - 1
           end
           return unrecognized(entry, screen) unless menu[:cursor] == DISCONNECT
           return unrecognized(entry, screen) unless Pending.write(entry, "disconnect_sent" => true, "disconnect_at" => now)
@@ -323,10 +335,22 @@ module Switchboard
           :waiting # the restart is the next visit's
         end
 
+        # No menu in time. One that opens late would block the prompt: Escape it if it's up by
+        # now, else keep the row so the next worker's take_over closes it. RC was never touched.
+        def late(entry)
+          screen = Tmux.capture_pane(entry.pane)
+          if screen && present?(screen) && key(entry, "Escape")
+            Pending.delete(entry.key)
+          else
+            Pending.write(entry, "had_rc" => false, "menu_late" => true)
+          end
+          :menu_unrecognized
+        end
+
         # The menu on screen, with the session waiting on it (a menu sets `waiting`), or nil.
         def await(entry)
           screen = nil
-          ok = RemoteControl.poll(3) do
+          ok = RemoteControl.poll(RemoteControl.setting("MENU_APPEAR", 10)) do
             (screen = Tmux.capture_pane(entry.pane)) && present?(screen) &&
               Claude.current(entry.pid)&.[](:status) == ClaudeSessions::WAITING_STATUS
           end

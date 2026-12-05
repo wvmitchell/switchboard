@@ -160,7 +160,7 @@ module Switchboard
           requests = Requests.take(socket)
           # Spawned for a request that's gone (its caller gave up waiting) and no RC session to
           # finish: nothing was asked, so nothing is typed.
-          return :idle if first && requests.empty? && RemoteControl::Pending.all.empty?
+          return :idle if first && requests.empty? && RemoteControl::Pending.all.none? { |r| RemoteControl::Pending.ours?(r) }
 
           first = false
           requests.each do |r|
