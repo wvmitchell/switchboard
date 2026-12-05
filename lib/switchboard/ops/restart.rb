@@ -283,6 +283,11 @@ module Switchboard
                 "kind" => kind.to_s, "running" => entry.running&.to_s, "target" => entry.target&.to_s,
                 "session_id" => entry.session_id, "pane" => entry.pane, "detail" => detail, "at" => Time.now.to_i }
         old = read(entry.key)
+        # Remote Control still off outranks whatever comes later (a give-up, a failed send): the
+        # row keeps saying so, and names the later kind as well.
+        if old && RC_OFF.include?(old["kind"]) && !RC_OFF.include?(row["kind"]) && holds?(old)
+          row = old.merge("detail" => ["also: #{row['kind']}", detail].compact.join(" — "), "at" => row["at"])
+        end
         return if old && old.reject { |k, _| k == "at" } == row.reject { |k, _| k == "at" } # once, not every check
 
         KeyedMarkerStore.write(dir, entry.key, JSON.generate(row))

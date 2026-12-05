@@ -783,5 +783,70 @@ module Switchboard
       assert_equal 6, visits, "visited past the ceiling until RC was back"
       assert_empty Restart::Outcome.all
     end
+
+    # Value: protects=a session left without RC stays reported as such whatever a later failure
+    # records; fails_when=a give-up's worker_error overwrites rc_left_off and clears next run with
+    # RC still off; why_new=Outcome.record overwrote; seam=none; no_claim=the notice text
+    def test_rc_left_off_outranks_a_later_outcome_and_names_it
+      e = rc(3, "app/monitor")
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do # RC still off
+        Restart::Outcome.record(e, :rc_left_off)
+        Restart::Outcome.record(e, :worker_error, "planning failed")
+      end
+      row = Restart::Outcome.read(e.key)
+      assert_equal "rc_left_off", row["kind"]
+      assert_equal "also: worker_error — planning failed", row["detail"]
+      stub_method(Restart::Outcome, :holds?, ->(*) { false }) do # RC is back: the later kind stands
+        Restart::Outcome.record(e, :worker_error)
+      end
+      assert_equal "worker_error", Restart::Outcome.read(e.key)["kind"]
+    end
+
+    def run_rc_worker(entries, result_for)
+      visited = []
+      Restart::Requests.write("sock", all: false)
+      left = entries.dup
+      visit = lambda do |e, on_send: nil, **|
+        visited << e.pid
+        r = result_for.call(e, visited)
+        on_send&.call if %i[confirmed unconfirmed].include?(r)
+        left.delete(e) if r == :confirmed
+        r
+      end
+      t = 0.0
+      result = stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]) }) do
+          stub_method(Restart::Claude, :restart, visit) do
+            stub_method(Restart::RemoteControl, :visit, visit) do
+              Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {})
+            end
+          end
+        end
+      end
+      [result, visited]
+    end
+
+    # Value: protects=with only RC sessions owed, the first one is the install's canary and the
+    # rest wait for it; fails_when=a second RC session is touched before the first confirms;
+    # why_new=canary tests used plain sessions only; seam=stubbed visits; no_claim=menu keys
+    def test_an_all_rc_fleet_waits_on_its_first_rc_session
+      a = rc(1, "app/a")
+      b = rc(2, "app/b")
+      result, visited = run_rc_worker([a, b], ->(e, v) { e.pid == 1 && v.count(1) < 3 ? :waiting : :confirmed })
+      assert_equal :done, result
+      assert_equal [1, 1, 1, 2], visited, "b only after a confirmed"
+    end
+
+    # Value: protects=a broken update on an RC canary stops the run before another phone session
+    # loses RC; fails_when=the next RC session becomes the canary; why_new=canary rule on RC
+    # sessions; seam=stubbed visits; no_claim=what RC does on failure (covered by the RC tests)
+    def test_an_rc_canary_that_fails_stops_the_run
+      a = rc(1, "app/a")
+      b = rc(2, "app/b")
+      result, visited = run_rc_worker([a, b], ->(*) { :unconfirmed })
+      assert_equal :canary_failed, result
+      refute_includes visited, 2
+      assert_equal ["canary_failed"], Restart::Outcome.all.map { |o| o["kind"] }.uniq
+    end
   end
 end
