@@ -776,6 +776,18 @@ safe today; each is narrow).
 
 ## Home aquarium follow-ups
 
+- **A hand-typed `switchboard tank` in home's shell can be respawned by a reload.** *Why:*
+  `HomeTank.live?` accepts any tagged pane whose tank is a child of the pane's process, so
+  a tank someone runs by hand in home's login shell looks launcher-run, and the next
+  `reload-sidebars` respawns that pane, ending the shell. *Start in:* bind `live?` to the
+  launcher (a pane option the launcher sets to its own `$$`, or refuse in `Tank.run`
+  without a launcher-set env var). **Priority:** P2.
+- **One failed tmux query makes the tank exit.** *Why:* `Runner#live` exits 0 when
+  `pane_shown?` returns nil, which also happens on a transient failure (a fork error under
+  load), not only a dead server. With home's sidebar dismissed, the pane closing ends
+  `sb/home`. *Start in:* require two failed checks in a row before exiting, or have the
+  launcher fall back to a shell on rc 0 when the window has no other pane. **Priority:** P2.
+
 - **A treasure chest beside the sunken ship that opens when a PR merges.** *Why:* the tank
   shows agents, but merges are the other good-news moment of the day, and the ship already
   sits on the sand. *Start in:* `Pr`'s cache for merged state. The snapshot (`TankSnapshot`)
