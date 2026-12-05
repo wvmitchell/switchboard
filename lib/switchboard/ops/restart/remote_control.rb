@@ -69,6 +69,12 @@ module Switchboard
 
         unless Pending.read(entry.key)&.[]("refused")
           result = Claude.restart(entry, on_send: on_send, rc: true)
+          # Accepted with RC on (a Claude that allows it) but RC didn't survive: it was on, so
+          # it goes back on, as if we had turned it off ourselves.
+          if result == :confirmed && !rc_on?(entry)
+            Pending.write(entry, "had_rc" => true, "disconnect_sent" => true, "rc_off_at" => now)
+            return rc_on(entry, Pending.read(entry.key), now)
+          end
           return result unless result == :refused
 
           Pending.write(entry, "refused" => true) # facts: RC still on, version unmoved

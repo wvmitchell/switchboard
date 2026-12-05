@@ -1006,5 +1006,14 @@ module Switchboard
         assert_includes out, "[rc-off-interrupted] app/monitor (pane %5)"
       end
     end
+
+    def test_doctor_names_a_session_a_dead_run_left_with_rc_off
+      row = { "label" => "app/monitor", "pane" => "%5", "had_rc" => true }
+      out = nil
+      stub_method(Restart::RemoteControl, :orphans, ->(alive) { alive ? [] : [row] }) do
+        out, = capture_io { Doctor.doctor_restarts }
+      end
+      assert_includes out, "agent restart: [rc-off-interrupted] app/monitor (pane %5)"
+    end
   end
 end

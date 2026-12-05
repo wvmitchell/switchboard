@@ -72,7 +72,8 @@ module Switchboard
 
     # Claude in one pane, as RC sees it.
     class FakeRCPane
-      attr_accessor :box, :status, :focused, :version, :bridge, :menu, :status_at, :connects, :alive, :keys, :menu_screen
+      attr_accessor :box, :status, :focused, :version, :bridge, :menu, :status_at, :connects, :alive, :keys, :menu_screen,
+                    :accepts_restart
 
       def initialize
         @box = ""
@@ -117,7 +118,13 @@ module Switchboard
         when "BSpace" then @box = @box[0...-1]
         when "Enter"
           case @box
-          when "/restart" then @bridge ? (@refused = true) : (@version = "2.1.337")
+          when "/restart"
+            if @bridge && !@accepts_restart
+              @refused = true
+            else
+              @version = "2.1.337"
+              @bridge = nil # a restart never brings RC back
+            end
           when "/remote-control"
             if @bridge
               @menu = 2
@@ -294,6 +301,99 @@ module Switchboard
       end
     end
 
+    # Value: protects=a Disconnect press that never took gets one retry, then an outcome, and
+    # RC is never reported off; fails_when=the retry loops forever, drops silently, or presses
+    # without the menu; why_new=disconnect_pending had no test; seam=FakeRCPane; no_claim=why the press failed
+    def test_a_disconnect_press_that_never_lands_is_retried_once_then_reported
+      fake = FakeRCPane.new
+      with_pane(fake) do
+        Pending.write(entry, "had_rc" => true, "disconnect_sent" => true)
+        assert_equal :waiting, Restart::RemoteControl.visit(entry), "no menu on screen: the press didn't take"
+        row = Pending.read(entry.key)
+        assert_equal [false, 1], [row["disconnect_sent"], row["disconnect_tries"]]
+        Pending.write(entry, "disconnect_sent" => true) # the second press, equally lost
+        assert_equal :menu_unrecognized, Restart::RemoteControl.visit(entry)
+        assert_nil Pending.read(entry.key)
+      end
+      assert_equal "bridge-1", fake.bridge
+      refute_includes fake.keys, ["Enter"]
+    end
+
+    # Value: protects=Disconnect is pressed only with the cursor on it and every key gated;
+    # fails_when=Enter goes to Continue or Show QR code after Up fails to move, or keys go to a
+    # pane in a tmux mode; why_new=Menu.disconnect failure paths had no test; seam=FakeRCPane;
+    # no_claim=Claude's real menu timing
+    def test_disconnect_is_never_pressed_off_the_row_or_through_a_blocked_pane
+      stuck = FakeRCPane.new
+      stuck.menu = 2
+      stuck.status = "waiting"
+      def stuck.menu_key(name) = (name == "Escape" ? close : nil) # Up never moves the cursor
+      with_pane(stuck) { assert_equal :menu_unrecognized, Menu.disconnect(entry, Time.now.to_i) }
+      assert_equal [["Up"], ["Up"], ["Escape"]], stuck.keys
+      assert_equal "bridge-1", stuck.bridge
+      assert_nil Pending.read(entry.key)
+      assert File.exist?(File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt"))
+
+      blocked = FakeRCPane.new
+      blocked.menu = 2
+      blocked.status = "waiting"
+      with_pane(blocked) do
+        row = { pane: "%1", focused: false, recent_input: false, last_input: 0, sessions: ["$0"], in_mode: true,
+                synchronized: false, width: 120 }
+        stub_method(Tmux, :panes_by_tty, ->(*) { { "ttys001" => row } }) do
+          assert_equal :menu_unrecognized, Menu.disconnect(entry, Time.now.to_i)
+        end
+      end
+      assert_empty blocked.keys, "a pane in copy mode gets no key, not even Escape"
+      assert_equal "bridge-1", blocked.bridge
+    end
+
+    # Value: protects=RC that goes off between our typing and our Enter is the owner's, never
+    # reconnected; fails_when=rc_off leaves had_rc true so the restart that follows turns RC
+    # back on; why_new=the had_rc false branch of rc_off had no test; seam=FakeRCPane;
+    # no_claim=the race's real window
+    def test_rc_that_goes_off_before_our_enter_is_not_reconnected
+      fake = FakeRCPane.new
+      def fake.type(text)
+        @bridge = nil if text == "/remote-control" # the owner disconnects while we type
+        super
+      end
+      with_pane(fake) do
+        assert_equal :waiting, Restart::RemoteControl.visit(entry), "/restart refused first"
+        assert_equal :waiting, Restart::RemoteControl.visit(entry), "then /remote-control, RC gone before Enter"
+      end
+      assert_equal false, Pending.read(entry.key)["had_rc"]
+      assert_equal :confirmed, cycle(fake)
+      assert_nil fake.bridge, "never reconnected"
+      assert_equal 1, fake.keys.count { |k| k == [:literal, "/remote-control"] }
+      assert_equal "2.1.337", fake.version
+    end
+
+    # Value: protects=the one notice naming every session left RC-off; fails_when=the notice
+    # fires per session, or not at all; why_new=notify_left_off had no test; seam=stubbed visit
+    # and Tmux.notify_everyone; no_claim=the notice's on-screen look
+    def test_sessions_left_with_rc_off_get_one_notice_naming_all
+      left = [rc(1, "app/a"), rc(2, "app/b")]
+      Restart::Requests.write("sock", all: false)
+      notices = []
+      visit = lambda do |e, **|
+        left.delete(e)
+        :rc_left_off
+      end
+      t = 0.0
+      stub_method(Tmux, :notify_everyone, ->(msg, **) { notices << msg }) do
+        stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+          stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]) }) do
+            stub_method(Restart::RemoteControl, :visit, visit) do
+              Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {})
+            end
+          end
+        end
+      end
+      assert_equal 1, notices.size
+      assert_match(%r{app/a, app/b|app/b, app/a}, notices.first)
+    end
+
     # --- the worker's order ---
 
     def plain(pid, label) = Restart::Entry.new(pid: pid, proc_start: "s", label: label, running: OLD, target: NEW,
@@ -330,6 +430,19 @@ module Switchboard
       assert_equal :done, result
       assert_equal [3, 1, 1], visited, "plain first; then RC a; after its reconnect failed, only a again, b untouched"
       assert_empty Restart::Outcome.all, "its reconnect succeeded on the retry: nothing left to report"
+    end
+
+    # Value: protects=a Claude that someday accepts /restart with RC on still ends with RC on;
+    # fails_when=the accepted restart drops RC and nothing reconnects it; why_new=the plan's
+    # accepted-restart rule; seam=FakeRCPane's accepts_restart; no_claim=what Claude will do
+    def test_an_accepted_restart_that_drops_rc_turns_it_back_on
+      fake = FakeRCPane.new
+      fake.accepts_restart = true
+      assert_equal :confirmed, cycle(fake)
+      assert_equal "2.1.337", fake.version
+      assert_equal "bridge-2", fake.bridge
+      refute_includes fake.keys, ["Up"], "no menu: RC was never turned off by hand"
+      assert_nil Pending.read(entry.key)
     end
   end
 end
