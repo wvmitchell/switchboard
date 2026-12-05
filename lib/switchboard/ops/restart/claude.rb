@@ -32,6 +32,8 @@ module Switchboard
       def restart(entry, on_send: nil)
         pid = entry.pid
         start = entry.proc_start
+        return :waiting if Worker.stopping? # --stop: no new keys
+
         locked(pid) do
           next :gone if ProcessIdentity.identity(pid, start) == :different
           next :waiting unless ProcessIdentity.same?(pid, start)
@@ -73,7 +75,8 @@ module Switchboard
         if settled_box(pane, COMMAND) == [:text, COMMAND] && highlighted?(pane) &&
            safe_to_key?(pid, pane, tty, COMMAND) && box_reads?(pane, COMMAND) && deliverable?(pid) &&
            current(pid)&.[](:bridge_id).to_s.empty? && still_claude?(pid, start, tty) &&
-           still_typeable?(pane, tty, COMMAND) && deliverable?(pid) && untouched?(pane, tty, sent_at, here)
+           still_typeable?(pane, tty, COMMAND) && deliverable?(pid) && untouched?(pane, tty, sent_at, here) &&
+           !Worker.stopping? # a --stop that landed while we typed takes our text back out
           settled = true
           on_send&.call
           Tmux.send_keys(pane, "Enter")

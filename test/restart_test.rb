@@ -214,7 +214,7 @@ module Switchboard
         [Tmux, :panes_by_tty, -> { panes }],
         [Agents, :cwds_of, ->(_) { cwds }],
         [PaneKeys, :tty_of, ->(pid) { ttys[pid] }],
-        [Restart, :binary_of, ->(*) { binary }],
+        [Restart, :binary_of, ->(pid, *) { binary.respond_to?(:call) ? binary.call(pid) : binary }],
         [Restart, :installed, ->(_) { target }],
         [Restart, :under_tmux?, ->(_) { tmux_elsewhere }]
       ]
@@ -261,14 +261,14 @@ module Switchboard
       assert_equal [:skipped_unknown_cwd], unplaced.skipped.map(&:reason), "unknown is never nothing stale"
     end
 
-def test_a_session_in_another_servers_pane_is_that_servers_business
-  one, w1 = workspace("one")
-  plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: { 1 => "ttys001" }, panes: {}, tmux_elsewhere: true) do
-    Restart.plan({ one => w1 })
-  end
-  assert_empty plan.skipped, "never [skipped-not-in-tmux] for a pane on another server"
-  assert_empty plan.stale
-end
+    def test_a_session_in_another_servers_pane_is_that_servers_business
+      one, w1 = workspace("one")
+      plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: { 1 => "ttys001" }, panes: {}, tmux_elsewhere: true) do
+        Restart.plan({ one => w1 })
+      end
+      assert_empty plan.skipped, "never [skipped-not-in-tmux] for a pane on another server"
+      assert_empty plan.stale
+    end
 
     def test_no_launcher_and_an_unreadable_pane_list
       one, w1 = workspace("one")
@@ -303,6 +303,7 @@ end
       File.chmod(0o755, slow)
       t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       assert_nil Restart.capture([slow, "--version"], timeout: 0.3)
+      # gstack-timing-ok: the cut-off is the behavior; 3 s is ten times the timeout and under the 5 s sleep
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 3
     end
 
@@ -705,6 +706,116 @@ end
       assert_includes err, "[sessions-unreadable]"
     ensure
       File.chmod(0o755, dir) if dir
+    end
+
+    # Value: protects=a broken update costs one session, not the fleet; fails_when=a canary that
+    # exits, or sticks /restart in its prompt, lets the next session become the canary;
+    # why_new=only an unconfirmed canary stopped the run; seam=stubbed typing; no_claim=why it died
+    def test_a_canary_that_dies_or_sticks_stops_the_run
+      %i[lost failed_send].each do |r|
+        FileUtils.rm_rf(Restart::Outcome.dir)
+        result, visited = run_worker(-> { plan_of(entry(pid: 1, label: "app/a"), entry(pid: 2, label: "app/b")) }, ->(*) { r })
+        assert_equal :canary_failed, result, r
+        assert_equal [1], visited, r
+      end
+    end
+
+    # Value: protects=until one restart confirms, only one session is ever sent /restart;
+    # fails_when=a busy canary's retry lets the next session in first; why_new=the retry pass
+    # walked every session; seam=stubbed typing; no_claim=timing between passes
+    def test_a_canary_awaiting_its_retry_is_the_only_one_visited
+      a = entry(pid: 1, label: "app/a")
+      b = entry(pid: 2, label: "app/b")
+      left = [a, b]
+      results = lambda do |e, visited|
+        next :unconfirmed if e.pid == 1 && visited.count(1).zero?
+
+        left.delete(e)
+        :confirmed
+      end
+      result, visited = run_worker(-> { plan_of(*left) }, results)
+      assert_equal :done, result
+      assert_equal [1, 1, 2], visited
+    end
+
+    def test_a_worker_that_cannot_plan_still_reports_in
+      ENV["SWITCHBOARD_RESTART_CEILING"] = "3"
+      seen = nil
+      stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(error: :tmux_unreadable) }) do
+        t = 0.0
+        result = Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 },
+                                             sleeper: ->(_) { seen ||= Restart::Worker.running("sock") })
+        assert_equal :unreadable, result
+      end
+      refute_nil seen, "--status and --stop see a worker waiting to plan"
+    end
+
+    # Value: protects=a skip clears once the session is restarted by hand, and an up-to-date
+    # session from an untrusted launcher is never flagged; fails_when=a skip row (no target)
+    # holds while the process lives; why_new=holds? needed a target; seam=identity and file
+    # stubbed; no_claim=launcher trust
+    def test_skips_clear_when_the_version_moves_and_an_up_to_date_session_is_no_skip
+      e = entry
+      e.target = nil
+      Restart::Outcome.record(e, :skipped_no_binary)
+      row = Restart::Outcome.all.first
+      stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
+        stub_method(PaneKeys, :current, ->(_) { { version: "2.1.335" } }) { assert Restart::Outcome.holds?(row) }
+        stub_method(PaneKeys, :current, ->(_) { { version: "2.1.337" } }) { refute Restart::Outcome.holds?(row) }
+      end
+      one, w1 = workspace("one")
+      plan = with_sessions([rec(1, one), rec(2, one, version: "2.1.337")], cwds: { 1 => one, 2 => one },
+                           ttys: { 1 => "ttys001", 2 => "ttys002" }, binary: ->(pid) { pid == 1 ? "/bin/claude" : nil }) do
+        Restart.plan({ one => w1 })
+      end
+      assert_empty plan.skipped
+      assert_equal 1, plan.current
+    end
+
+    def test_a_request_whose_worker_never_started_is_not_left_for_later
+      one = plan_of(entry)
+      stub_method(Restart, :plan, ->(*, **) { one }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) {}) do
+          stub_method(CLI, :spawn_restart_worker, -> { false }) { assert_equal 4, cli("--all").first }
+        end
+      end
+      assert_empty Restart::Requests.files(Restart::Requests.socket), "an --all from a failed run never widens a later one"
+    end
+
+    def test_a_launcher_that_closes_its_output_and_hangs_is_cut_off
+      slow = path("slow-eof")
+      File.write(slow, "#!/bin/sh\necho 2.1.337\nexec 1>&-\nsleep 5\n")
+      File.chmod(0o755, slow)
+      t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_nil Restart.capture([slow, "--version"], timeout: 0.3)
+      # gstack-timing-ok: the cut-off is the behavior; 3 s is ten times the timeout and under the 5 s sleep
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 3
+    end
+
+    # Value: protects=--stop never lets a pending Enter through; fails_when=TERM during the
+    # settle wait still restarts the session; why_new=stopping? was checked only between
+    # sessions; seam=FakePane; no_claim=the signal trap itself
+    def test_a_stop_while_typing_takes_the_text_back_out
+      fake = FakePane.new
+      with_pane(fake) do
+        stub_method(Tmux, :send_literal, lambda { |_, text|
+          Restart::Worker.stop!
+          fake.type(text)
+        }) { assert_equal :waiting, Restart::Claude.restart(entry) }
+      end
+      refute fake.entered?
+      assert_equal "", fake.box
+    ensure
+      Restart::Worker.instance_variable_set(:@stop, false)
+    end
+
+    def test_another_servers_stale_sessions_are_counted_and_listed
+      one, w1 = workspace("one")
+      plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: { 1 => "ttys001" }, panes: {}, tmux_elsewhere: true) do
+        Restart.plan({ one => w1 })
+      end
+      assert_equal 1, plan.elsewhere
+      assert(CLI.send(:restart_listing, plan, all: false).any? { |l| l.include?("1 stale session(s) in another tmux server's panes") })
     end
   end
 end

@@ -13,9 +13,12 @@ module Switchboard
 
       def dir = File.join(Restart.dir, ".requests")
 
+      # The server's socket path ($TMUX names it inside tmux; outside, tmux's default socket), so a
+      # run from a plain terminal and one inside tmux share one worker for one server.
       def socket
         s = ENV["TMUX"].to_s.split(",").first.to_s
-        s.empty? ? "default" : s
+        s = File.join(ENV["TMUX_TMPDIR"].to_s.empty? ? "/tmp" : ENV["TMUX_TMPDIR"], "tmux-#{Process.uid}", "default") if s.empty?
+        Paths.real_or_self(s)
       end
 
       def prefix(socket) = KeyedMarkerStore.key(socket)
@@ -148,6 +151,7 @@ module Switchboard
           end
           plan = Restart.plan(workspaces.call, all: scope_all)
           if plan.error
+            write_state(socket, [], progress, ceiling, closing: false) # still here, for --status and --stop
             return :unreadable if clock.call - start >= ceiling
           else
             plan.skipped.each { |e| Outcome.record(e, e.reason) }
@@ -162,7 +166,7 @@ module Switchboard
               sweep
               return :done
             end
-            return :canary_failed if pass(order(@owed, initiator), progress, ceiling, clock) == :canary_failed
+            return :canary_failed if pass(order(@owed, initiator), progress, ceiling, clock, socket) == :canary_failed
           end
           sleeper.call(clock.call - start >= FAST_FOR ? SLOW_CAP : FAST)
         end
@@ -174,9 +178,11 @@ module Switchboard
         (others.empty? ? owed : others).sort_by { |e| e.label.to_s }
       end
 
-      def pass(entries, progress, ceiling, clock)
+      def pass(entries, progress, ceiling, clock, socket)
         canary = progress.values.any? { |p| p[:confirmed] }
-        entries.each do |e|
+        # Until one confirms, a session already sent /restart is the canary, and only it is visited.
+        trying = canary ? nil : entries.find { |e| (p = progress[e.key]) && p[:tries].positive? && !p[:done] }
+        (trying ? [trying] : entries).each do |e|
           return :stopped if stopping?
 
           prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0 }
@@ -185,6 +191,8 @@ module Switchboard
             prog[:done] = true
             next
           end
+          prog[:last] = :visiting # --status names the session in hand, not "queued"
+          write_state(socket, @owed, progress, ceiling, closing: false)
           sent = false
           result = Claude.restart(e, on_send: lambda {
             sent = true
@@ -204,8 +212,11 @@ module Switchboard
         when :confirmed
           Outcome.forget(entry.key)
           prog[:done] = prog[:confirmed] = true
-        when :lost then finish(entry, prog, :lost_after_restart)
-        when :failed_send then finish(entry, prog, :failed_send)
+        # A canary that dies or sticks in its prompt stops the run like one that never confirms:
+        # a broken update must not walk the fleet one session at a time.
+        when :lost, :failed_send
+          finish(entry, prog, result == :lost ? :lost_after_restart : :failed_send)
+          return :canary_failed unless canary
         when :gone, :rc then prog[:done] = true
         when :unconfirmed
           return unless prog[:tries] > RETRIES

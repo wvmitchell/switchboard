@@ -39,8 +39,9 @@ module Switchboard
     # stale: sessions to restart (rc ones included, flagged); skipped: stale-or-unknown
     # sessions a run can't reach, each with a reason (an Outcome kind); current: how many are
     # already on their target; outside: live sessions outside every workspace (--all adds
+    # them); elsewhere: stale sessions in another tmux server's panes (that server's run restarts
     # them); error: :sessions_unreadable or :tmux_unreadable, when nothing could be planned.
-    Plan = Struct.new(:stale, :skipped, :current, :outside, :targets, :error, keyword_init: true) do
+    Plan = Struct.new(:stale, :skipped, :current, :outside, :elsewhere, :targets, :error, keyword_init: true) do
       def owed = stale.reject(&:rc)
       def rc = stale.select(&:rc)
     end
@@ -73,7 +74,7 @@ module Switchboard
       live = ClaudeSessions.records.select do |r|
         r[:kind] == ClaudeSessions::INTERACTIVE && ProcessIdentity.alive?(r[:pid]) && ProcessIdentity.same?(r[:pid], r[:proc_start])
       end
-      out = Plan.new(stale: [], skipped: [], current: 0, outside: 0, targets: [])
+      out = Plan.new(stale: [], skipped: [], current: 0, outside: 0, elsewhere: 0, targets: [])
       return out if live.empty?
 
       panes = Tmux.panes_by_tty or return Plan.new(error: :tmux_unreadable)
@@ -82,6 +83,12 @@ module Switchboard
       probes = {}
       live.each { |r| sort_into(out, r, cwds[r[:pid]], roots, workspaces, panes, probes, all) }
       out.targets = probes.values.compact.uniq.sort
+      # A launcher we won't run can't say what's installed, but a session already on the newest
+      # version any trusted launcher reports is not behind: counting it as skipped would flag an
+      # up-to-date session forever.
+      newest = out.targets.max
+      current, out.skipped = out.skipped.partition { |e| e.reason == :skipped_no_binary && newest && e.running >= newest }
+      out.current += current.size
       out
     end
 
@@ -98,6 +105,7 @@ module Switchboard
         if cwd.nil? && recorded # lsof couldn't place one that says it's in a workspace: unknown, never "fine"
           entry.real = recorded
           entry.label = "#{workspaces[recorded].project}/#{workspaces[recorded].display_name}"
+          entry.running = parse_version(rec[:version])
           return skip(out, entry, :skipped_unknown_cwd)
         end
         out.outside += 1
@@ -115,7 +123,7 @@ module Switchboard
 
       tty = Tmux.normalize_tty(PaneKeys.tty_of(rec[:pid]).to_s)
       entry.pane = tty && panes[tty]&.[](:pane)
-      return out if entry.pane.nil? && under_tmux?(rec[:pid]) # another server's pane: its own run's
+      return out.elsewhere += 1 if entry.pane.nil? && under_tmux?(rec[:pid]) # another server's pane: its own run's
       return skip(out, entry, :skipped_not_in_tmux) unless entry.pane
 
       out.stale << entry
@@ -196,7 +204,11 @@ module Switchboard
 
         out << chunk unless chunk == :wait_readable || out.bytesize >= PROBE_CAP
       end
-      Process.wait(pid) if out
+      # EOF isn't exit: a launcher that closes its output and hangs still gets the deadline.
+      if out && !ProcessIdentity.wait_within(pid, [stop - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0.05].max)
+        ProcessIdentity.terminate_group(pid)
+        out = nil
+      end
       out
     rescue StandardError
       nil
@@ -274,6 +286,10 @@ module Switchboard
 
         running = Restart.parse_version(PaneKeys.current(row["pid"])&.[](:version))
         target = Restart.parse_version(row["target"])
+        # A skip has no target: it holds until the session runs another version than it did
+        # (restarted by hand), or the process is gone.
+        return running.nil? || running == Restart.parse_version(row["running"]) unless target
+
         !(running && target && running >= target)
       end
 

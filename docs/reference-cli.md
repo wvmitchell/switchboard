@@ -556,7 +556,8 @@ its prompt, the same rules the [session-name sync](explanation-session-name-sync
 follows. A session that stays busy for an hour is left alone and reported.
 
 By default it looks only at sessions working in a switchboard workspace. `--all` adds
-every other Claude session in a pane on this tmux server.
+every other Claude session in a pane on this tmux server. A session in another tmux
+server's pane is counted and left for a run on that server.
 
 Sessions with **Remote Control** on are listed but not restarted yet: Claude refuses
 `/restart` while a session is connected, so for now each needs `/remote-control` →
@@ -610,7 +611,7 @@ on the new version or has exited.
 | `[failed-send]` | `/restart` couldn't be taken back out of the prompt after a gate closed; clear it. |
 | `[start-ceiling]` | No safe moment came within the hour. |
 | `[lost-after-restart]` | The session exited during its restart; the line names the `claude --resume` that reopens it, and stays for a day. |
-| `[canary-failed]` | The first restart didn't confirm, so the run stopped before touching any other session. |
+| `[canary-failed]` | The first restart didn't confirm, so the run stopped before touching any other session. A first restart whose session exited, or that left `/restart` in its prompt, stops the run the same way, under its own code. |
 | `[worker-error]` | The worker stopped on an unexpected error; the line names the log. |
 
 ### `switchboard sound [done|waiting|alert|failed]`

@@ -234,6 +234,7 @@ module Switchboard
       request = Restart::Requests.write(socket, all: opts[:all], initiator: ClaudeSessions.ancestor)
       result, cause = request ? Restart::Worker.hand_off(socket, request, spawn: -> { spawn_restart_worker }) : [:failed, "couldn't write its request"]
       if result == :failed
+        FileUtils.rm_f(request) if request # never left for a later run to pick up (its --all with it)
         warn "restart-stale: [worker-failed] the restart worker didn't start: #{cause}"
         return 4
       end
@@ -266,6 +267,9 @@ module Switchboard
         "  #{e.label}: [#{e.reason.to_s.tr('_', '-')}] #{what}; #{fix}"
       end
       lines << "  #{plan.outside} more Claude session(s) outside workspaces (use --all)" if plan.outside.positive? && !all
+      if plan.elsewhere.to_i.positive?
+        lines << "  #{plan.elsewhere} stale session(s) in another tmux server's panes (run restart-stale from that server)"
+      end
       lines
     end
 
