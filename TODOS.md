@@ -746,13 +746,3 @@ safe today; each is narrow).
   through switchboard's normal launch path (shell-launched and pane-root panes) and handle
   Codex's startup "Update available" menu. **Priority:** P2.
 
-- **Harden the restart worker alongside the Remote Control layer.** *Why:* the final review of
-  `restart-stale` left gaps that the owner ruled ship-as-notes, all in the worker the RC layer
-  rewrites anyway. Confirm only on reaching the target (not any newer version); key the canary
-  per launcher and target, so one install's success can't unguard another's sessions; requeue a
-  `[failed-send]` session when a rerun joins the worker; time the plan-error give-up from the
-  error streak, not the run's start, and record Outcomes when it gives up; honor `--stop` while
-  planning fails; drain or expire waiting requests on every worker exit; resolve a bare `claude`
-  the way the session would; indent `canary_left?`. Then live-check that the sessions file
-  exists at the post-`/restart` SessionStart, which the `∞` keep relies on. *Start in:*
-  `lib/switchboard/ops/restart/worker.rb`. **Priority:** P2.

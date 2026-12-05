@@ -10,6 +10,23 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.87.0] — Restart Remote Control sessions too (2026-12-05)
+
+### Added
+- `switchboard restart-stale` now restarts Claude sessions with Remote Control on. Claude
+  won't restart a connected session, so switchboard turns Remote Control off, restarts the
+  session, and turns it back on, after every session without it and one at a time. It waits
+  until the session has been quiet for five minutes, so nobody using it from their phone is
+  cut off, and it never turns back on Remote Control you turned off yourself. If anything
+  goes wrong, Remote Control is turned back on and `doctor` says which session to check.
+
+### Fixed
+- A restart only counts once the session runs the installed version, not just a newer one.
+- With Claude installed more than one way, one install's successful restart no longer
+  unguards the sessions of another.
+- Running `restart-stale` again while it runs now retries a session it gave up on earlier.
+- A monitor's `∞` now survives a restart that Claude reports as a resume of the same session.
+
 ## [0.86.0] — Restart out-of-date Claude sessions in one command (2026-12-05)
 
 ### Added
