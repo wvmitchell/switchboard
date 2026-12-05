@@ -24,7 +24,7 @@ module Switchboard
     # `gc: false` for delete's preflight, which must change nothing.
     def plan(repo, path, base, gc: true)
       base = base.to_s
-      worktrees = Git.worktrees(repo, strict: true)
+      worktrees = WorkspaceList.trees(repo, strict: true)
       return nil unless worktrees
 
       here = real(path)

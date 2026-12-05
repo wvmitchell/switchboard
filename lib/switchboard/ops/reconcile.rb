@@ -78,7 +78,7 @@ module Switchboard
         names = project.worktrees.map { |w| Tmux.session_name(w) }
         # A listing git failed, or a worktree in it we couldn't read (non-UTF-8 path), would
         # make a live session look orphaned: leave the whole project alone.
-        next if names.empty? || Git.worktrees(project.path, strict: true).nil?
+        next if names.empty? || WorkspaceList.trees(project.path, strict: true).nil?
 
         verified << [project.name, project.path]
         valid.concat(names)
@@ -116,7 +116,7 @@ module Switchboard
     def prune_project(name, path, valid, live_paths, skipped, current, now, dry_run)
       Creation.with_project_lock(name) do
         live = Tmux.sessions or return []
-        fresh = Git.worktrees(path, strict: true) or return []
+        fresh = WorkspaceList.trees(path, strict: true) or return []
 
         paths = live_paths | fresh.reject { |w| w[:bare] }.map { |w| real(w[:path]) }
         names = fresh.reject { |w| w[:bare] }.map { |w| Tmux.session_name(Worktree.new(project: name, path: w[:path])) }
