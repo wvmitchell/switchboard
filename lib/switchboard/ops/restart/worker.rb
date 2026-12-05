@@ -210,14 +210,14 @@ module Switchboard
         end
       end
 
-      # A session now on its target has nothing left to report, unless its row still holds
-      # (Remote Control left off is reported until it's back, whatever the version).
+      # A session now on its target has nothing left to report, except Remote Control left off,
+      # reported until it's back whatever the version.
       def forget_caught_up(plan, progress)
         Array(plan.current_keys).each do |k|
           next if progress.dig(k, :done)
 
           row = Outcome.read(k)
-          Outcome.forget(k) if row && !Outcome.holds?(row)
+          Outcome.forget(k) if row && !(Outcome::RC_OFF.include?(row["kind"]) && Outcome.holds?(row))
         end
       end
 
@@ -270,14 +270,15 @@ module Switchboard
       # everything else is done.
       def order(owed, initiator, progress = {})
         asker = ->(e) { initiator && e.pid == initiator["pid"] && e.proc_start == initiator["proc_start"] }
+        # A session whose RC we turned off comes first, even the asker's (it's someone's phone),
+        # and while it's off no other RC session is touched. Sessions without RC go on beside it.
+        active = owed.find { |e| RemoteControl.rc_off?(e) || progress.dig(e.key, :rc_failed) }
         others = owed.reject(&asker)
         list = others.empty? ? owed : others
-        # A session whose RC we turned off comes before anything else: it's someone's phone.
-        active = list.find { |e| RemoteControl.rc_off?(e) || progress.dig(e.key, :rc_failed) }
-        return [active] if active
-
         plain, rc = list.partition { |e| !rc_work?(e, progress) }
-        return plain.sort_by { |e| e.label.to_s } unless plain.empty?
+        plain = plain.sort_by { |e| e.label.to_s }
+        return [active] + (plain - [active]) if active
+        return plain unless plain.empty?
         return [] if @rc_halt
 
         [rc.min_by { |e| e.label.to_s }]
@@ -295,8 +296,10 @@ module Switchboard
           trying[group(e)] ||= e if p && p[:tries].positive? && !p[:done]
         end
         visit = entries.select { |e| confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)] == e }
+        rc_visited = false
         visit.each do |e|
           return :stopped if stopping?
+          next if rc_visited && rc_work?(e, progress)
           next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)] != e
 
           prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) }
@@ -324,7 +327,7 @@ module Switchboard
 
           # One in flight per install until its first confirms; one RC session at a time.
           trying[group(e)] = e if sent && !prog[:confirmed]
-          return :waiting if rc_work?(e, progress)
+          rc_visited = true if rc_work?(e, progress) # one RC session per pass
         end
         :waiting
       end

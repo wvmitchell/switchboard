@@ -982,7 +982,7 @@ module Switchboard
       Restart::Outcome.record(left_off, :rc_left_off)
       Restart::Requests.write("sock", all: false)
       plan = Restart::Plan.new(stale: [], skipped: [], current: 2, current_keys: [skip_row.key, left_off.key], outside: 0, targets: [NEW])
-      stub_method(Restart::Outcome, :holds?, ->(row, *) { row["kind"] == "rc_left_off" }) do
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do # a skip row with no target holds too
         stub_method(Restart, :plan, ->(*, **) { plan }) do
           assert_equal :done, Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) {})
         end

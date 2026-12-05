@@ -560,5 +560,20 @@ module Switchboard
       plan = stubs.reverse.reduce(-> { Restart.plan({}) }) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
       assert_equal [7], plan.owed.map(&:pid), "not --all, on its target, but its RC is ours to bring back"
     end
+
+    # Value: protects=while one session's RC is off, no other RC session is touched, even when
+    # the RC-off one is the asker, and sessions without RC keep going; fails_when=a second RC
+    # session is disconnected, or a failing reconnect starves everything else; why_new=order's
+    # asker and rc_failed cases; seam=rc_off? stubbed; no_claim=the RC keys
+    def test_an_rc_off_asker_still_goes_first_with_plain_sessions_beside_it
+      asker = rc(1, "app/monitor")
+      other_rc = rc(2, "app/b-rc")
+      plain_one = plain(3, "app/c")
+      initiator = { "pid" => 1, "proc_start" => "s" }
+      order = stub_method(Restart::RemoteControl, :rc_off?, ->(e) { e.pid == 1 }) do
+        Restart::Worker.order([asker, other_rc, plain_one], initiator, {})
+      end
+      assert_equal [1, 3], order.map(&:pid), "the RC-off asker, then sessions without RC; never the other RC session"
+    end
   end
 end
