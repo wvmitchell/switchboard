@@ -97,6 +97,7 @@ The full set lives in [`docs/`](docs/README.md):
   from install to your first switch in about ten minutes.
 - **How-to guides** — [install & upgrade](docs/howto-install-and-upgrade.md) ·
   [manage projects](docs/howto-manage-projects.md) ·
+  [agents with no repo](docs/howto-folder-projects.md) ·
   [agent state & sounds](docs/howto-agent-state-and-sounds.md) ·
   [keybindings](docs/howto-keybindings.md) ·
   [housekeeping](docs/howto-housekeeping.md) ·

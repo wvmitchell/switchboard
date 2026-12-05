@@ -18,6 +18,8 @@ depth behind it.
   clone, upgrading either, moving a clone install to brew, uninstalling.
 - [Manage projects and worktrees](howto-manage-projects.md) — add, clone, create,
   rename, remove.
+- [Run agents with no repo](howto-folder-projects.md) — folder projects: a standing
+  agent's workspace with no git, its sessions plain subfolders.
 - [Agent state & sounds](howto-agent-state-and-sounds.md) — enable exact dots,
   tune completion sounds.
 - [Customize keybindings](howto-keybindings.md) — remap `prefix-s`, bind a home

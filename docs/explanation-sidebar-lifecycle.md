@@ -347,12 +347,13 @@ folder name and its session lookups would go by the old rules, so rename refuses
 pid matches the pane's `@sb_reload` tag, so a leftover value can't vouch for a different
 process.
 
-A sidebar also sets `@sb_folders` to its pid when its code leaves folder projects alone
-(see [folder projects are left alone](explanation-architecture.md#folder-projects-are-left-alone)),
+A sidebar also sets `@sb_folders` to its pid when its code knows folder projects
+(see [folder projects](explanation-architecture.md#folder-projects-the-filesystem-is-the-truth)),
 and clears it before every exec like `@sb_caps`. It's a separate option rather than a token
 inside `@sb_caps` because older code compares `@sb_caps` exactly, and an extra token would
-make it read every new sidebar as unable to read names. A release that creates folder
-projects reads `@sb_folders` to make sure no running sidebar predates it.
+make it read every new sidebar as unable to read names. Creating or re-adding a folder
+project reads `@sb_folders` on every sidebar pane and refuses while one predates it: that
+sidebar would ask git about the new project's folder.
 
 **Untagged panes are restarted instead.** A sidebar older than 0.59, or one on tmux older
 than 3.0, has no tag, and `SIGUSR1`'s default action would kill it. So it's restarted with

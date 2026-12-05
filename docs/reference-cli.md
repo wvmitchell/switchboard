@@ -150,6 +150,16 @@ is the repo working dir; `base-ref` (optional) overrides the global `base` for
 that project. The repo on disk is untouched. Errors if the path isn't a git repo
 or the name is taken.
 
+A folder holding a `.switchboard-project` marker (a folder project that `remove` left on
+disk) is re-added as a folder project, and then the name is optional: `switchboard add
+<path>` names it after its folder. A path inside a registered folder project is refused.
+
+Every way of registering a project (`add`, `clone`, `create`) refuses a name that would
+share a folder with a registered project (names that differ only in case, on a disk that
+ignores case) or the same `sb/<name>/` session prefix (`app.dev` and `app-dev`), and one
+whose folder under `worktree_root` is an unregistered folder project, printing the `add`
+that re-adds it.
+
 ### `switchboard remove <name>` (alias: `rm`)
 Unregister a project from the config. The repo and its worktrees on disk stay;
 re-add it any time. Unlike the sidebar's `d`, it does not tear down sessions, and `prune`
@@ -162,11 +172,20 @@ Clone a repo under `projects_root`, then register it. `name` defaults to the
 URL's basename (`git@host:org/repo.git` → `repo`). Errors if the name is taken or
 the destination exists.
 
-### `switchboard create <name>`
+### `switchboard create [--folder] <name>`
 Create a brand-new empty repo under `projects_root`, then register it. It starts with an
 empty initial commit, so `n` works in it right away. Errors if the name is taken, the
 destination exists, or the name has anything but letters, digits, `.`, `_` and `-` (or
 starts with `.`).
+
+With `--folder` (before or after the name) it makes a folder project instead: a folder
+`<worktree_root>/<name>` holding a `.switchboard-project` marker, registered with
+`kind: folder`. Its sessions are its subfolders, made by `n` or `switchboard new`. It
+prints the command that trusts the folder once in Claude (the last line, ready to paste).
+It refuses while any running sidebar is on a release from before folder projects (run
+`switchboard reload-sidebars`), and refuses a folder that already exists, pointing at
+`add` when that folder is a folder project. See
+[Run agents with no repo](howto-folder-projects.md).
 
 ### `switchboard new <project|.> ["task" | -]`
 Dispatch a new workspace the way the sidebar's `n` does: reserve a placeholder name,
@@ -201,8 +220,8 @@ the project). The path and record id follow.
 `$SWITCHBOARD_TASK` is never read, so an agent's own task can't leak into a dispatch.
 
 ### `switchboard projects [--names]`
-List the registered projects in config order: name, path and base ref, with `*` on the
-project the current directory is in. `--names` prints just the names, one per line, for
+List the registered projects in config order: name, path and base ref (`(folder)` for a
+folder project, which has none), with `*` on the project the current directory is in. `--names` prints just the names, one per line, for
 scripts. With none registered it says how to add one.
 
 ### `switchboard refresh [name] [--poke PANE]`
@@ -376,8 +395,8 @@ workspace it dispatched, so it refuses anything that could lose work.
   After a rebase or amend, the commits you replaced still count until you push or
   `--force`. The last three are re-checked after its session closes, and git itself refuses a
   file written after that.
-- **`--force`** is for a human: it overrides `[dirty]`, `[unpushed]`, `[branches-unknown]`
-  and `[busy]` (exit 5) and nothing else. It never signals a process outside the session:
+- **`--force`** is for a human: it overrides `[dirty]`, `[unpushed]`, `[branches-unknown]`,
+  `[busy]` and `[has-files]` (exit 5) and nothing else. It never signals a process outside the session:
   one running in the folder (a dev server, someone's shell) refuses
   [`[process-alive]`](#delete-process-alive) even forced, named with its pid, so you stop
   it and retry.
@@ -388,6 +407,14 @@ workspace it dispatched, so it refuses anything that could lose work.
   `.env`, notes in a gitignored folder. `-n` lists them first.
 - **Agent history stays.** Claude's transcripts and Codex's sessions aren't switchboard's,
   and they're the record of what the agent did. Claude's folder is named in a `kept:` line.
+- **A folder project's session** has no git to ask, so the git checks are replaced by one:
+  anything in the folder switchboard didn't put there (its marker, its Claude hooks file
+  while that holds nothing else, `.DS_Store`) is the agent's work, and refuses
+  [`[has-files]`](#delete-has-files). Without `--force` only switchboard's own files are
+  removed, one by one, so a file written after the check keeps the folder. A session whose
+  marker can't be read is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
+  linked to a folder outside it is [`[linked-worktree]`](#delete-linked-worktree), forced
+  or not. There are no branches to remove.
 
 On success it prints stable lines a script can read, and exits 0:
 
@@ -438,10 +465,12 @@ do> (reference-cli.md#delete-<token>)`, then up to 20 indented detail lines. Exi
 | [`[listing-failed]`](#delete-listing-failed) | 4 |
 | [`[other-server]`](#delete-other-server) | 4 |
 | [`[tmux-unknown]`](#delete-tmux-unknown) | 4 |
+| [`[linked-worktree]`](#delete-linked-worktree) | 4 |
 | [`[dirty]`](#delete-dirty) | 5 |
 | [`[unpushed]`](#delete-unpushed) | 5 |
 | [`[branches-unknown]`](#delete-branches-unknown) | 5 |
 | [`[busy]`](#delete-busy) | 5 |
+| [`[has-files]`](#delete-has-files) | 5 |
 | [`[remove-failed]`](#delete-remove-failed) | 6 |
 | [`[partial]`](#delete-partial) | 7 |
 | [`[session-alive]`](#delete-session-alive) | 8 |
@@ -477,7 +506,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[inside]`, exit 4. You're inside it: your current directory, your tmux pane's session, or a parent process that's one of its panes. Fix: run it from another workspace or a shell outside this one, or press `d` in the sidebar.
 
 #### delete: not-yours
-`[not-yours]`, exit 4. The `--creation` record is missing, built a different folder or project, isn't for this tree (a tree re-created at the same path), or predates `delete --creation`. Fix: never fall back to deleting by name; ask a human.
+`[not-yours]`, exit 4. The `--creation` record is missing, built a different folder or project, isn't for this tree (a tree re-created at the same path), or predates `delete --creation`; or a folder session's marker can't be read. Fix: never fall back to deleting by name; ask a human.
 
 #### delete: building
 `[building]`, exit 4. Its build is still in flight. Fix: retry at the next check; still building after 10 minutes, ask a human.
@@ -489,7 +518,10 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[deleting]`, exit 4. Another delete of it is running (its receipt's owner is alive). A dead owner's delete is taken over automatically. Fix: retry at the next check.
 
 #### delete: listing-failed
-`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry.
+`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, say), run `switchboard doctor` instead.
+
+#### delete: linked-worktree
+`[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it: a worktree of some repo elsewhere, or a repo with a worktree elsewhere (named, with the `git worktree remove` to run). Removing it would break the other side, so even `--force` refuses. It also refuses when the folder holds too many entries to check them all. Fix: remove or move the linked worktree first, or ask a human.
 
 #### delete: other-server
 `[other-server]`, exit 4. Its record was made on another tmux server, which this command can't see. Fix: run the same command from a shell inside that server.
@@ -508,6 +540,9 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 
 #### delete: busy
 `[busy]`, exit 5. Someone may still be using it: an agent thinking or waiting, a live agent process with no idle report since it started, a Claude session with a dialog open, background work still running, or an idle only a moment old (found by its command line or session file, however it was launched), a live ∞ monitor, a ◷ hold, another tmux client attached, or a process running in it outside its tmux session (named with its pid). A process inside one of the session's panes doesn't count: closing the session stops it. Only a process's working folder counts; one that merely has a file open in it isn't found, and neither is another user's process or, on Linux, one of yours that hides itself (`ssh-agent`, `gpg-agent`). A tmux server started in the folder doesn't count: it holds nothing there. A process scan that fails, or a Claude session it can't read, counts as busy. An agent idle at its prompt doesn't, however long ago it finished: the newest hook report is `done` and was written after every agent in it started (an agent a wrapper script restarted counts on its own). An agent whose hooks never report (Codex with its global block untrusted, or Claude with hooks off) has no such report, so it needs `--force`. Fix: wait for it and retry at the next check, or ask a human.
+
+#### delete: has-files
+`[has-files]`, exit 5. A folder project's session holds files switchboard didn't make: the agent's work, with no git to say whether it's saved anywhere. What's at its top is listed below the line, any git repository inside it first. Fix: move what you want to keep out of the folder, then retry, or ask a human (only a human approves `--force`, which removes it all).
 
 #### delete: remove-failed
 `[remove-failed]`, exit 6. Git refused or failed, or the folder's removal couldn't be confirmed. The session is closed. Fix: retry the same command once; fails again, ask a human with git's message.
