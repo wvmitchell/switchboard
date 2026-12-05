@@ -42,6 +42,13 @@ fast, and the per-worktree reflog parse is cached by mtime), and it buys
 correctness for free — the map is never out of date with the territory, because
 the territory *is* the map.
 
+Nothing outside one adapter asks git for that list directly, though. Every caller lists
+a project's workspaces through `WorkspaceList`, and asks which repo a path belongs to
+through `Model` (`hook_root`, `workspace_at`) or `Registrar`. Today those answer exactly
+as git does. The point is that a project with no git behind it will answer through the
+same few places once switchboard has one, instead of every caller asking git about
+whatever repo happens to enclose it. `test/git_listing_guard_test.rb` fails when a new direct call appears.
+
 ### The PR cache keeps a badge as long as its branch
 
 gh's queries are windows, not the full history: the 200 most recently *updated* PRs

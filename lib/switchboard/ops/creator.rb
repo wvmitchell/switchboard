@@ -326,7 +326,7 @@ module Switchboard
       # One strict read decides it: a failed listing, or a path it couldn't decode, could hide
       # the worktree that has it checked out. A repo always lists its main worktree, so an
       # empty list is a failure too.
-      listed = Git.worktrees(repo, strict: true)
+      listed = WorkspaceList.trees(repo, strict: true)
       return "couldn't list worktrees" if listed.nil? || listed.empty?
 
       holder = listed.find { |w| w[:branch] == branch }

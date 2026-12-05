@@ -700,7 +700,7 @@ module Switchboard
     # Wire agent-state hooks into a single worktree's local agent settings
     # (scoped, never global). Defaults to the worktree you're standing in.
     def enable_hooks(path = nil)
-      worktree = Git.toplevel(File.expand_path(path || ".")) or return warn("not inside a git worktree (pass a path)")
+      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree (pass a path)")
 
       AgentHooks.enable(worktree) # claude, per-worktree
       # current?, not enabled?: an older release's hooks would still read as enabled after a
@@ -734,7 +734,7 @@ module Switchboard
     # The per-worktree opt-out: every new worktree gets the hooks, so this is how one goes
     # without. False (exit 1) when they're still there, since disable swallows a failed write.
     def disable_hooks(path = nil)
-      worktree = Git.toplevel(File.expand_path(path || ".")) or return warn("not inside a git worktree (pass a path)")
+      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree (pass a path)")
 
       AgentHooks.disable(worktree) # claude, per-worktree
       # disable leaves a file it can't parse or read untouched, and enabled? reads that as off:
