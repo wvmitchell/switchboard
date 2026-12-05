@@ -345,7 +345,7 @@ module Switchboard
 
     # Is there a folder project anywhere inside `dir` (or is it one)? Never stray either.
     def holds_a_folder_project?(dir)
-      Find.find(dir) { |f| return true if File.basename(f) == FolderMarkers::PROJECT_MARKER && File.lstat(f).file? }
+      Find.find(dir, ignore_error: false) { |f| return true if File.basename(f) == FolderMarkers::PROJECT_MARKER && File.lstat(f).file? }
       false
     rescue StandardError
       true # unsure: never call it stray
