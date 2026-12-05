@@ -268,7 +268,9 @@ module Switchboard
       def all
         KeyedMarkerStore.entries(dir).filter_map do |file, content, _|
           data = JSON.parse(content)
-          data.is_a?(Hash) && KINDS.key?(data["kind"]) ? data.merge("key" => File.basename(file)) : nil
+          next nil unless data.is_a?(Hash) && KINDS.key?(data["kind"]) && data["pid"].is_a?(Integer) && data["proc_start"].is_a?(String)
+
+          data.merge("key" => File.basename(file))
         rescue StandardError
           nil
         end
@@ -277,7 +279,11 @@ module Switchboard
       # The rows that still hold: the session is still its process and still behind its
       # target. A lost one holds for LOST_FOR. ps failing keeps a row (unknown is not gone).
       def live(now: Time.now)
-        all.select { |o| holds?(o, now) }.sort_by { |o| [o["label"].to_s, o["at"].to_i] }
+        all.select do |o|
+          holds?(o, now)
+        rescue StandardError # one odd row never hides the rest, or crashes doctor
+          true
+        end.sort_by { |o| [o["label"].to_s, o["at"].to_i] }
       end
 
       def holds?(row, now = Time.now)

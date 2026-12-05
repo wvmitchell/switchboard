@@ -819,5 +819,59 @@ module Switchboard
       assert_equal 1, plan.elsewhere
       assert(CLI.send(:restart_listing, plan, all: false).any? { |l| l.include?("1 stale session(s) in another tmux server's panes") })
     end
+
+    # Value: protects=a canary that never confirms ends the run however it leaves: it drops out
+    # of the plan (exited between passes), comes back gone, or hits its hour; fails_when=the
+    # next session becomes the canary; why_new=the canary was found in each plan, not held;
+    # seam=stubbed plan, typing and identity; no_claim=why the canary failed
+    def test_a_canary_that_leaves_or_times_out_unconfirmed_stops_the_run
+      a = entry(pid: 1, label: "app/a")
+      b = entry(pid: 2, label: "app/b")
+      left = [a, b]
+      exits = lambda do |e, _|
+        left.delete(a) if e.pid == 1 # its process exits after the unconfirmed try
+        :unconfirmed
+      end
+      result, visited = stub_method(ProcessIdentity, :identity, ->(*) { :different }) { run_worker(-> { plan_of(*left) }, exits) }
+      assert_equal :canary_failed, result
+      assert_equal [1], visited
+      assert_equal ["lost_after_restart"], Restart::Outcome.all.map { |o| o["kind"] }
+
+      FileUtils.rm_rf(Restart::Outcome.dir)
+      result, visited = run_worker(-> { plan_of(entry(pid: 1, label: "app/a"), entry(pid: 2, label: "app/b")) },
+                                   ->(e, v) { e.pid == 1 && v.empty? ? :unconfirmed : :gone })
+      assert_equal :canary_failed, result
+      assert_equal [1, 1], visited, "the canary came back gone: nothing else touched"
+
+      FileUtils.rm_rf(Restart::Outcome.dir)
+      ENV["SWITCHBOARD_RESTART_CEILING"] = "6"
+      result, visited = run_worker(-> { plan_of(entry(pid: 1, label: "app/a"), entry(pid: 2, label: "app/b")) },
+                                   ->(e, v) { e.pid == 1 && v.empty? ? :unconfirmed : :held })
+      assert_equal :canary_failed, result
+      refute_includes visited, 2, "a canary out of time stops the run"
+      assert_equal ["canary_failed"], Restart::Outcome.all.map { |o| o["kind"] }
+    end
+
+    def test_an_enter_that_never_went_takes_the_text_back_out
+      fake = FakePane.new
+      with_pane(fake) do
+        stub_method(Tmux, :send_keys, lambda { |_, *keys|
+          next false if keys == ["Enter"] # tmux refused the key
+
+          fake.press(*keys)
+        }) { assert_equal :waiting, Restart::Claude.restart(entry) }
+      end
+      assert_equal "", fake.box
+      assert_equal "2.1.335", fake.version
+    end
+
+    def test_a_malformed_row_is_never_listed_and_never_crashes_doctor
+      FileUtils.mkdir_p(Restart::Outcome.dir)
+      File.write(File.join(Restart::Outcome.dir, "bad1"), JSON.generate("kind" => "failed_send"))
+      File.write(File.join(Restart::Outcome.dir, "bad2"), JSON.generate("kind" => "failed_send", "pid" => "x", "proc_start" => 1))
+      assert_empty Restart::Outcome.all
+      out, = capture_io { Doctor.doctor_restarts }
+      assert_equal "", out
+    end
   end
 end

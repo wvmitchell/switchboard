@@ -155,6 +155,8 @@ module Switchboard
             return :unreadable if clock.call - start >= ceiling
           else
             plan.skipped.each { |e| Outcome.record(e, e.reason) }
+            return :canary_failed if canary_left?(progress, plan)
+
             @owed = plan.owed.reject { |e| progress.dig(e.key, :done) }
             write_state(socket, @owed, progress, ceiling, closing: false)
             return :stopped if stopping?
@@ -172,6 +174,30 @@ module Switchboard
         end
       end
 
+# The canary is the session sent /restart before any confirmed. It's held across passes, not
+# found in each plan: one that drops out of the plan without confirming (it exited, or RC came
+# on) ends the run, unless its version moved after all. True when the run must stop.
+def canary_left?(progress, plan)
+  return false if progress.values.any? { |p| p[:confirmed] }
+
+  key, prog = progress.find { |_, p| p[:tries].positive? && !p[:done] }
+  return false if prog.nil? || plan.owed.any? { |e| e.key == key }
+
+  e = prog[:entry]
+  if ProcessIdentity.identity(e.pid, e.proc_start) == :different
+    finish(e, prog, :lost_after_restart)
+    return true
+  end
+  now = Restart.parse_version(PaneKeys.current(e.pid)&.[](:version))
+  if now && now > e.running
+    Outcome.forget(e.key)
+    prog[:done] = prog[:confirmed] = true
+    return false
+  end
+  finish(e, prog, :canary_failed)
+  true
+end
+
       # The asker last: only once everything else is done.
       def order(owed, initiator)
         others = owed.reject { |e| initiator && e.pid == initiator["pid"] && e.proc_start == initiator["proc_start"] }
@@ -185,8 +211,12 @@ module Switchboard
         (trying ? [trying] : entries).each do |e|
           return :stopped if stopping?
 
-          prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0 }
+          prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e }
           if clock.call - prog[:first] >= ceiling
+            if prog[:tries].positive? && !canary # the canary never got its retry: stop, don't move on
+              finish(e, prog, :canary_failed)
+              return :canary_failed
+            end
             Outcome.record(e, :start_ceiling, prog[:last]&.to_s)
             prog[:done] = true
             next
@@ -217,7 +247,12 @@ module Switchboard
         when :lost, :failed_send
           finish(entry, prog, result == :lost ? :lost_after_restart : :failed_send)
           return :canary_failed unless canary
-        when :gone, :rc then prog[:done] = true
+        when :gone, :rc
+          if prog[:tries].positive? && !canary # the canary exited, or RC came on, before it confirmed
+            finish(entry, prog, result == :gone ? :lost_after_restart : :canary_failed)
+            return :canary_failed
+          end
+          prog[:done] = true
         when :unconfirmed
           return unless prog[:tries] > RETRIES
 

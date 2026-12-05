@@ -79,8 +79,10 @@ module Switchboard
            !Worker.stopping? # a --stop that landed while we typed takes our text back out
           settled = true
           on_send&.call
-          Tmux.send_keys(pane, "Enter")
-          return confirm(entry, fresh)
+          return confirm(entry, fresh) if Tmux.send_keys(pane, "Enter")
+
+          # Enter never went: our text is still in the box, so take it back like any other miss.
+          return back_out(pid, start, pane, tty, COMMAND, sent_at, here) == :backed_out ? :waiting : :failed_send
         end
         settled = true
         back_out(pid, start, pane, tty, COMMAND, sent_at, here) == :backed_out ? :waiting : :failed_send
