@@ -108,6 +108,24 @@ module Switchboard
       assert_empty Leftovers.scan(config)[:order], "a folder session's order is not an orphan"
     end
 
+    # Value: protects=a folder project outside any repo doesn't switch off the leftovers checks
+    # for every project; fails_when=context asks git about it and its failure nils the listing;
+    # why_new=folder projects are new; seam=none; no_claim=a newer release's own folder scans
+    def test_a_folder_project_outside_any_repo_keeps_the_stray_check_on
+      plain = path("plain-ops")
+      FileUtils.mkdir_p(plain)
+      File.write(File.join(plain, FolderMarkers::PROJECT_MARKER), %({"v":1}\n))
+      assert_nil Git.worktrees(plain, strict: true), "the premise: git fails outside a repo"
+      File.write(Config.path, YAML.dump("worktree_root" => @root, "base" => "main",
+                                        "projects" => [{ "name" => "app", "path" => @app },
+                                                       { "name" => "ops", "path" => @ops, "kind" => "folder" },
+                                                       { "name" => "plain-ops", "path" => plain, "kind" => "folder" }]))
+      stray = File.join(@root, "app", "stray")
+      FileUtils.mkdir_p(stray)
+      assert_includes Leftovers.stray_folders(config).map { |d| Paths.real_or_self(d) }, real(stray)
+      assert_equal ["app"], Deletion.listings(config).keys, "delete skips it instead of failing every delete"
+    end
+
     def test_hooks_are_refreshed_only_in_git_worktrees
       trees = Installer.configured_worktrees.map { |p| Paths.real_or_self(p) }
       assert_includes trees, real(@feat)
@@ -137,6 +155,12 @@ module Switchboard
       assert_equal "listing-failed", result.token
       assert_match(/switchboard upgrade/, result.fix)
       assert Dir.exist?(@session), "nothing was touched"
+      # Value: protects=doctor never advises rm -rf for a folder session; fails_when=files_left
+      # stops rejecting folder receipts; why_new=folder sessions are new; seam=none;
+      # no_claim=a newer release's own cleanup of folder sessions
+      File.write(File.join(@session, "notes.md"), "mine\n")
+      left = Leftovers.files_left(config).map { |d| Paths.real_or_self(d) }
+      refute_includes left, real(@session), "a folder session's files are never offered for rm -rf"
       FileUtils.rm_rf(@session) # gone: git-era code would read this receipt as finishable
       assert_empty Leftovers.scan(config)[:delete_receipt], "prune leaves it for newer code"
       refute_empty DeleteReceipt.all, "the receipt survives"
