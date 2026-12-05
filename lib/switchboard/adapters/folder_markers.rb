@@ -23,6 +23,26 @@ module Switchboard
       project?(receipt["repo"]) || (receipt["path"].to_s != "" && project?(File.dirname(receipt["path"].to_s)))
     end
 
+    # The path is a folder project or sits anywhere inside one (a session, a subfolder),
+    # as written or through a symlink.
+    def inside?(path)
+      return false if path.to_s.empty?
+
+      lexical = File.expand_path(path.to_s)
+      real = begin
+        File.realpath(lexical)
+      rescue SystemCallError
+        nil
+      end
+      [lexical, real].compact.uniq.any? { |dir| ancestry(dir).any? { |d| project?(d) } }
+    end
+
+    def ancestry(dir)
+      dirs = [dir]
+      dirs << (dir = File.dirname(dir)) until File.dirname(dir) == dir
+      dirs
+    end
+
     def marker?(dir, name)
       return false if dir.to_s.empty?
 

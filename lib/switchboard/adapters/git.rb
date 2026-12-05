@@ -99,8 +99,10 @@ module Switchboard
 
     # The repo root for a path (resolving up from a subdir), or nil if the path
     # isn't inside a git working tree. Used to validate "register this dir".
+    # Nil inside a folder project too: git would answer for whatever repo encloses it.
     def toplevel(path)
       return nil unless File.directory?(path)
+      return nil if FolderMarkers.inside?(path)
 
       top = capture(path, "rev-parse", "--show-toplevel").strip
       top.empty? ? nil : top

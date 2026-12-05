@@ -203,6 +203,44 @@ module Switchboard
       assert_match(/ops: a folder project needs a newer switchboard/, err)
     end
 
+    # Value: protects=a newer release's folder session never becomes a row this sidebar's
+    # d/r would run git on; fails_when=inject_creations splices folder-project records;
+    # why_new=folder projects are new; seam=none; no_claim=the record itself stays on disk
+    def test_a_folder_projects_creation_records_get_no_sidebar_row
+      Creation.create(project: "ops", name: "late-owl", path: File.join(@ops, "late-owl"), task: "")
+      Creation.create(project: "app", name: "new-hawk", path: File.join(@root, "app", "new-hawk"), task: "")
+      sb = Sidebar.allocate
+      sb.instance_variable_set(:@config, config)
+      sb.instance_variable_set(:@nodes, [Tree::Node.new(kind: "proj", project: "app"), Tree::Node.new(kind: "proj", project: "ops")])
+      sb.send(:inject_creations, Creation.all)
+      assert_equal %w[new-hawk], sb.instance_variable_get(:@nodes).select { |n| n.kind == "ws" }.map(&:name)
+      assert_equal 2, Creation.all.size
+    end
+
+    # --- commands run from inside a folder project ---------------------------------------
+
+    # Value: protects=new ., rename, enable-hooks and the hook stamp never resolve the repo a
+    # folder project sits in; fails_when=Git.toplevel answers inside one; why_new=folder
+    # projects are new; seam=none; no_claim=a folder project that is itself a git repo
+    def test_git_never_answers_for_a_path_inside_a_folder_project
+      outer_top = real(Git.toplevel(@outer))
+      [@ops, @session].each do |dir|
+        assert_nil Git.toplevel(dir), dir
+        assert_nil Model.workspace_at(config, dir), dir
+      end
+      assert_equal outer_top, real(Git.toplevel(@root)), "the enclosing repo still answers outside it"
+    end
+
+    def test_a_symlink_into_a_folder_project_is_refused_like_the_folder
+      link = path("alias")
+      File.symlink(@session, link)
+      entry, err = Registrar.register(config, link, name: "ops2")
+      assert_nil entry
+      assert_match(/folder project/, err)
+      assert FolderMarkers.inside?(link)
+      refute FolderMarkers.inside?(@root)
+    end
+
     # --- refusing what only a newer release can do -------------------------------------
 
     # Value: protects=this release never registers a project named --folder or a git project

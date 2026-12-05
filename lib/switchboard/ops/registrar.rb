@@ -17,7 +17,7 @@ module Switchboard
     def register(config, path, name: nil, base: nil)
       # Before git: a folder project (or any folder in one) inside some repo would otherwise
       # register that repo.
-      if in_folder_project?(File.expand_path(path.to_s))
+      if FolderMarkers.inside?(path)
         return [nil, "#{path} is in a folder project, which needs a newer switchboard; run `switchboard upgrade`"]
       end
 
@@ -90,18 +90,6 @@ module Switchboard
       return [nil, "create failed: #{name}"] unless Git.init(dest)
 
       register(config, dest, name: name, base: base)
-    end
-
-    # The folder is a folder project, or sits anywhere inside one (a session, a subfolder).
-    def in_folder_project?(dir)
-      loop do
-        return true if FolderMarkers.project?(dir)
-
-        parent = File.dirname(dir)
-        return false if parent == dir
-
-        dir = parent
-      end
     end
 
     # Project name from a git URL: the last path segment, minus a trailing
