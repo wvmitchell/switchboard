@@ -66,10 +66,10 @@ module Switchboard
       end
 
       source = payload["source"]
-      # New/resumed/forked process only. An in-place `/restart` reports `startup` from the same
-      # process, whose loop survived, so the marker stays when that process declared it.
-      if MonitoringNudge.clears_on?(source) &&
-         !(source == "startup" && Monitoring.owned_by?(wt.path, ClaudeSessions.ancestor))
+      # New/resumed/forked process only. An in-place `/restart` reports `startup` or `resume`
+      # (both seen live) from the same process, whose loop survived: the marker stays when that
+      # very process (pid and start time) declared it. A real resume or fork is a new process.
+      if MonitoringNudge.clears_on?(source) && !Monitoring.owned_by?(wt.path, ClaudeSessions.ancestor)
         Monitoring.clear(wt.path)
       end
       puts MonitoringNudge.context_json if MonitoringNudge.nudges_on?(source) # + clear/compact: re-teach

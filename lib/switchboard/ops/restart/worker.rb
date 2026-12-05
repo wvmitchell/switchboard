@@ -35,10 +35,14 @@ module Switchboard
 
       def pending?(socket) = files(socket).any?
 
-      # Every waiting request, removed as it's read.
-      def take(socket)
+      TTL = 600 # a request older than this was a worker's that stopped early: never a new run's
+
+      # Every waiting request, removed as it's read. One older than TTL is dropped unread, so an
+      # old `--all` never widens a later run.
+      def take(socket, now: Time.now)
         files(socket).filter_map do |f|
-          data = JSON.parse(File.read(f))
+          fresh = now - File.mtime(f) <= TTL
+          data = fresh ? JSON.parse(File.read(f)) : nil
           File.delete(f)
           data.is_a?(Hash) ? data : nil
         rescue StandardError
@@ -121,8 +125,9 @@ module Switchboard
 
       def stopping? = @stop == true
 
-      # Returns why it ended: :done, :stopped (TERM), :busy (another worker has the
-      # lock), :canary_failed, :unreadable (couldn't plan for the whole ceiling) or :error.
+      # Returns why it ended: :done, :idle (nothing was asked of it), :stopped (TERM), :busy
+      # (another worker has the lock), :canary_failed, :unreadable (couldn't plan for the
+      # whole ceiling) or :error.
       def run(socket, workspaces:, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
               sleeper: ->(s) { Restart.pause(s) })
         lock = try_lock(socket) or return :busy
@@ -132,31 +137,51 @@ module Switchboard
         fail_run(e)
         :error
       ensure
+        notify_left_off if lock
         FileUtils.rm_f(state_file(socket)) if lock
         lock&.close
       end
 
       def run_passes(socket, workspaces, clock, sleeper)
         @owed = []
+        @left_off = []
+        @rc_halt = false
         scope_all = false
         initiator = nil
         progress = {}
-        start = clock.call
+        probes = {}
+        error_since = nil
         ceiling = Restart.setting("CEILING", 3600)
+        start = clock.call
+        RemoteControl.take_over
         sweep
+        first = true
         loop do
-          Requests.take(socket).each do |r|
+          requests = Requests.take(socket)
+          # Spawned for a request that's gone (its caller gave up waiting) and no RC session to
+          # finish: nothing was asked, so nothing is typed.
+          return :idle if first && requests.empty? && RemoteControl::Pending.all.empty?
+
+          first = false
+          requests.each do |r|
             scope_all ||= r["all"] == true
             initiator ||= r["initiator"]
           end
-          plan = Restart.plan(workspaces.call, all: scope_all)
+          requeue(progress) if requests.any?
+          plan = Restart.plan(workspaces.call, all: scope_all, probes: probes)
           if plan.error
-            write_state(socket, [], progress, ceiling, closing: false) # still here, for --status and --stop
-            return :unreadable if clock.call - start >= ceiling
+            write_state(socket, @owed, progress, ceiling, closing: false) # still here, for --status and --stop
+            return :stopped if stopping?
+
+            error_since ||= clock.call
+            return give_up(:unreadable) if clock.call - error_since >= ceiling
           else
+            error_since = nil
             plan.skipped.each { |e| Outcome.record(e, e.reason) }
+            Array(plan.current_keys).each { |k| Outcome.forget(k) unless progress.dig(k, :done) } # caught up: nothing to report
             return :canary_failed if canary_left?(progress, plan)
 
+            halt_rc(plan, progress, clock) if @rc_halt
             @owed = plan.owed.reject { |e| progress.dig(e.key, :done) }
             write_state(socket, @owed, progress, ceiling, closing: false)
             return :stopped if stopping?
@@ -168,71 +193,124 @@ module Switchboard
               sweep
               return :done
             end
-            return :canary_failed if pass(order(@owed, initiator), progress, ceiling, clock, socket) == :canary_failed
+            return :canary_failed if pass(order(@owed, initiator, progress), progress, ceiling, clock, socket) == :canary_failed
           end
           sleeper.call(clock.call - start >= FAST_FOR ? SLOW_CAP : FAST)
         end
       end
 
-# The canary is the session sent /restart before any confirmed. It's held across passes, not
-# found in each plan: one that drops out of the plan without confirming (it exited, or RC came
-# on) ends the run, unless its version moved after all. True when the run must stop.
-def canary_left?(progress, plan)
-  return false if progress.values.any? { |p| p[:confirmed] }
+      # After a reconnect fails, no other RC session is touched this run: only the failed one
+      # is still retried. The rest are left as they are (still listed by the next run).
+      def halt_rc(plan, progress, clock)
+        plan.owed.each do |e|
+          next unless rc_work?(e, progress) && !progress.dig(e.key, :rc_failed)
+          next if RemoteControl::Pending.read(e.key)&.[]("had_rc") # RC-off now: it must be finished
 
-  key, prog = progress.find { |_, p| p[:tries].positive? && !p[:done] }
-  return false if prog.nil? || plan.owed.any? { |e| e.key == key }
-
-  e = prog[:entry]
-  if ProcessIdentity.identity(e.pid, e.proc_start) == :different
-    finish(e, prog, :lost_after_restart)
-    return true
-  end
-  now = Restart.parse_version(PaneKeys.current(e.pid)&.[](:version))
-  if now && now > e.running
-    Outcome.forget(e.key)
-    prog[:done] = prog[:confirmed] = true
-    return false
-  end
-  finish(e, prog, :canary_failed)
-  true
-end
-
-      # The asker last: only once everything else is done.
-      def order(owed, initiator)
-        others = owed.reject { |e| initiator && e.pid == initiator["pid"] && e.proc_start == initiator["proc_start"] }
-        (others.empty? ? owed : others).sort_by { |e| e.label.to_s }
+          (progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) })[:done] = true
+        end
       end
 
-      def pass(entries, progress, ceiling, clock, socket)
-        canary = progress.values.any? { |p| p[:confirmed] }
-        # Until one confirms, a session already sent /restart is the canary, and only it is visited.
-        trying = canary ? nil : entries.find { |e| (p = progress[e.key]) && p[:tries].positive? && !p[:done] }
-        (trying ? [trying] : entries).each do |e|
-          return :stopped if stopping?
+      # Planning failed for the whole ceiling: every session still owed gets an Outcome, so the
+      # run never ends looking like a success.
+      def give_up(reason)
+        @owed.each { |e| Outcome.record(e, :worker_error, "couldn't read the sessions or tmux for an hour") }
+        reason
+      end
 
-          prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e }
-          if clock.call - prog[:first] >= ceiling
+      # A rerun that joins the worker asks again for sessions this run gave up on: a cleared
+      # prompt, a busy hour, an unconfirmed restart.
+      def requeue(progress)
+        progress.reject! { |_, p| p[:done] && p[:retryable] }
+      end
+
+      # A canary per install: sessions started from one launcher, behind one target. Until one
+      # of them confirms, only one is in flight; another install's success proves nothing.
+      def group(entry) = [entry.binary.to_s, entry.target.to_s]
+
+      def confirmed?(progress, entry) = progress.values.any? { |p| p[:confirmed] && p[:group] == group(entry) }
+
+      # The canary is the session sent /restart before any of its install confirmed. It's held
+      # across passes, not found in each plan: one that drops out of the plan without
+      # confirming (it exited, or RC came on) ends the run, unless it reached its target after
+      # all. True when the run must stop.
+      def canary_left?(progress, plan)
+        progress.each do |key, prog|
+          next unless prog[:tries].positive? && !prog[:done] && !confirmed?(progress, prog[:entry])
+          next if plan.owed.any? { |e| e.key == key }
+
+          e = prog[:entry]
+          if ProcessIdentity.identity(e.pid, e.proc_start) == :different
+            finish(e, prog, :lost_after_restart)
+            return true
+          end
+          if Claude.reached?(PaneKeys.current(e.pid), e)
+            Outcome.forget(e.key)
+            prog[:done] = prog[:confirmed] = true
+            next
+          end
+          finish(e, prog, :canary_failed)
+          return true
+        end
+        false
+      end
+
+      # Sessions without Remote Control first, then RC sessions one at a time (the one already
+      # RC-off first; none at all once a reconnect failed), and the asker last: only once
+      # everything else is done.
+      def order(owed, initiator, progress = {})
+        asker = ->(e) { initiator && e.pid == initiator["pid"] && e.proc_start == initiator["proc_start"] }
+        others = owed.reject(&asker)
+        list = others.empty? ? owed : others
+        plain, rc = list.partition { |e| !rc_work?(e, progress) }
+        return plain.sort_by { |e| e.label.to_s } unless plain.empty?
+        return [] if @rc_halt && rc.none? { |e| progress.dig(e.key, :rc_failed) }
+
+        active = rc.find { |e| RemoteControl::Pending.read(e.key)&.[]("had_rc") || progress.dig(e.key, :rc_failed) }
+        [active || rc.min_by { |e| e.label.to_s }]
+      end
+
+      def rc_work?(entry, progress) = entry.rc || progress.dig(entry.key, :rc_failed) ||
+                                      RemoteControl::Pending.read(entry.key)&.[]("had_rc")
+
+      def pass(entries, progress, ceiling, clock, socket)
+        trying = {}
+        entries.each do |e|
+          next if confirmed?(progress, e)
+
+          p = progress[e.key]
+          trying[group(e)] ||= e if p && p[:tries].positive? && !p[:done]
+        end
+        visit = entries.select { |e| confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)] == e }
+        visit.each do |e|
+          return :stopped if stopping?
+          next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)] != e
+
+          prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) }
+          canary = confirmed?(progress, e)
+          # The start deadline holds until RC is off; from then RemoteControl's own clocks run.
+          if clock.call - prog[:first] >= ceiling && !RemoteControl::Pending.read(e.key)&.[]("had_rc")
             if prog[:tries].positive? && !canary # the canary never got its retry: stop, don't move on
               finish(e, prog, :canary_failed)
               return :canary_failed
             end
             Outcome.record(e, :start_ceiling, prog[:last]&.to_s)
-            prog[:done] = true
+            prog[:done] = prog[:retryable] = true
             next
           end
           prog[:last] = :visiting # --status names the session in hand, not "queued"
           write_state(socket, @owed, progress, ceiling, closing: false)
           sent = false
-          result = Claude.restart(e, on_send: lambda {
+          on_send = lambda {
             sent = true
             prog[:tries] += 1
-          })
+          }
+          result = rc_work?(e, progress) ? RemoteControl.visit(e, on_send: on_send) : Claude.restart(e, on_send: on_send)
           prog[:last] = result
           return :canary_failed if settle(e, prog, result, canary) == :canary_failed
 
-          canary ||= prog[:confirmed]
-          return :waiting if sent && !canary # one session in flight until the first confirms
+          # One in flight per install until its first confirms; one RC session at a time.
+          trying[group(e)] = e if sent && !prog[:confirmed]
+          return :waiting if rc_work?(e, progress)
         end
         :waiting
       end
@@ -246,6 +324,7 @@ end
         # a broken update must not walk the fleet one session at a time.
         when :lost, :failed_send
           finish(entry, prog, result == :lost ? :lost_after_restart : :failed_send)
+          prog[:retryable] = result == :failed_send
           return :canary_failed unless canary
         when :gone, :rc
           if prog[:tries].positive? && !canary # the canary exited, or RC came on, before it confirmed
@@ -257,7 +336,18 @@ end
           return unless prog[:tries] > RETRIES
 
           finish(entry, prog, canary ? :restart_unconfirmed : :canary_failed)
+          prog[:retryable] = true
           return :canary_failed unless canary
+        when :menu_unrecognized, :restart_ceiling, :rc_left_off
+          finish(entry, prog, result)
+          RemoteControl::Pending.delete(entry.key) if result == :rc_left_off
+          @left_off << entry.label if result == :rc_left_off
+          prog[:retryable] = result == :restart_ceiling
+          return :canary_failed if !canary && prog[:tries].positive? && result != :rc_left_off
+        when :rc_reconnect_failed # keep trying this one; touch no other RC session
+          Outcome.record(entry, :rc_reconnect_failed)
+          prog[:rc_failed] = true
+          @rc_halt = true
         end
         nil
       end
@@ -265,6 +355,17 @@ end
       def finish(entry, prog, kind)
         Outcome.record(entry, kind)
         prog[:done] = true
+      end
+
+      # One notice naming every session this run left with Remote Control off, held long enough
+      # to read, like the rename sync's leftover notice.
+      def notify_left_off
+        return if @left_off.nil? || @left_off.empty?
+
+        Tmux.notify_everyone("switchboard: Remote Control is off in #{@left_off.join(', ')}; type /remote-control there",
+                             display_time: PaneKeys::LEFTOVER_MS.to_s)
+      rescue StandardError
+        nil
       end
 
       # Only the worker deletes Outcomes: the rows that no longer hold.

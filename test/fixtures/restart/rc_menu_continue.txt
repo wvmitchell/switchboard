@@ -1,0 +1,45 @@
+
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;153;153;153mv2.1.336[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;153;153;153mOpus 5.5 · Claude Ultra[39m
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;153;153;153m~/spike/ws · [38;2;78;186;101m]8;id=x;https://claude.ai/code/session_REDACTED?from=cli\/rc[39m]8;;\
+
+
+  /remote-control is active[38;2;153;153;153m · Continue here, on your phone, or at ]8;id=x;https://claude.ai/code/session_REDACTED\https://claude.ai/code/session_REDACTED[39m]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1mRemote Control[0m
+
+  This session is available in the Claude mobile app and at https://claude.ai/code/session_REDACTED.
+
+    Disconnect this session
+    Show QR code   [38;2;153;153;153mScan with your phone to open this session[39m
+  [38;2;177;185;249m❯[39m [38;2;177;185;249mContinue[39m
+
+  [38;2;153;153;153m↑/↓ to navigate · Enter to select · Esc to close[39m

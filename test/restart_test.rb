@@ -240,7 +240,7 @@ module Switchboard
       ttys = { 1 => "ttys001", 2 => "ttys002", 4 => "ttys004", 5 => "ttys005", 6 => "ttys006", 7 => "ttys009" }
       panes = { "ttys001" => { pane: "%1" }, "ttys004" => { pane: "%4" }, "ttys005" => { pane: "%5" } }
       plan = with_sessions(records, cwds: cwds, ttys: ttys, panes: panes) { Restart.plan({ one => w1, two => w2 }) }
-      assert_equal [1], plan.owed.map(&:pid)
+      assert_equal [1, 4], plan.owed.map(&:pid), "Remote Control sessions are owed too"
       assert_equal [4], plan.rc.map(&:pid)
       assert_equal 1, plan.current
       assert_equal 1, plan.outside
@@ -406,7 +406,7 @@ module Switchboard
 
     def run_worker(plan, results, initiator: nil, clock: nil)
       visited = []
-      Restart::Requests.write("sock", all: false, initiator: initiator) if initiator
+      Restart::Requests.write("sock", all: false, initiator: initiator) # a worker runs only for a request
       t = 0.0
       clock ||= -> { t += 1 }
       stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
@@ -629,7 +629,7 @@ module Switchboard
       plan = Restart::Plan.new(stale: [entry, rc], skipped: [skipped], current: 0, outside: 2, targets: [NEW])
       lines = CLI.send(:restart_listing, plan, all: false)
       assert_includes lines, "  app/one (pane %1): 2.1.335 → 2.1.337"
-      assert(lines.any? { |l| l.include?("app/rc") && l.include?("Remote Control on — not restarted") })
+      assert(lines.any? { |l| l.include?("app/rc") && l.include?("Remote Control on: turned off for its restart, then back on") })
       assert(lines.any? { |l| l.include?("app/lost-cwd: [skipped-unknown-cwd]") && l.include?(Restart::BY_HAND) })
       assert_includes lines, "  2 more Claude session(s) outside workspaces (use --all)"
       refute(CLI.send(:restart_listing, plan, all: true).any? { |l| l.include?("outside workspaces") })
@@ -741,6 +741,7 @@ module Switchboard
     def test_a_worker_that_cannot_plan_still_reports_in
       ENV["SWITCHBOARD_RESTART_CEILING"] = "3"
       seen = nil
+      Restart::Requests.write("sock", all: false)
       stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(error: :tmux_unreadable) }) do
         t = 0.0
         result = Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 },
@@ -872,6 +873,138 @@ module Switchboard
       assert_empty Restart::Outcome.all
       out, = capture_io { Doctor.doctor_restarts }
       assert_equal "", out
+    end
+
+    # Value: protects=a restart counts only once it reaches its target; fails_when=landing on
+    # 2.1.336 when 2.1.337 is installed confirms and releases the canary; why_new=confirm took
+    # any newer version; seam=FakePane; no_claim=why it landed short
+    def test_a_restart_that_lands_short_of_the_target_is_unconfirmed
+      fake = FakePane.new
+      with_pane(fake) do
+        stub_method(Tmux, :send_keys, lambda { |_, *keys|
+          fake.keys << keys
+          if keys == ["Enter"]
+            fake.box = ""
+            fake.version = "2.1.336" # moved, but not to 2.1.337
+          end
+          true
+        }) { assert_equal :unconfirmed, Restart::Claude.restart(entry) }
+      end
+    end
+
+    # Value: protects=one install's confirmed restart never unguards another's sessions;
+    # fails_when=after install A confirms, B's first restart dying lets B's next session go;
+    # why_new=the canary was fleet-wide; seam=stubbed typing; no_claim=why B's died
+    def test_each_install_has_its_own_canary
+      a = entry(pid: 1, label: "app/a").tap { |e| e.binary = "/a/claude" }
+      b1 = entry(pid: 2, label: "app/b1").tap { |e| e.binary = "/b/claude" }
+      b2 = entry(pid: 3, label: "app/b2").tap { |e| e.binary = "/b/claude" }
+      left = [a, b1, b2]
+      results = lambda do |e, _|
+        next :lost if e.pid == 2
+
+        left.delete(e)
+        :confirmed
+      end
+      result, visited = run_worker(-> { plan_of(*left) }, results)
+      assert_equal :canary_failed, result
+      assert_equal [1, 2], visited, "b2 is never sent /restart"
+    end
+
+    def test_a_rerun_that_joins_the_worker_retries_a_session_it_gave_up_on
+      a = entry(pid: 1, label: "app/a")
+      b = entry(pid: 2, label: "app/b")
+      left = [a, b]
+      calls = 0
+      results = lambda do |e, visited|
+        calls += 1
+        if e.pid == 2 && visited.count(2).zero?
+          Restart::Requests.write("sock", all: false) # the user clears b's prompt and reruns
+          next :failed_send
+        end
+        left.delete(e)
+        :confirmed
+      end
+      result, visited = run_worker(-> { plan_of(*left) }, results)
+      assert_equal :done, result
+      assert_equal [1, 2, 2], visited
+    end
+
+    def test_an_old_request_is_dropped_unread_and_a_worker_without_one_types_nothing
+      old = Restart::Requests.write("sock", all: true)
+      File.utime(Time.now - 3600, Time.now - 3600, old)
+      assert_empty Restart::Requests.take("sock")
+      refute File.exist?(old)
+      stub_method(Restart, :plan, ->(*, **) { flunk "no plan without a request" }) do
+        assert_equal :idle, Restart::Worker.run("sock", workspaces: -> { {} })
+      end
+    end
+
+    def test_a_bare_claude_with_two_installs_on_path_is_no_launcher
+      one = path("one", "claude")
+      two = path("two", "claude")
+      [one, two].each do |p|
+        FileUtils.mkdir_p(File.dirname(p))
+        File.write(p, "#!/bin/sh\n")
+        File.chmod(0o755, p)
+      end
+      ENV["PATH"], saved = [File.dirname(one), File.dirname(two)].join(":"), ENV["PATH"]
+      assert_nil Restart.search_path("claude")
+      ENV["PATH"] = File.dirname(one)
+      assert_equal one, Restart.search_path("claude")
+    ensure
+      ENV["PATH"] = saved if saved
+    end
+
+    def test_the_version_probe_is_cached_until_the_launcher_changes
+      bin = path("claude-bin")
+      File.write(bin, "#!/bin/sh\n")
+      calls = 0
+      probes = {}
+      stub_method(Restart, :installed, lambda { |_|
+        calls += 1
+        NEW
+      }) do
+        2.times { Restart.probe(bin, probes) }
+        File.utime(Time.now + 5, Time.now + 5, bin)
+        Restart.probe(bin, probes)
+      end
+      assert_equal 2, calls
+    end
+
+    def test_a_row_for_a_session_now_current_is_cleared_by_the_worker
+      e = entry(pid: 9, label: "app/z")
+      Restart::Outcome.record(e, :skipped_unknown_cwd)
+      Restart::Requests.write("sock", all: false)
+      plan = Restart::Plan.new(stale: [], skipped: [], current: 1, current_keys: [e.key], outside: 0, targets: [NEW])
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, ->(*, **) { plan }) do
+          assert_equal :done, Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) {})
+        end
+      end
+      assert_empty Restart::Outcome.all
+    end
+
+    def test_a_worker_that_cannot_plan_stops_on_request_and_reports_what_it_owed
+      Restart::Requests.write("sock", all: false)
+      stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(error: :tmux_unreadable) }) do
+        result = Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) { Restart::Worker.stop! })
+        assert_equal :stopped, result
+      end
+      Restart::Worker.instance_variable_set(:@owed, [entry])
+      assert_equal :unreadable, Restart::Worker.give_up(:unreadable)
+      assert_equal ["worker_error"], Restart::Outcome.all.map { |o| o["kind"] }
+    ensure
+      Restart::Worker.instance_variable_set(:@stop, false)
+    end
+
+    def test_status_names_an_interrupted_rc_off_and_check_fails_on_it
+      row = { "label" => "app/monitor", "pane" => "%5", "had_rc" => true }
+      stub_method(Restart::RemoteControl, :orphans, ->(_) { [row] }) do
+        code, out, = cli("--status", "--check")
+        assert_equal 1, code
+        assert_includes out, "[rc-off-interrupted] app/monitor (pane %5)"
+      end
     end
   end
 end

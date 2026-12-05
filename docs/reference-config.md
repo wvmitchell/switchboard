@@ -570,6 +570,10 @@ A few more files and behaviors can be redirected the same way:
 | How long an off-screen sidebar may wait before a code reload | up to 30 seconds | `$SWITCHBOARD_RELOAD_SPREAD` (seconds; the reload smoke test sets 0) |
 | How long `restart-stale` waits for a restarted session to report its new version | 30 seconds | `$SWITCHBOARD_RESTART_CONFIRM` (seconds) |
 | How long `restart-stale` waits for a safe moment in each session before reporting it | 1 hour | `$SWITCHBOARD_RESTART_CEILING` (seconds) |
+| How long a Remote Control session must be quiet before `restart-stale` turns its Remote Control off | 5 minutes | `$SWITCHBOARD_RESTART_RC_QUIET` (seconds) |
+| How long `restart-stale` keeps trying to restart a session whose Remote Control it turned off, before turning it back on | 30 minutes | `$SWITCHBOARD_RESTART_RC_RESTART_CEILING` (seconds) |
+| How long before a Remote Control session that won't reconnect stops `restart-stale` touching other Remote Control sessions | 15 minutes | `$SWITCHBOARD_RESTART_RC_RECONNECT` (seconds) |
+| How long `restart-stale` keeps trying to turn Remote Control back on before reporting it left off | 4 hours | `$SWITCHBOARD_RESTART_RC_LEFT_OFF` (seconds) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.

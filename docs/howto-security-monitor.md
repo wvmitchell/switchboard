@@ -357,8 +357,9 @@ gh issue list -R wvmitchell/switchboard -L 100 --json number,title
   session running an older version than the installed one, in the background, this
   monitor's own session last. Exit 3 or 4 is a finding with its `[token]`. On the next
   check, any `agent restart:` line in `doctor` is a finding, never baselined: each names
-  its fix. Sessions with Remote Control on are listed, not restarted; they're expected
-  until switchboard learns to restart them, so don't report them.
+  its fix. Sessions with Remote Control on are restarted too, after the others, with
+  Remote Control turned off and back on; this monitor's own session (which has Remote
+  Control) goes last, and its schedule survives the restart.
 - A "leftover file(s) from deleted workspaces" ✗ is never baselined: it's fixable. Raise
   it once in the digest with its `switchboard prune` fix, and don't run `prune` yourself.
 

@@ -1,0 +1,333 @@
+# frozen_string_literal: true
+
+module Switchboard
+  module Restart
+    # Claude refuses `/restart` while Remote Control (RC) is connected, so a session with RC on
+    # gets it turned off, restarted, and turned back on: `/remote-control` opens a menu on a
+    # connected session (Disconnect / Show QR code / Continue), and connects at once on a
+    # disconnected one. Verified on 2.1.335-2.1.337. `/restart` is always tried first: if
+    # Claude ever lets it keep RC, this layer never runs and can be deleted whole.
+    #
+    # Each visit picks its step from facts (RC on or off, the version reached or not), never
+    # from a stored step, so a crashed worker's successor carries on: Pending records only
+    # what the facts can't show (that we turned RC off, and when). Only one session is ever
+    # RC-off at a time, and a session someone else disconnected is never reconnected.
+    module RemoteControl
+      COMMAND = "/remote-control"
+
+      module_function
+
+      def setting(name, default) = Restart.setting("RC_#{name}", default)
+
+      # One visit to an RC session (or one we turned RC off in). Returns :confirmed (restarted
+      # and RC back where it was), a restart result (:lost, :failed_send, :unconfirmed, :held,
+      # :waiting, :gone), or an RC outcome: :menu_unrecognized, :restart_ceiling (RC back on,
+      # the restart skipped), :rc_left_off, or :rc_reconnect_failed (still retried).
+      def visit(entry, on_send: nil, now: Time.now.to_i)
+        fresh = Claude.current(entry.pid) or return :waiting
+        pending = Pending.read(entry.key)
+        rc = !fresh[:bridge_id].to_s.empty?
+        if Claude.reached?(fresh, entry)
+          return done(entry) if rc || !pending&.[]("had_rc")
+
+          return rc_on(entry, pending, now)
+        end
+        if pending&.[]("had_rc") && !rc
+          return off_and_restart(entry, pending, now, on_send) if pending["disconnect_sent"]
+
+          Pending.write(entry, "had_rc" => false) # RC went off before our Disconnect: the owner's call
+        end
+        unless rc # RC is off, and not by us: a plain restart, and nothing of ours left to undo
+          result = Claude.restart(entry, on_send: on_send)
+          Pending.delete(entry.key) if result == :confirmed
+          return result
+        end
+        return disconnect_pending(entry, pending) if pending&.[]("disconnect_sent")
+
+        rc_off_step(entry, fresh, now, on_send)
+      end
+
+      # We pressed Disconnect but RC is still on. With the menu still up it's landing; without
+      # it, the press didn't take: one more try, then an Outcome (RC was never off).
+      def disconnect_pending(entry, pending)
+        screen = entry.pane && Tmux.capture_pane(entry.pane)
+        return :waiting if screen && Menu.present?(screen)
+
+        tries = pending["disconnect_tries"].to_i + 1
+        if tries > 1
+          Pending.delete(entry.key)
+          return :menu_unrecognized
+        end
+        Pending.write(entry, "disconnect_sent" => false, "disconnect_tries" => tries)
+        :waiting
+      end
+
+      # RC on, version behind: wait out a remote user, try `/restart` (it may keep RC one day),
+      # then turn RC off.
+      def rc_off_step(entry, fresh, now, on_send)
+        return :waiting unless quiet?(fresh, now)
+
+        unless Pending.read(entry.key)&.[]("refused")
+          result = Claude.restart(entry, on_send: on_send, rc: true)
+          return result unless result == :refused
+
+          Pending.write(entry, "refused" => true) # facts: RC still on, version unmoved
+          return :waiting
+        end
+        rc_off(entry, now)
+      end
+
+      # A phone conversation updates the status every turn: leave a session used remotely in
+      # the last few minutes alone.
+      def quiet?(fresh, now)
+        at = fresh[:status_at]
+        at.is_a?(Numeric) && now - (at / 1000) >= setting("QUIET", 300)
+      end
+
+      def off_and_restart(entry, pending, now, on_send)
+        off_at = pending["rc_off_at"]
+        unless off_at # RC went off after our confirm window: its clock starts now
+          Pending.write(entry, "rc_off_at" => now)
+          off_at = now
+        end
+        if off_at && now - off_at.to_i >= setting("RESTART_CEILING", 1800)
+          result = rc_on(entry, pending, now)
+          return result == :confirmed ? :restart_ceiling : result
+        end
+        result = Claude.restart(entry, on_send: on_send)
+        result == :confirmed ? rc_on(entry, pending, now) : result
+      end
+
+      # Type `/remote-control` and take the menu to Disconnect. Pending is written before the
+      # first key, and `disconnect_sent` (written, and read back) before the Enter on Disconnect,
+      # so a successor knows whether RC went off by our hand.
+      def rc_off(entry, now)
+        Pending.write(entry, "had_rc" => true, "disconnect_sent" => false, "deadline" => now + setting("LEFT_OFF", 14_400))
+        sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { rc_on?(entry) })
+        unless sent == :sent
+          Pending.write(entry, "had_rc" => false) unless rc_on?(entry) # gone before Enter: the owner's
+          return sent
+        end
+        Menu.disconnect(entry, now)
+      end
+
+      # Turn RC back on (only where we turned it off). Someone else reconnecting it is done too.
+      def rc_on(entry, pending, now)
+        return done(entry) if rc_on?(entry)
+
+        age = now - (pending["rc_off_at"] || now).to_i
+        return :rc_left_off if age >= setting("LEFT_OFF", 14_400)
+
+        sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { !rc_on?(entry) })
+        return done(entry) if sent == :sent && poll { rc_on?(entry) }
+        return sent if %i[lost gone failed_send].include?(sent)
+
+        age >= setting("RECONNECT", 900) ? :rc_reconnect_failed : :waiting
+      end
+
+      def done(entry)
+        Pending.delete(entry.key)
+        :confirmed
+      end
+
+      def rc_on?(entry) = !Claude.current(entry.pid)&.[](:bridge_id).to_s.empty?
+
+      # Wait for `cond` for up to RC_CONFIRM seconds.
+      def poll(secs = setting("CONFIRM", 15))
+        stop = Process.clock_gettime(Process::CLOCK_MONOTONIC) + secs
+        loop do
+          return true if yield
+          return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= stop
+
+          Claude.pause(0.5)
+        end
+      end
+
+      # At a worker's start: close any RC menu a crashed run left open, under the menu gates,
+      # so the next visit sees the prompt again.
+      def take_over
+        Pending.all.each do |row|
+          next if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different
+
+          entry = Pending.entry(row)
+          screen = entry.pane && Tmux.capture_pane(entry.pane)
+          Menu.key(entry, "Escape") if screen && Menu.present?(screen)
+        rescue StandardError
+          next
+        end
+      end
+
+      # A session left RC-off by a run that died: live, RC off, turned off by us, and no
+      # worker running. Doctor and --status name each one.
+      def orphans(worker_alive)
+        return [] if worker_alive
+
+        Pending.all.select do |row|
+          row["had_rc"] && ProcessIdentity.identity(row["pid"], row["proc_start"]) != :different &&
+            Claude.current(row["pid"])&.[](:bridge_id).to_s.empty?
+        end
+      end
+
+      def orphan_line(row)
+        "[rc-off-interrupted] #{row['label']} (pane #{row['pane']}) — Remote Control is off after an interrupted restart; " \
+          "run `switchboard restart-stale` or type /remote-control there"
+      end
+
+      # What we keep about an RC session mid-cycle, keyed like its Outcome (pid-procStart). Never
+      # its bridge id or URL.
+      module Pending
+        module_function
+
+        def dir = File.join(Restart.dir, ".pending")
+
+        def read(key)
+          data = JSON.parse(File.read(File.join(dir, key)))
+          data.is_a?(Hash) ? data : nil
+        rescue StandardError
+          nil
+        end
+
+        # Merge `fields` into the row, and read it back: a write we can't confirm is no write.
+        def write(entry, fields)
+          row = (read(entry.key) || base(entry)).merge(fields)
+          KeyedMarkerStore.write!(dir, entry.key, JSON.generate(row)).nil? && read(entry.key) == row
+        end
+
+        def base(entry)
+          { "pid" => entry.pid, "proc_start" => entry.proc_start, "real" => entry.real, "label" => entry.label,
+            "session_id" => entry.session_id, "pane" => entry.pane, "running" => entry.running&.to_s,
+            "target" => entry.target&.to_s }
+        end
+
+        def delete(key) = KeyedMarkerStore.delete(dir, key)
+
+        def all
+          KeyedMarkerStore.entries(dir).filter_map do |_, content, _|
+            data = JSON.parse(content)
+            data.is_a?(Hash) && data["pid"].is_a?(Integer) && data["proc_start"].is_a?(String) ? data : nil
+          rescue StandardError
+            nil
+          end
+        end
+
+        def entry(row)
+          Entry.new(pid: row["pid"], proc_start: row["proc_start"], session_id: row["session_id"], real: row["real"],
+                    label: row["label"], pane: row["pane"], running: Restart.parse_version(row["running"]),
+                    target: Restart.parse_version(row["target"]), rc: true)
+        end
+      end
+
+      # The RC menu, read from a `capture-pane -e` screen. Keys go only to a menu that is the
+      # bottommost block on screen (an old one in the scrollback above a live dialog never
+      # counts) and lists exactly the three known options.
+      module Menu
+        HEADING = "Remote Control"
+        FOOTER = "Esc to close"
+        OPTIONS = ["Disconnect this session", "Show QR code", "Continue"].freeze
+        DISCONNECT = 0
+        ROW = /\A {2}(?:❯ | {2})(\S.*)\z/ # `  ❯ Continue` or `    Disconnect this session`
+
+        module_function
+
+        # [heading index, footer index] of the bottommost menu, or nil.
+        def block(lines)
+          footer = lines.rindex { |l| !l.strip.empty? } or return nil
+          return nil unless lines[footer].include?(FOOTER)
+
+          heading = lines[0...footer].rindex { |l| l.strip == HEADING } or return nil
+          [heading, footer]
+        end
+
+        def present?(screen) = !block(plain(screen)).nil?
+
+        # { options:, cursor: } or :unrecognized.
+        def parse(screen)
+          lines = plain(screen)
+          found = block(lines) or return :unrecognized
+          heading, footer = found
+          rows = lines[(heading + 1)...footer].filter_map { |l| l.match(ROW) && l }
+          options = rows.map { |l| l.match(ROW)[1].split(/\s{2,}/).first }
+          cursors = rows.each_index.select { |i| rows[i].lstrip.start_with?("❯ ") }
+          return :unrecognized unless options == OPTIONS && cursors.size == 1
+
+          { options: options, cursor: cursors.first }
+        end
+
+        def plain(screen) = PaneKeys::Box.cells(screen).map { |l| l.map(&:first).join.rstrip }
+
+        # The bottommost menu only, with links and session ids cut: what a failed parse keeps.
+        def crop(screen)
+          lines = plain(screen)
+          from, to = block(lines) || [[lines.size - 12, 0].max, lines.size - 1]
+          lines[from..to].join("\n").gsub(%r{https?://\S+}, "<redacted>").gsub(/session_\w+/, "<redacted>")
+        end
+
+        # After our Enter on `/remote-control`: wait for the menu, move to Disconnect, press it.
+        def disconnect(entry, now)
+          screen = await(entry) or return unrecognized(entry, nil, escape: false)
+          menu = parse(screen)
+          return unrecognized(entry, screen) if menu == :unrecognized
+
+          (OPTIONS.size - 1).times do
+            break if menu[:cursor] == DISCONNECT
+            return unrecognized(entry, screen) unless key(entry, "Up")
+
+            menu = parse(screen = Tmux.capture_pane(entry.pane).to_s)
+            return unrecognized(entry, screen) if menu == :unrecognized
+          end
+          return unrecognized(entry, screen) unless menu[:cursor] == DISCONNECT
+          return unrecognized(entry, screen) unless Pending.write(entry, "disconnect_sent" => true)
+          return :waiting unless key(entry, "Enter")
+
+          if RemoteControl.poll(RemoteControl.setting("OFF_CONFIRM", 10)) { !RemoteControl.rc_on?(entry) }
+            Pending.write(entry, "rc_off_at" => now)
+          end
+          :waiting # the restart is the next visit's
+        end
+
+        # The menu on screen, with the session waiting on it (a menu sets `waiting`), or nil.
+        def await(entry)
+          screen = nil
+          ok = RemoteControl.poll(3) do
+            (screen = Tmux.capture_pane(entry.pane)) && present?(screen) &&
+              Claude.current(entry.pid)&.[](:status) == ClaudeSessions::WAITING_STATUS
+          end
+          ok ? screen : nil
+        end
+
+        # No Disconnect was pressed: close the menu (Esc only, never a back-out inside a menu),
+        # keep the screen for the next fixture, and drop Pending (RC was never touched).
+        def unrecognized(entry, screen, escape: true)
+          key(entry, "Escape") if escape
+          capture(entry, screen) if screen
+          Pending.delete(entry.key)
+          :menu_unrecognized
+        end
+
+        def capture(entry, screen)
+          dir = File.join(Restart.dir, ".unrecognized")
+          MarkerBlock.atomic_write(File.join(dir, "#{entry.key}.txt"), crop(screen), mode: 0o600, follow: false)
+        rescue StandardError
+          nil
+        end
+
+        # One key into the menu: the same Claude in front, the session waiting on it, nobody at
+        # the pane, no tmux mode or synchronized panes, and the menu still the bottommost block.
+        def key(entry, name)
+          return false if Worker.stopping? && name != "Escape"
+
+          raw = Claude.tty_of(entry.pid) or return false
+          tty = Tmux.normalize_tty(raw) or return false
+          row = Tmux.panes_by_tty&.[](tty)
+          return false unless row && row[:pane] == entry.pane && !Claude.hands_on?(row) &&
+                              row[:in_mode] == false && row[:synchronized] == false
+          return false unless Claude.current(entry.pid)&.[](:status) == ClaudeSessions::WAITING_STATUS &&
+                              Claude.still_claude?(entry.pid, entry.proc_start, tty)
+          return false unless (screen = Tmux.capture_pane(entry.pane)) && present?(screen)
+
+          Tmux.send_keys(entry.pane, name)
+        end
+      end
+    end
+  end
+end

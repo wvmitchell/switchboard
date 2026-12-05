@@ -133,9 +133,12 @@ tracks these lines; update them when you re-verify one.
   cwd; both read it with `getcwd`, so a symlinked launch path keys by the target. Verified
   live on Claude Code 2.1.322 and the installed codex-cli (2026-11-10).
 - **`/restart`** (restart-stale): re-execs in place (same pid and `procStart`, `version`
-  moves within seconds, `SessionStart` source `startup`, no `SessionEnd`), refuses while
+  moves within seconds, `SessionStart` source `startup` or `resume`, no `SessionEnd`), refuses while
   Remote Control is connected, and the command list highlights the exact match first.
-  Verified live on Claude Code 2.1.335 → 2.1.337.
+  `/remote-control` on a connected session opens a menu (Disconnect this session / Show QR
+  code / Continue, the cursor on Continue, status `waiting` while open) and on a
+  disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
+  2.1.335 → 2.1.337.
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).

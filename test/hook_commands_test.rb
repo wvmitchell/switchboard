@@ -291,10 +291,14 @@ module Switchboard
       Monitoring.own(wt.path, me)
       stub_method(ProcessIdentity, :same?, ->(*) { true }) do
         stub_method(ClaudeSessions, :ancestor, ->(*) { me }) do
-          run_monitoring_nudge(worktree: wt, stdin: %({"source":"startup","cwd":"#{wt.path}"}))
-          refute_empty Monitoring.monitored([wt.path]), "the same process restarted in place"
+          %w[startup resume].each do |source| # /restart has reported both (2.1.336, 2.1.337)
+            run_monitoring_nudge(worktree: wt, stdin: %({"source":"#{source}","cwd":"#{wt.path}"}))
+            refute_empty Monitoring.monitored([wt.path]), "the same process restarted in place (#{source})"
+          end
+        end
+        stub_method(ClaudeSessions, :ancestor, ->(*) { { pid: 5151, proc_start: "Thu Nov 12 08:00:00 2026" } }) do
           run_monitoring_nudge(worktree: wt, stdin: %({"source":"resume","cwd":"#{wt.path}"}))
-          assert_empty Monitoring.monitored([wt.path]), "a resume is a new process"
+          assert_empty Monitoring.monitored([wt.path]), "a real resume is a new process"
         end
         Monitoring.mark(wt.path)
         Monitoring.own(wt.path, me)

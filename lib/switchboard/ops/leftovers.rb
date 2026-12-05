@@ -60,6 +60,8 @@ module Switchboard
         restart_outcome: Restart::Outcome.dir,
         restart_worker: Restart::Worker.dir,
         restart_request: Restart::Requests.dir,
+        restart_pending: Restart::RemoteControl::Pending.dir,
+        restart_capture: File.join(Restart.dir, ".unrecognized"),
         pending_delete: PendingDelete.state_dir,
         delete_receipt: DeleteReceipt.dir,
         creation: Creation.state_dir,
@@ -89,7 +91,7 @@ module Switchboard
     # Returns [{ row => removed count }, files it couldn't remove].
     def clear_workspace(real, except: [], pids: [])
       removed = Hash.new(0)
-      stuck = (dirs.keys - except - %i[session_locks names restart_worker restart_request]).flat_map do |row|
+      stuck = (dirs.keys - except - %i[session_locks names restart_worker restart_request restart_capture]).flat_map do |row|
         mine = owned(row, real)
         mine.each { |i| File.delete(i.file) rescue nil }
         left = mine.map(&:file).select { |f| File.exist?(f) }
@@ -112,7 +114,7 @@ module Switchboard
     # Read-only: { row => count } of the entries clear_workspace would remove for `real`
     # (the dry run's markers line), never the rows in `except`.
     def owned_by(real, except: [])
-      (dirs.keys - except - %i[session_locks names restart_worker restart_request]).to_h { |row| [row, owned(row, real).size] }.reject { |_, n| n.zero? }
+      (dirs.keys - except - %i[session_locks names restart_worker restart_request restart_capture]).to_h { |row| [row, owned(row, real).size] }.reject { |_, n| n.zero? }
     end
 
     def owned(row, real)
@@ -221,6 +223,8 @@ module Switchboard
       when :restart_outcome then restart_items(row, dir) { |d| d["real"] }
       when :restart_worker then restart_items(row, dir, ext: ".json") { nil }
       when :restart_request then markers(row, dir) { nil }
+      when :restart_pending then restart_items(row, dir) { |d| d["real"] }
+      when :restart_capture then age_items(row, dir)
       when :creation then creation_items(ctx)
       when :delete_receipt
         DeleteReceipt.all.map do |r|
@@ -249,6 +253,15 @@ module Switchboard
         next unless data.is_a?(Hash) && data["pid"].is_a?(Integer)
 
         Item.new(row: row, file: file, path: yield(data), pid: data["pid"], rec: data, mtime: mtime)
+      rescue StandardError
+        nil
+      end
+    end
+
+    # Plain files judged by age alone.
+    def age_items(row, dir)
+      Dir.glob(File.join(dir, "*")).filter_map do |file|
+        File.file?(file) ? Item.new(row: row, file: file, mtime: File.mtime(file)) : nil
       rescue StandardError
         nil
       end
@@ -304,7 +317,8 @@ module Switchboard
       # row is its only trace, kept for its day.
       when :restart_outcome
         item.rec["kind"] == "lost_after_restart" ? ctx.now.to_i - item.rec["at"].to_i >= Restart::Outcome::LOST_FOR : restart_gone?(item)
-      when :restart_worker then restart_gone?(item)
+      when :restart_worker, :restart_pending then restart_gone?(item)
+      when :restart_capture then ctx.now - item.mtime > TRACE_AGE # an unparsed menu, kept a week to make a fixture of
       when :restart_request then ctx.now - item.mtime > GRACE # a worker takes a request within seconds
       when :creation then creation_leftover?(item.rec, ctx)
       # A dead owner's delete whose workspace git no longer lists: prune finishes it, unless

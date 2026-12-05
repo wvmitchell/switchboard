@@ -791,13 +791,13 @@ So an agent that starts a monitor *after* either still knows to run `monitoring 
 (`MonitoringNudge.clears_on?` vs. `nudges_on?`).
 
 **An in-place `/restart` keeps it.** Claude's `/restart` re-execs the same process (the pid
-and its start time don't change) and fires `SessionStart` with source `startup`, the same
-source a brand-new session reports. The monitor's loop survives a restart (its recurring
+and its start time don't change) and fires `SessionStart` with source `startup` or `resume`
+(both seen live), the same sources a new or resumed session reports. The monitor's loop survives a restart (its recurring
 job comes back with the conversation), so clearing its `∞` there would be wrong. So
 `monitoring on` also records which Claude process declared it, by pid and start time, in a
 store of its own (`monitoring-owner`, beside the markers rather than inside them, so older
-readers of the marker files see nothing new). On a `startup` from that very process the
-clear is skipped. A resume or a fork is a new process and still clears, and so does any
+readers of the marker files see nothing new). On a `SessionStart` from that very process the
+clear is skipped. A real resume or a fork is a new process and still clears, and so does any
 case where either side is unknown, such as a marker declared from outside Claude.
 
 **Renames leave the marker alone.** It is keyed by the workspace folder's realpath, and a
@@ -1144,15 +1144,33 @@ process, so the same pid and start time report a newer `version` within a few se
 Nothing moving after two tries is reported; the process exiting is reported with the
 `claude --resume` command that reopens its conversation.
 
-**One goes first.** Until one restart confirms, only one session is in flight, and if that
-one fails the run stops: its version never moves, it exits, its `/restart` sticks in the
+**One goes first.** Until one restart confirms, only one session is in flight (one per
+install, when sessions were started from different launchers), and if that one fails the
+run stops: its version never moves, it exits, its `/restart` sticks in the
 prompt, Remote Control comes on, or its hour runs out. A broken update then costs one
 session, not all of them. The
 session that ran the command goes last, so a monitor that triggers the run finishes its turn
 before its own restart.
 
-**Remote Control waits for now.** Claude refuses `/restart` while a session is connected
-through Remote Control. Those sessions are listed with the steps to do by hand.
+**Remote Control is turned off, and back on.** Claude refuses `/restart` while a session is
+connected through Remote Control, and its restart doesn't bring Remote Control back. So for
+those sessions the worker tries `/restart` anyway (it refuses at once and changes nothing,
+so the day Claude keeps Remote Control across a restart this whole step simply stops
+happening), then types `/remote-control`, moves the menu that opens to Disconnect, restarts
+the session, and types `/remote-control` again, which reconnects at once. Keys go into that
+menu only when it is the last thing on screen and lists exactly the options it always has;
+anything else gets Esc and a report, and the screen is kept, cropped and without its links,
+to become the next test fixture.
+
+Turning someone's Remote Control off is the one step that could cut a person off, so it is
+the most guarded. It waits until the session has been quiet for five minutes, so a phone
+conversation isn't interrupted. Only one session is ever without Remote Control at a time,
+and they all go after the sessions without it. Before pressing Disconnect, the worker
+records that it is about to, so a worker that crashes and a successor that picks up know
+whether Remote Control went off by its hand: one the owner turned off is never turned back
+on. If the restart doesn't happen within half an hour, Remote Control is turned back on and
+the session is reported. If it doesn't reconnect, the run stops touching other Remote
+Control sessions, and doctor names any session a crashed run left without it.
 
 ## The dot glyphs
 
