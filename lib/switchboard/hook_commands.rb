@@ -121,7 +121,7 @@ module Switchboard
     # reach here, and one whose agent hasn't started, or that's already stamped or
     # bare, no-ops (Creation.stamp_first_turn).
     def stamp_first_turn(cwd)
-      top = Git.toplevel(File.expand_path(cwd)) or return
+      top = Model.hook_root(cwd) or return
       rec = Creation.for_path(top)
       Creation.stamp_first_turn(rec["id"]) if rec
     rescue StandardError

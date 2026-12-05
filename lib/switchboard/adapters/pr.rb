@@ -93,7 +93,7 @@ module Switchboard
     def keep(repo_path, branch_limit)
       return nil if repo_path.to_s.empty? # `git -C ""` would read the cwd's repo
 
-      trees = Git.worktrees(repo_path, strict: true)
+      trees = WorkspaceList.trees(repo_path, strict: true)
       local = Git.local_branches(repo_path, strict: true)
       return nil if trees.nil? || local.nil?
 
@@ -240,7 +240,7 @@ module Switchboard
     # should badge its fork PR); the trunk is the one name where collision is
     # likely and the row never shows.
     # `strict:` gives nil when any worktree's history can't be read (refresh's prune).
-    def rendered_branches(repo_path, limit: nil, trees: Git.worktrees(repo_path), strict: false)
+    def rendered_branches(repo_path, limit: nil, trees: WorkspaceList.trees(repo_path), strict: false)
       # identical?, not string equality: git prints resolved paths, the config
       # may hold a symlinked spelling of the same checkout.
       histories = trees.reject { |w| w[:bare] || File.identical?(w[:path], repo_path) }.map do |w|

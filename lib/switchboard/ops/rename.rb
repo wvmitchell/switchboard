@@ -70,7 +70,7 @@ module Switchboard
       status, map, err = Names.read_all
       return res[:names_unreadable, "#{map}: #{err}"] unless status == :ok
 
-      listing = Git.worktrees(project["path"], strict: true)
+      listing = WorkspaceList.trees(project["path"], strict: true)
       return res[:listing_failed, project["path"]] unless listing
 
       clash = clash_for(project_name, project, real, name, map, listing, live, old_session)
