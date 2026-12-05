@@ -267,6 +267,9 @@ module Switchboard
         "  #{e.label}: [#{e.reason.to_s.tr('_', '-')}] #{what}; #{fix}"
       end
       lines << "  #{plan.outside} more Claude session(s) outside workspaces (use --all)" if plan.outside.positive? && !all
+      lines += plan.unverified.to_a.map do |e|
+        "  #{e.label}: on #{e.running}, the newest installed; its own launcher couldn't be checked (#{Restart::BY_HAND} if its footer says an update is installed)"
+      end
       if plan.elsewhere.to_i.positive?
         lines << "  #{plan.elsewhere} stale session(s) in another tmux server's panes (run restart-stale from that server)"
       end

@@ -40,8 +40,9 @@ module Switchboard
     # sessions a run can't reach, each with a reason (an Outcome kind); current: how many are
     # already on their target; outside: live sessions outside every workspace (--all adds
     # them); elsewhere: stale sessions in another tmux server's panes (that server's run restarts
-    # them); error: :sessions_unreadable or :tmux_unreadable, when nothing could be planned.
-    Plan = Struct.new(:stale, :skipped, :current, :outside, :elsewhere, :targets, :error, keyword_init: true) do
+    # them); unverified: sessions whose own launcher can't be asked, already on the newest version
+    # a trusted one reports (listed, never counted current or flagged); error: :sessions_unreadable or :tmux_unreadable, when nothing could be planned.
+    Plan = Struct.new(:stale, :skipped, :current, :outside, :elsewhere, :unverified, :targets, :error, keyword_init: true) do
       def owed = stale.reject(&:rc)
       def rc = stale.select(&:rc)
     end
@@ -74,7 +75,7 @@ module Switchboard
       live = ClaudeSessions.records.select do |r|
         r[:kind] == ClaudeSessions::INTERACTIVE && ProcessIdentity.alive?(r[:pid]) && ProcessIdentity.same?(r[:pid], r[:proc_start])
       end
-      out = Plan.new(stale: [], skipped: [], current: 0, outside: 0, elsewhere: 0, targets: [])
+      out = Plan.new(stale: [], skipped: [], current: 0, outside: 0, elsewhere: 0, unverified: [], targets: [])
       return out if live.empty?
 
       panes = Tmux.panes_by_tty or return Plan.new(error: :tmux_unreadable)
@@ -83,12 +84,11 @@ module Switchboard
       probes = {}
       live.each { |r| sort_into(out, r, cwds[r[:pid]], roots, workspaces, panes, probes, all) }
       out.targets = probes.values.compact.uniq.sort
-      # A launcher we won't run can't say what's installed, but a session already on the newest
-      # version any trusted launcher reports is not behind: counting it as skipped would flag an
-      # up-to-date session forever.
+      # A launcher we won't run can't say what's installed. A session already on the newest
+      # version any trusted launcher reports is listed as unverified: a skip would flag it
+      # forever, and calling it current could hide an update installed only for its launcher.
       newest = out.targets.max
-      current, out.skipped = out.skipped.partition { |e| e.reason == :skipped_no_binary && newest && e.running >= newest }
-      out.current += current.size
+      out.unverified, out.skipped = out.skipped.partition { |e| e.reason == :skipped_no_binary && newest && e.running >= newest }
       out
     end
 

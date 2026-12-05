@@ -754,7 +754,7 @@ module Switchboard
     # session from an untrusted launcher is never flagged; fails_when=a skip row (no target)
     # holds while the process lives; why_new=holds? needed a target; seam=identity and file
     # stubbed; no_claim=launcher trust
-    def test_skips_clear_when_the_version_moves_and_an_up_to_date_session_is_no_skip
+    def test_skips_clear_when_the_version_moves_and_an_up_to_date_session_is_listed_unverified
       e = entry
       e.target = nil
       Restart::Outcome.record(e, :skipped_no_binary)
@@ -768,8 +768,10 @@ module Switchboard
                            ttys: { 1 => "ttys001", 2 => "ttys002" }, binary: ->(pid) { pid == 1 ? "/bin/claude" : nil }) do
         Restart.plan({ one => w1 })
       end
-      assert_empty plan.skipped
-      assert_equal 1, plan.current
+      assert_empty plan.skipped, "no row that could never clear"
+      assert_equal 0, plan.current, "never counted current: its own install may be newer"
+      assert_equal [2], plan.unverified.map(&:pid)
+      assert(CLI.send(:restart_listing, plan, all: false).any? { |l| l.include?("its own launcher couldn't be checked") })
     end
 
     def test_a_request_whose_worker_never_started_is_not_left_for_later
