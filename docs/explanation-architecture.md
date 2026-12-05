@@ -114,7 +114,7 @@ The primary trunk checkout (`primary`) is always filtered out as a switch target
 
 ## Layers
 
-`lib/switchboard/` is nearly ninety files. Most are small, with one job each. In one flat
+`lib/switchboard/` holds many files. Most are small, with one job each. In one flat
 folder they wouldn't tell you which files talk to tmux, which hold switchboard's own
 state, and which are the commands people run, so every new piece of code would land
 wherever the nearest example was, and the codebase would slowly tangle.
