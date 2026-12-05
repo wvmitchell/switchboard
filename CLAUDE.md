@@ -104,7 +104,8 @@ The ones that broke something before. Each doc above explains why.
 - **Hook commands print only JSON or nothing, and exit 0** (`rename-nudge`): a stray byte
   poisons Claude.
 - **Cross-version contracts**: a newer sidebar accepts every older resume payload;
-  `@sb_reload`, `@sb_reload_failed`, `@sb_caps` and `SIGUSR1` never change meaning; `Creation`
+  `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
+  `.switchboard-project`/`.switchboard-session` markers never change meaning; `Creation`
   records stay readable by older launchers. New `Keymap::ACTIONS` go LAST. A tank shows
   scenery for any `tank-*.json` version it doesn't know; `@sb_tank`, the `sb-tank` title and
   the launcher's exit codes (0 regrow, 75 shell) never change meaning.

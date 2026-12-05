@@ -73,6 +73,30 @@ replacing it. Around that:
   write run under a lock on the cache file, and the branch lists are read inside it, so a
   refresh that fetched before a delete can't write the deleted branch's badge back.
 
+### Folder projects are left alone
+
+A coming release adds folder projects: projects with no git behind them, whose sessions
+are plain subfolders. A folder project's own folder holds a `.switchboard-project` marker
+file, and each of its sessions holds a `.switchboard-session` marker.
+
+This release can't create one, but it recognizes the marker and leaves the project alone:
+it lists no workspaces for it (not even one a newer release is still building), never
+prunes its sessions or calls their state orphaned, never treats its folders as strays,
+and leaves its delete receipts for newer code. That matters because a folder project can
+sit inside some git repo (a home directory that's a dotfiles repo puts the default
+worktree root inside one), and asking git about it would list that repo's worktrees as the
+project's own. So git's answer for "which repo is this path in" is no repo at all anywhere
+inside a folder project that sits in that repo, reached directly or through a symlink: a
+command run from a session there (`switchboard new .`, `rename`, `enable-hooks`) finds no
+workspace rather than the enclosing repo's. The check stops at the repo's own top, so a
+repo kept inside a folder project still answers for itself. `switchboard create --folder`,
+`switchboard add` on a marked folder (or any folder inside one) and a new workspace in one
+(`n`, `switchboard new`) refuse and point at `switchboard upgrade`: git would otherwise add
+a worktree and a branch to the enclosing repo.
+
+The markers are a cross-version contract: their names and meaning never change, so code
+from any release can tell what it's looking at.
+
 ## One data model, one front-end
 
 ```

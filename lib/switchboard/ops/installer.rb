@@ -217,7 +217,7 @@ module Switchboard
 
     # Every worktree of every configured project — all an upgrade or install refreshes.
     def configured_worktrees
-      Config.new.projects.flat_map { |p| Git.worktrees(p["path"]) }
+      Config.new.projects.reject { |p| FolderMarkers.project?(p["path"]) }.flat_map { |p| Git.worktrees(p["path"]) }
             .reject { |w| w[:bare] }.map { |w| w[:path] }.uniq
     end
 

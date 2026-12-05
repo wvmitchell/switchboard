@@ -67,6 +67,7 @@ module Switchboard
     # missing again next refresh and self-heals. The file's mtime still marks
     # the last *successful* fetch.
     def refresh(name, repo_path, branch_limit:)
+      return if FolderMarkers.project?(repo_path) # no git: gh would read an enclosing repo
       fresh = fetch(repo_path)
       return if fresh.nil?
 

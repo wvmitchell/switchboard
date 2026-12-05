@@ -25,7 +25,7 @@ module Switchboard
       when "add"               then add_project(argv[1], argv[2], argv[3])
       when "remove", "rm"      then remove_project(argv[1])
       when "clone"             then clone_project(argv[1], argv[2])
-      when "create"            then create_project(argv[1])
+      when "create"            then exit(64) if folder_flag?(argv) || create_project(argv[1]) == :usage
       when "refresh"           then refresh(*refresh_args(argv))
       when "reap-worktree"     then reap_worktree(argv[1], argv[2], argv[3], force_branch: argv[4] == "--force-branch",
                                                   branches: WorkspaceBranches.from_args(argv))
@@ -377,6 +377,7 @@ module Switchboard
         nil
       end
       return warn("no free workspace name — try again") if rec == :no_name
+      return warn("#{project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
       return warn("couldn't record the dispatch") unless rec.is_a?(Hash)
       return warn(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
 
@@ -673,8 +674,22 @@ module Switchboard
     # Create a brand-new empty repo under `projects_root` and register it — the
     # CLI twin of the sidebar's add → [n] new. The repo is born with an empty
     # initial commit so `n` (a worktree) works right away.
+    # `create --folder` (either position) is a newer release's folder project. This one must
+    # refuse it outright: reading `--folder` as a name, or ignoring it, would register a git
+    # project instead.
+    def folder_flag?(argv)
+      return false unless argv.drop(1).include?("--folder")
+
+      warn "[unsupported] `switchboard create --folder` needs a newer switchboard; run `switchboard upgrade`"
+      true
+    end
+
     def create_project(name)
       return warn("usage: switchboard create <name>") if name.nil?
+      if name.start_with?("-") # an option this release doesn't know, not a name
+        warn "usage: switchboard create <name>  (a name can't start with -)"
+        return :usage
+      end
 
       entry, err = Registrar.create(config, name)
       return warn(err) if err

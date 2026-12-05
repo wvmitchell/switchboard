@@ -549,17 +549,20 @@ module Switchboard
       end
       assert_equal ["tmux", "-u", "set-option", "-p", "-t", "%3", CodeReload::TAG, "42",
                     ";", "set-option", "-p", "-u", "-t", "%3", CodeReload::FAILED_TAG,
-                    ";", "set-option", "-p", "-t", "%3", CodeReload::CAPS_TAG, "42:names"], calls[0]
+                    ";", "set-option", "-p", "-t", "%3", CodeReload::CAPS_TAG, "42:names",
+                    ";", "set-option", "-p", "-t", "%3", CodeReload::FOLDERS_TAG, "42"], calls[0]
       assert_equal ["tmux", "-u", "set-option", "-p", "-t", "%3", CodeReload::TAG, "0",
-                    ";", "set-option", "-p", "-u", "-t", "%3", CodeReload::CAPS_TAG], calls[1],
-                   "going between images stops advertising: only code that reads names sets it again"
+                    ";", "set-option", "-p", "-u", "-t", "%3", CodeReload::CAPS_TAG,
+                    ";", "set-option", "-p", "-u", "-t", "%3", CodeReload::FOLDERS_TAG], calls[1],
+                   "going between images stops advertising: only code that reads names, and leaves folder projects alone, sets them again"
       assert_equal ["tmux", "-u", "set-option", "-p", "-t", "%3", CodeReload::FAILED_TAG, "/Cellar/b"], calls[2]
       calls.clear
       stub_method(Tmux, :system, ->(*argv, **) { calls << argv; false }) do
         refute CodeReload.tag_sidebar_pane("%3", 42, clear_failed: false), "a tag that didn't land says so"
       end
       assert_equal [["tmux", "-u", "set-option", "-p", "-t", "%3", CodeReload::TAG, "42",
-                     ";", "set-option", "-p", "-t", "%3", CodeReload::CAPS_TAG, "42:names"]], calls,
+                     ";", "set-option", "-p", "-t", "%3", CodeReload::CAPS_TAG, "42:names",
+                     ";", "set-option", "-p", "-t", "%3", CodeReload::FOLDERS_TAG, "42"]], calls,
                    "old code re-tagging itself leaves the failure flag"
     end
 
