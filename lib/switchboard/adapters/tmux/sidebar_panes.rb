@@ -378,7 +378,9 @@ module Switchboard
       return unless pane && window_panes(pane) == 1
 
       dir ||= window_work_dir(session) || home_dir
-      work = `tmux -u split-window -h -d -P -F '#\{pane_id}' -t #{Shellwords.escape(session)} -c #{Shellwords.escape(dir)} 2>/dev/null`.strip
+      argv = home_work_argv
+      argv = nil if argv && session_of(session) != HOME # decided by the target's session, so a pane id works too
+      work = query("split-window", "-h", "-d", "-P", "-F", "#\{pane_id}", "-t", session, "-c", dir, *argv).to_s.strip
       pin(pane) # the split reflows the row; re-assert the sidebar's fixed width
       work.empty? ? nil : work
     end

@@ -48,6 +48,7 @@ module Switchboard
       when "monitoring-nudge"  then HookCommands.monitoring_nudge(argv.drop(1))
       when "sound"             then play_sound(argv[1])
       when "sidebar"           then argv[1] == "--check" ? exit(Sidebar.check ? 0 : 1) : Sidebar.run
+      when "tank"              then exit(Tank.main(argv.drop(1)))
       when "reload-sidebars"   then reload_sidebars
       when "poke-sidebar"      then Tmux.poke_current_sidebar
       when "reload-config"     then reload_config_poke(argv[1])
@@ -168,7 +169,7 @@ module Switchboard
       counts = CodeReload.reload_all
       return puts("no tmux server running — no sidebars to reload") unless counts
 
-      lines = CodeReload.describe(counts)
+      lines = CodeReload.describe(counts) + HomeTank.describe(HomeTank.respawn_tanks(config: config))
       puts(lines.empty? ? "no sidebars running" : lines.map(&:last))
     end
 
@@ -954,6 +955,7 @@ module Switchboard
           switchboard prune        kill orphaned sb/ sessions + reap orphaned sidebar processes (--dry-run / -n previews)
           switchboard sandbox      dogfood THIS checkout's sidebar in a throwaway, isolated tmux (auto-torn-down on detach)
           switchboard reload-sidebars  every running sidebar swaps in its switchboard's current code, in place (upgrade does this itself)
+          switchboard tank         home's aquarium: every workspace a creature that moves like its dot (home runs it; ↵ in it gives a shell)
           switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too)
           switchboard doctor       check dependencies + config
           switchboard help         show this help
@@ -968,7 +970,8 @@ module Switchboard
           R        refresh PR badges now (catch a PR merged/closed on GitHub)
           r        rename a workspace
           d        remove the highlighted row — delete a workspace, or unregister a project (+ close its sessions)
-          e        edit config (opens beside the home tree, returns you on quit)
+          e        edit config (opens beside the home tree, the tank shrinking to a waterline; returns you on quit)
+          ~        go to the home session (the tank)
           q        quit switchboard — tear down every sb/ session (confirms first)
           (prefix-s toggles the sidebar: summon + focus when hidden, dismiss when visible)
       HELP

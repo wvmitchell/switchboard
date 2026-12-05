@@ -52,7 +52,8 @@ module Switchboard
       # added mid-list would take its key from anyone who had already remapped to it.
       mk.call(:phone_link,         "p"),
       mk.call(:move_row_down,      "J"),
-      mk.call(:move_row_up,        "K")
+      mk.call(:move_row_up,        "K"),
+      mk.call(:go_home,            "~")
     ].freeze
 
     DEFAULTS = ACTIONS.to_h { |a| [a.name, a.default] }.freeze
@@ -146,6 +147,7 @@ module Switchboard
         [k[:delete], "delete · remove"],
         ["#{k[:move_row_down]} #{k[:move_row_up]}", "move it down · up (a count)"],
         ["", "anywhere"],
+        [k[:go_home], "go home (the tank)"],
         [k[:edit_config], "edit settings"],
         [k[:refresh_prs], "refresh PR badges"],
         [k[:toggle_branch_fold], "fold · unfold branches"],

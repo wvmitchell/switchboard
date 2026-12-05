@@ -16,6 +16,7 @@ module Switchboard
     ALLOWED = {
       "adapters/agents" => 1,          # a ps command name, to tell an agent CLI from a helper
       "adapters/claude_sessions" => 1, # a process's argv[0]
+      "adapters/editor" => 1,          # the editor command's name, for the vi tip
       "adapters/hook_file" => 1,       # a hook script's own file name
       "adapters/processes" => 2,       # a process's executable name: for the report, and to spot tmux
       "cli" => 1,                      # `switchboard path` also accepts a folder name
@@ -23,6 +24,7 @@ module Switchboard
       "ops/creator" => 4,              # shells and commands, not workspaces
       "ops/deletion" => 3,             # `delete` also accepts a folder name, like `path`
       "ops/doctor" => 5,               # the binary, a branch leaf, and the folder beside its name
+      "ops/home_tank" => 1,            # the user's shell's name
       "ops/installer" => 1,            # a symlink's name
       "ops/isolated_server" => 2,      # socket dirs and the tmux binary
       "ops/leftovers" => 6,            # store files named by a pid, a key or a temp suffix, and .git
@@ -36,7 +38,8 @@ module Switchboard
       "sidebar/render" => 1,           # the ⇅ view's label when its workspace has no row
       "state/creation" => 1,           # a record file's name
       "state/model" => 1,              # Worktree#folder_name itself
-      "state/names" => 1               # the duplicate rule compares folder names
+      "state/names" => 1,              # the duplicate rule compares folder names
+      "state/tank_snapshot" => 1       # a tank id hashes the folder path (parent resolved)
     }.freeze
 
     def counts

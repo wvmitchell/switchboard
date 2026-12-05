@@ -31,6 +31,8 @@ require_relative "switchboard/state/project_order"
 require_relative "switchboard/support/view_flag"
 require_relative "switchboard/support/marks"
 require_relative "switchboard/state/full_header"
+require_relative "switchboard/state/tank_snapshot"
+require_relative "switchboard/state/tank_log"
 require_relative "switchboard/state/branch_fold"
 require_relative "switchboard/adapters/width"
 require_relative "switchboard/state/keymap"
@@ -65,8 +67,10 @@ require_relative "switchboard/state/dispatch_args"
 require_relative "switchboard/ops/reconcile"
 require_relative "switchboard/ops/leftovers"
 require_relative "switchboard/ops/deletion"
+require_relative "switchboard/ops/home_tank"
 require_relative "switchboard/ops/sandbox"
 require_relative "switchboard/sidebar"
+require_relative "switchboard/tank"
 require_relative "switchboard/ops/doctor"
 require_relative "switchboard/hook_commands"
 require_relative "switchboard/cli"
@@ -74,4 +78,5 @@ require_relative "switchboard/cli"
 # Keyboard-only, standalone switcher/creator over git worktrees. Reads its own
 # config (no emdash/Conductor DB at runtime); discovers worktrees via git.
 module Switchboard
+  Tmux.home_work_command = -> { HomeTank.command }
 end

@@ -19,7 +19,7 @@ module Switchboard
     # These stay at the top whatever they do: root.rb computes ROOT from where it sits, and
     # UpdateCheck, packaging/release.rb and the release workflow read version.rb by path.
     PINNED = { "root" => :support, "version" => :support }.freeze
-    INTERFACES = %w[cli hook_commands sidebar].freeze
+    INTERFACES = %w[cli hook_commands sidebar tank].freeze
 
     # [file, referenced file] => what removes it. An entry covers the whole file pair, so a new
     # reference between the same two files goes unnoticed until the entry is deleted.
