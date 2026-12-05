@@ -148,7 +148,7 @@ module Switchboard
         path = r["path"].to_s
         next unless File.exist?(path) && !holds_a_checkout?(path)
 
-        trees = Git.worktrees(r["repo"].to_s, strict: true)
+        trees = WorkspaceList.trees(r["repo"].to_s, strict: true)
         next if trees.nil? || trees.any? { |w| Paths.real_or_self(w[:path]) == r["real"] || w[:path] == path }
 
         path
@@ -202,7 +202,7 @@ module Switchboard
           folders << p["name"]
           next
         end
-        trees = Git.worktrees(p["path"], strict: true) if p["path"] && Dir.exist?(p["path"])
+        trees = WorkspaceList.trees(p["path"], strict: true) if p["path"] && Dir.exist?(p["path"])
         listed = nil if trees.nil?
         listed&.merge(trees.map { |w| Paths.real_or_self(w[:path]) })
       end

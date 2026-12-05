@@ -33,7 +33,7 @@ module Switchboard
       real = Paths.real_or_self(path)
       receipt = reaper_receipt(repo, path, real, branches)
       removed = Git.remove_worktree(repo, path, force: true, locked: Creation.unfinished_at?(path))
-      trees = Git.worktrees(repo, strict: true)
+      trees = WorkspaceList.trees(repo, strict: true)
       gone = removed && trees && trees.none? { |w| Paths.real_or_self(w[:path]) == real }
       unless gone
         DeleteReceipt.delete(real) if receipt && trees # verified still there: nothing to recover
