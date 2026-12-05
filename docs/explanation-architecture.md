@@ -389,8 +389,9 @@ global codex `[hooks]` block.
 loaded in the *running* server. They go stale after a `git pull` until tmux reloads.
 
 **Leftovers from deleted workspaces.** Every store that keeps something per workspace (the
-bold, ∞, alert and ◷ markers, agent hook states, rename-sync outcomes and worker claims,
-hide markers, dispatch records) is a row in one registry, `Leftovers`. An entry is a
+bold, ∞ (and which process declared it), alert and ◷ markers, agent hook states, rename-sync
+outcomes and worker claims, `restart-stale` outcomes, hide markers, dispatch records) is a
+row in one registry, `Leftovers`. An entry is a
 leftover when the folder it belongs to is gone. It is also one when that folder sits inside
 a registered project's folder under the worktree root but isn't a worktree git lists: a
 half-removed tree that a late writer touched. That second rule runs only when every
@@ -399,7 +400,10 @@ workspace look deleted, and it never applies outside the worktree root, where th
 codex hook reports from folders switchboard doesn't own. Entries that carry a process id
 instead of a path (rename-sync worker claims and typing locks) are leftovers once that
 process is dead, and a crashed writer's temp file is one once it's an hour old and its
-writer is gone.
+writer is gone. `restart-stale`'s outcomes and worker state go only once their pid is
+provably another process (a failed `ps` keeps them), except that a session lost during its
+restart keeps its outcome for a day, and a request no worker took is a leftover after an
+hour.
 
 Most of these heal on their own when a sidebar scans, so `doctor` counts only entries left
 over for more than an hour, by the file's modification time. A marker a sidebar is about to
@@ -422,7 +426,7 @@ pane ids, so it can end up reading a different live pane and double-fire complet
 `switchboard delete` and the sidebar's `d` both end in the same place: the folder gone and
 nothing switchboard keeps still naming it. The problem is that a workspace leaves traces in
 a dozen stores (its name, its dispatch record, the bold and ∞ and ◷ markers, agent hook
-states, rename-sync notes and worker claims, the hide marker, a moved workspace's place), and most of them only heal
+states, rename-sync notes and worker claims, `restart-stale` outcomes, the hide marker, a moved workspace's place), and most of them only heal
 when some sidebar happens to scan. The approach is one registry, `Leftovers`, that lists
 every per-workspace store. Delete clears this workspace's entries from every row, doctor
 counts what deleted workspaces left, and prune clears it, so the three can't drift; a test

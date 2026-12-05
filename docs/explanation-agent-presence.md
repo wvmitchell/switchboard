@@ -1123,6 +1123,14 @@ the running version from each session's Claude sessions file and asks that sessi
 launcher (`claude --version`) for the installed one, so a session started from another
 install is compared with its own. Only a launcher you own, in a known install location and
 outside every workspace, is ever run: a repository can ship a script called `claude`.
+A session whose launcher can't be asked is listed for a restart by hand, unless it already
+runs the newest version any trusted launcher reports. Then it's listed as unverified:
+skipping it would flag it forever, and counting it current could hide an update installed
+only for its own launcher.
+
+The typing is done by a detached worker, one per tmux server (keyed by the server's
+socket), which types only into that server's panes. A stale session in another server's
+pane is counted and left for a run from that server.
 
 **The typing follows the session-name sync's rules**, through the same shared gates and the
 same per-session lock, so a rename and a restart never type into one session at once (see
@@ -1137,7 +1145,9 @@ Nothing moving after two tries is reported; the process exiting is reported with
 `claude --resume` command that reopens its conversation.
 
 **One goes first.** Until one restart confirms, only one session is in flight, and if that
-one fails the run stops. A broken update then costs one session, not all of them. The
+one fails the run stops: its version never moves, it exits, its `/restart` sticks in the
+prompt, Remote Control comes on, or its hour runs out. A broken update then costs one
+session, not all of them. The
 session that ran the command goes last, so a monitor that triggers the run finishes its turn
 before its own restart.
 

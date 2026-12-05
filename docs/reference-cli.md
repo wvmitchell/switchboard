@@ -557,7 +557,13 @@ follows. A session that stays busy for an hour is left alone and reported.
 
 By default it looks only at sessions working in a switchboard workspace. `--all` adds
 every other Claude session in a pane on this tmux server. A session in another tmux
-server's pane is counted and left for a run on that server.
+server's pane is counted and left for a run on that server. There is one worker per tmux
+server, keyed by its socket, so a run from a plain terminal and one inside tmux share it,
+and `--status` and `--stop` reach the worker for the server you're on.
+
+A session whose own launcher switchboard won't ask, but that already runs the newest
+version a trusted launcher reports, is listed as unverified rather than counted as
+current: check its footer, and type `/restart` in it if it says an update is installed.
 
 Sessions with **Remote Control** on are listed but not restarted yet: Claude refuses
 `/restart` while a session is connected, so for now each needs `/remote-control` →
@@ -595,7 +601,9 @@ request.
 
 `--status` prints what the worker is waiting on for each session and when it will give up,
 then every session a run couldn't restart. `--status --check` exits 1 while any of those
-remain, for scripts. `--stop` asks the running worker to stop before its next key.
+remain, for scripts. `--stop` asks the running worker to stop before its next key; a
+`/restart` it has typed but not yet entered is taken back out. It exits 1, signalling
+nothing, when it can't confirm the worker is still the process it recorded.
 
 What a run couldn't do shows in `--status` and in `doctor` as `agent restart:` lines, each
 with its code, the versions, and the fix. A line goes away by itself once that session is
@@ -611,7 +619,7 @@ on the new version or has exited.
 | `[failed-send]` | `/restart` couldn't be taken back out of the prompt after a gate closed; clear it. |
 | `[start-ceiling]` | No safe moment came within the hour. |
 | `[lost-after-restart]` | The session exited during its restart; the line names the `claude --resume` that reopens it, and stays for a day. |
-| `[canary-failed]` | The first restart didn't confirm, so the run stopped before touching any other session. A first restart whose session exited, or that left `/restart` in its prompt, stops the run the same way, under its own code. |
+| `[canary-failed]` | The first restart didn't confirm (its version never moved, Remote Control came on, or its hour ran out after the first `/restart`), so the run stopped before touching any other session. A first restart whose session exited, or that left `/restart` in its prompt, stops the run the same way, under its own code. |
 | `[worker-error]` | The worker stopped on an unexpected error; the line names the log. |
 
 ### `switchboard sound [done|waiting|alert|failed]`
@@ -675,7 +683,8 @@ when Claude is running but its session files are missing, none are in the shape
 switchboard reads, or every live one fails the start-time check, i.e. a Claude update
 moved or reshaped them), a `CLAUDE_CONFIG_DIR` that differs between your shell and tmux
 (inside tmux only), orphaned sidebar processes, a rename's session-name sync that failed
-(with the retry), and sidebars left on old code by a failed reload. A line about one
+(with the retry), what `restart-stale` couldn't do (`agent restart:` lines, each with its
+fix), and sidebars left on old code by a failed reload. A line about one
 workspace leads with its `<project>/<name>`, as the sidebar shows it, with the folder after
 it in parentheses; a folder no workspace owns says it has no name. Read-only. Its
 network calls are the release check (Homebrew only) and `gh`'s auth check. Hook staleness is judged
@@ -760,7 +769,7 @@ no-op outside the right tmux context.
 | `launch <dest>` | the line the worker types into the new pane | Run the setup script, then start the agent with the task. |
 | `reap-worktree <repo> <path> <branch> …` | the sidebar's `d` (spawned detached) | Remove a workspace's worktree and branches in the background, so the input loop never waits on it. |
 | `sync-session-name <dest> <name>` | a rename (spawned detached) | Type `/rename <name>` into the workspace's live Claude sessions when it's safe. |
-| `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe, one tmux server at a time. |
+| `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe. One worker per tmux server. |
 | `rename-nudge [--stop]` | the Claude `SessionStart` and `Stop` hooks, and Codex's | Print the agent's naming and dispatch instructions; on `--stop`, report the turn's state too. |
 | `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. |
 

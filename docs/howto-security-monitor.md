@@ -353,7 +353,7 @@ gh issue list -R wvmitchell/switchboard -L 100 --json number,title
   warning is a finding; a known one the maintainer has chosen to live with (say, codex
   hooks not yet trusted in `/hooks`) stays in the baseline and isn't re-reported.
 - **Restart stale agent sessions**, every check: `switchboard restart-stale`. With
-  nothing behind it prints one line and does nothing. Otherwise it restarts every Claude
+  nothing to restart it types nothing, and its last line says so. Otherwise it restarts every Claude
   session running an older version than the installed one, in the background, this
   monitor's own session last. Exit 3 or 4 is a finding with its `[token]`. On the next
   check, any `agent restart:` line in `doctor` is a finding, never baselined: each names

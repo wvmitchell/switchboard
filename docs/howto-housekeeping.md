@@ -154,6 +154,8 @@ placeholder name. It checks, with the fix inline for anything red:
   [Explanation: sidebar lifecycle](explanation-sidebar-lifecycle.md).
 - A rename's Claude session-name sync that failed, with the retry, shown as a
   `session name:` line. See [session-name sync](explanation-session-name-sync.md#outcomes-and-doctor).
+- A Claude session `switchboard restart-stale` couldn't restart, with the fix, shown as an
+  `agent restart:` line. See [Reference: CLI](reference-cli.md#switchboard-restart-stale--n--dry-run---all----status---check----stop).
 - Sidebars still on old code after a failed reload, with the panes they're in.
 
 ## Delete a workspace from a shell
