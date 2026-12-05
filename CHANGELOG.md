@@ -10,6 +10,21 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.86.0] — Restart out-of-date Claude sessions in one command (2026-12-05)
+
+### Added
+- `switchboard restart-stale` restarts every Claude session still running an older version
+  than the one installed. It types `/restart` into each, in the background, only between
+  turns, with nobody at the pane and nothing typed in its prompt. One session goes first and
+  must come back on the new version before the rest are touched; the session that ran the
+  command goes last. `-n` shows the plan, `--status` what it's doing, and `doctor` lists any
+  session it couldn't restart, with the fix. Sessions with Remote Control on are listed with
+  the steps to do by hand for now.
+
+### Changed
+- A monitor's `∞` now survives an in-place `/restart`: the same Claude process restarting
+  keeps the loop it declared, so it keeps the dot.
+
 ## [0.85.1] — Groundwork for restarting out-of-date agent sessions (2026-12-04)
 
 ### Changed

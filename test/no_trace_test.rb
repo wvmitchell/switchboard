@@ -27,6 +27,8 @@ module Switchboard
       Attention.mark(@wt)
       Order.set(@wt, 1.0)
       Monitoring.mark(@wt)
+      Monitoring.own(@wt, { pid: Process.pid, proc_start: "start" })
+      Restart::Outcome.record(Restart::Entry.new(pid: Process.pid, proc_start: "start", real: @real, label: "app/trace-me"), :failed_send)
       Notify.mark(@wt)
       OffstageHold.hold(@wt, pid: Process.pid)
       SessionName::Outcome.record(@wt, "ceiling", "x")

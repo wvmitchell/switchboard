@@ -537,6 +537,8 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Sidebar width (`←`/`→`) | `$XDG_STATE_HOME/switchboard/width` → `~/.local/state/switchboard/width` | `$SWITCHBOARD_WIDTH_FILE` (a file path) |
 | Workspace names (what you renamed each workspace to; **back this up**) | `$XDG_STATE_HOME/switchboard/names` → `~/.local/state/switchboard/names` | `$SWITCHBOARD_NAMES_DIR` |
 | Session-name sync outcomes (what `doctor` lists) | `$XDG_STATE_HOME/switchboard/session-name` → `~/.local/state/switchboard/session-name` | `$SWITCHBOARD_SESSION_NAME_DIR` |
+| `restart-stale` outcomes, worker state and requests (what `doctor` and `--status` list) | `$XDG_STATE_HOME/switchboard/restart` → `~/.local/state/switchboard/restart` | `$SWITCHBOARD_RESTART_DIR` |
+| Which Claude process declared each `∞` (so an in-place `/restart` keeps it) | `$XDG_STATE_HOME/switchboard/monitoring-owner` → `~/.local/state/switchboard/monitoring-owner` | `$SWITCHBOARD_MONITORING_OWNER_DIR` |
 | Background-create records (`n` and `switchboard new` dispatches) | `$XDG_STATE_HOME/switchboard/creation` → `~/.local/state/switchboard/creation` | `$SWITCHBOARD_CREATION_DIR` |
 | PR-badge cache | `$XDG_CACHE_HOME/switchboard/prs` → `~/.cache/switchboard/prs` | `$SWITCHBOARD_CACHE_DIR` |
 | Agent-state reporter script | `$XDG_DATA_HOME/switchboard/sb-agent-hook` → `~/.local/share/switchboard/sb-agent-hook` | `$XDG_DATA_HOME` |
@@ -566,6 +568,8 @@ A few more files and behaviors can be redirected the same way:
 | Where release tags are read from | the switchboard GitHub repo | `$SWITCHBOARD_RELEASES_URL` (the test suite points it at a dead path, so nothing reaches GitHub) |
 | Background update check | on, for a Homebrew install | `$SWITCHBOARD_NO_UPDATE_CHECK` set to anything but empty or `0` turns it off (the test suite, smoke runs and the sandbox set it) |
 | How long an off-screen sidebar may wait before a code reload | up to 30 seconds | `$SWITCHBOARD_RELOAD_SPREAD` (seconds; the reload smoke test sets 0) |
+| How long `restart-stale` waits for a restarted session to report its new version | 30 seconds | `$SWITCHBOARD_RESTART_CONFIRM` (seconds) |
+| How long `restart-stale` waits for a safe moment in each session before reporting it | 1 hour | `$SWITCHBOARD_RESTART_CEILING` (seconds) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.

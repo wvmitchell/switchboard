@@ -279,6 +279,53 @@ module Switchboard
       assert_includes JSON.parse(out).dig("hookSpecificOutput", "additionalContext"), "monitoring on"
     end
 
+    # Value: protects=a monitor's ∞ survives restart-stale's in-place /restart, and only that;
+    # fails_when=any startup keeps the marker (a new process inherits a dead loop's ∞) or the
+    # owner check is skipped; why_new=the owner store; seam=ancestor and process identity stubbed;
+    # no_claim=Claude keeping pid and procStart across /restart (verified live, not here)
+    def test_monitoring_nudge_startup_from_the_declaring_process_keeps_the_marker
+      nudge_config("background_presence" => true)
+      wt = monitoring_wt
+      me = { pid: 4242, proc_start: "Tue Nov 10 15:57:06 2026" }
+      Monitoring.mark(wt.path)
+      Monitoring.own(wt.path, me)
+      stub_method(ProcessIdentity, :same?, ->(*) { true }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) { me }) do
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"startup","cwd":"#{wt.path}"}))
+          refute_empty Monitoring.monitored([wt.path]), "the same process restarted in place"
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"resume","cwd":"#{wt.path}"}))
+          assert_empty Monitoring.monitored([wt.path]), "a resume is a new process"
+        end
+        Monitoring.mark(wt.path)
+        Monitoring.own(wt.path, me)
+        stub_method(ClaudeSessions, :ancestor, ->(*) { me.merge(proc_start: "Wed Nov 11 09:00:00 2026") }) do
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"startup","cwd":"#{wt.path}"}))
+          assert_empty Monitoring.monitored([wt.path]), "a reused pid is another process"
+        end
+      end
+      assert_empty Dir.children(Monitoring.owner_dir), "a clear drops the owner too"
+    end
+
+    # Value: protects=the owner store sits beside the markers, so the marker GC and its readers
+    # never see it; fails_when=owner files land in the marker dir (live_paths would read one as a
+    # marker) or the GC removes them; why_new=new store; seam=none; no_claim=prune (leftovers_test)
+    def test_the_marker_gc_leaves_the_owner_store_alone
+      wt = monitoring_wt
+      Monitoring.mark(wt.path, ttl: 1)
+      Monitoring.own(wt.path, { pid: 1, proc_start: "x" })
+      refute_equal Monitoring.state_dir, Monitoring.owner_dir
+      Monitoring.live_paths(Time.now + 60) # the marker is stale and GC'd
+      assert_empty Dir.children(Monitoring.state_dir)
+      assert_equal 1, Dir.children(Monitoring.owner_dir).size
+    end
+
+    def test_monitoring_on_outside_claude_records_no_owner
+      wt = monitoring_wt
+      Monitoring.own(wt.path, { pid: 1, proc_start: "x" })
+      Monitoring.own(wt.path, nil)
+      refute Monitoring.owned_by?(wt.path, { pid: 1, proc_start: "x" })
+    end
+
     def test_monitoring_nudge_end_clears_without_stdout
       nudge_config("background_presence" => true)
       wt = monitoring_wt

@@ -60,6 +60,7 @@ locally without touching real state:
 | `switchboard delete`, the `Leftovers` inventory, delete receipts | [explanation-architecture § Deleting leaves nothing behind](docs/explanation-architecture.md#deleting-leaves-nothing-behind), [reference-cli](docs/reference-cli.md) |
 | Workspace names (`Names`), rename that never moves a folder, `switchboard path` / `name` | [explanation-architecture § A rename never moves the folder](docs/explanation-architecture.md#a-rename-never-moves-the-folder), [reference-cli](docs/reference-cli.md) |
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
+| `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
 | Bracketed paste (`PasteFrame`): a paste is never keys, in the tree, a search or a prompt | [reference-sidebar § Pasting](docs/reference-sidebar.md#pasting), [explanation-background-dispatch](docs/explanation-background-dispatch.md) |
 | Baked paths (`StablePath`), releases, the update line, `switchboard upgrade` | [explanation-distribution](docs/explanation-distribution.md), [reference-release](docs/reference-release.md) |
@@ -131,6 +132,10 @@ tracks these lines; update them when you re-verify one.
   transcripts under its encoded real cwd, and `codex resume` filters by the recorded real
   cwd; both read it with `getcwd`, so a symlinked launch path keys by the target. Verified
   live on Claude Code 2.1.322 and the installed codex-cli (2026-11-10).
+- **`/restart`** (restart-stale): re-execs in place (same pid and `procStart`, `version`
+  moves within seconds, `SessionStart` source `startup`, no `SessionEnd`), refuses while
+  Remote Control is connected, and the command list highlights the exact match first.
+  Verified live on Claude Code 2.1.335 → 2.1.337.
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).

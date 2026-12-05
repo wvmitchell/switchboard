@@ -55,8 +55,10 @@ and follows it. Edit it like any other doc, in a PR.
 `CronCreate` jobs live only in the session and **expire after 30 days**. So the monitor
 re-arms itself: every check, if `cron.armed_at` is more than 29 days old (or `CronList`
 no longer shows `cron.id`), it creates a fresh job with the same schedule and prompt,
-deletes the old one, and records the new id. After a session restart, start the monitor
-again from step 1.
+deletes the old one, and records the new id. An in-place `/restart` (what
+`switchboard restart-stale` types) keeps the session's jobs, so after one just check
+`CronList` and re-arm only if the job is gone. After a new session (Claude quit and
+started again), start the monitor again from step 1.
 
 The schedule only fires while the session is idle. After a long working session in the
 monitor's workspace, run a check by hand instead of assuming one ran.
@@ -296,12 +298,19 @@ Re-verifying one doesn't advance the others.
   `hook|trust|config.toml|worktree|linked|PermissionRequest|SessionStart|toml_edit|env snapshot`.
   The crux ([agent presence § Hook delivery](explanation-agent-presence.md#hook-delivery-splits-by-agent-claude-per-worktree-codex-global), where Codex is global): codex must keep firing the global `[hooks]`
   block inside a **linked** worktree and keep filing approvals as
-  `[hooks.state."…"]` tables. When the installed codex moves, run the real-Codex smoke
+  `[hooks.state."…"]` tables. When a newer release exists and its notes are clean, update
+  it with `codex update`; if that fails, report its output and stop. `codex --version`
+  must then show the new version. When the installed codex moves, run the real-Codex smoke
   from the [synced](#sync-the-checkout) checkout:
 
   ```sh
   SWITCHBOARD_CODEX_SMOKE=1 bin/test-smoke test/smoke/codex_hook_smoke_test.rb
   ```
+
+  If the smoke fails after an update, report it with the version to go back to; the old
+  release stays under `~/.codex/packages/standalone/releases/`. Check that layout before
+  suggesting it, then: `ln -sfn ~/.codex/packages/standalone/releases/<previous>-<arch>
+  ~/.codex/packages/standalone/current` and `codex --version`.
 
 - **tmux**: `tmux -V` against the latest release. On a new release, read its CHANGES for
   anything that touches what `lib/` uses (hooks, format variables, pane options, key
@@ -343,6 +352,13 @@ gh issue list -R wvmitchell/switchboard -L 100 --json number,title
 - `switchboard doctor 2>&1 | grep -v '✓'`, against the baselined warnings. Only a NEW
   warning is a finding; a known one the maintainer has chosen to live with (say, codex
   hooks not yet trusted in `/hooks`) stays in the baseline and isn't re-reported.
+- **Restart stale agent sessions**, every check: `switchboard restart-stale`. With
+  nothing to restart it types nothing, and its last line says so. Otherwise it restarts every Claude
+  session running an older version than the installed one, in the background, this
+  monitor's own session last. Exit 3 or 4 is a finding with its `[token]`. On the next
+  check, any `agent restart:` line in `doctor` is a finding, never baselined: each names
+  its fix. Sessions with Remote Control on are listed, not restarted; they're expected
+  until switchboard learns to restart them, so don't report them.
 - A "leftover file(s) from deleted workspaces" ✗ is never baselined: it's fixable. Raise
   it once in the digest with its `switchboard prune` fix, and don't run `prune` yourself.
 
@@ -415,7 +431,10 @@ schedule, scope or cost, or two defensible options.
   or a web fetch means "couldn't check", never "all clear". Record it in the state file
   (`last_error`) and surface it if it persists across two checks.
 - **Never touch the maintainer's real tmux server.** `bin/test-smoke` boots its own
-  isolated server and is safe; the monitor never runs `switchboard quit` or `prune`.
+  isolated server and is safe; the monitor never runs `switchboard quit` or `prune`. The
+  one exception is the monitor's own `switchboard restart-stale` run, which types only
+  `/restart`, through switchboard's typing gates. Tests, smoke runs and the sandbox never
+  touch the real server.
 - **A check doesn't change the repo.** Findings become a write-up and a notify (then an
   issue or PR if the maintainer agrees). A check writes only the state file, plus the
   fast-forward of its own checkout ([Sync the checkout](#sync-the-checkout)) and the ◷ run's

@@ -28,6 +28,7 @@ module Switchboard
       "ops/leftovers" => 6,            # store files named by a pid, a key or a temp suffix, and .git
       "ops/registrar" => 1,            # a repo's default project name
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
+      "ops/restart" => 2,              # the argv word named claude, and a store file's key
       "ops/sandbox" => 1,              # a sandbox file named after its checkout
       "ops/session_name" => 1,         # display_name's own fallback
       "ops/workspaces" => 1,           # a receipt's label when the repo isn't a registered project

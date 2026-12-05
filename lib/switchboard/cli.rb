@@ -42,6 +42,8 @@ module Switchboard
       when "delete"            then exit(delete(argv.drop(1)))
       when "rename-nudge"      then HookCommands.rename_nudge(argv.drop(1))
       when "sync-session-name" then sync_session_name(argv[1], argv[2])
+      when "restart-stale"     then exit(restart_stale(argv.drop(1)))
+      when "restart-stale-worker" then restart_stale_worker
       when "monitoring"        then monitoring(argv[1], argv[2])
       when "monitoring-nudge"  then HookCommands.monitoring_nudge(argv.drop(1))
       when "sound"             then play_sound(argv[1])
@@ -195,6 +197,143 @@ module Switchboard
       Process.daemon(true, true)
       Dir.chdir("/") # it may wait an hour: never sit in the workspace a delete is about to check
       SessionName.work(dest, name)
+    rescue StandardError
+      nil
+    end
+
+    # `switchboard restart-stale`: restart the Claude sessions still on an older binary than
+    # the one installed (Restart). Plans and prints here, then hands the typing to a detached
+    # worker and returns. Exit codes are a contract the security monitor reads: 0 done or
+    # handed off, 2 usage, 3 couldn't plan, 4 the worker didn't start.
+    RESTART_USAGE = "usage: switchboard restart-stale [-n|--dry-run] [--all] | --status [--check] | --stop"
+
+    def restart_stale(args)
+      opts = restart_args(args) or return (warn(RESTART_USAGE) || 2)
+      return restart_status(check: opts[:check]) if opts[:status]
+      return restart_stop if opts[:stop]
+
+      plan = Restart.plan(Doctor.workspace_index(config), all: opts[:all])
+      case plan.error
+      when :sessions_unreadable
+        return warn("restart-stale: [sessions-unreadable] couldn't read Claude's sessions files in " \
+                    "#{Paths.home_relative(ClaudeSessions.sessions_dir)}; nothing was planned") || 3
+      when :tmux_unreadable then return warn("restart-stale: [tmux-unreadable] couldn't list tmux panes; nothing was planned") || 3
+      end
+
+      restart_listing(plan, all: opts[:all]).each { |l| puts l }
+      owed = plan.owed
+      if opts[:dry_run]
+        puts owed.empty? ? restart_nothing(plan) : "restart-stale: would restart #{owed.size} session(s) (dry run)"
+        return 0
+      end
+
+      plan.skipped.each { |e| Restart::Outcome.record(e, e.reason) }
+      return puts(restart_nothing(plan)) || 0 if owed.empty?
+
+      socket = Restart::Requests.socket
+      request = Restart::Requests.write(socket, all: opts[:all], initiator: ClaudeSessions.ancestor)
+      result, cause = request ? Restart::Worker.hand_off(socket, request, spawn: -> { spawn_restart_worker }) : [:failed, "couldn't write its request"]
+      if result == :failed
+        FileUtils.rm_f(request) if request # never left for a later run to pick up (its --all with it)
+        warn "restart-stale: [worker-failed] the restart worker didn't start: #{cause}"
+        return 4
+      end
+      puts "restart-stale: restarting #{owed.size} session(s) in the background [#{result}]; follow with --status"
+      0
+    end
+
+    def restart_args(args)
+      opts = {}
+      args.each do |a|
+        key = { "-n" => :dry_run, "--dry-run" => :dry_run, "--all" => :all, "--status" => :status,
+                "--check" => :check, "--stop" => :stop }[a] or return nil
+        opts[key] = true
+      end
+      return nil if opts[:check] && !opts[:status]
+      return nil if (opts[:status] || opts[:stop]) && (opts.keys - %i[status check stop]).any?
+      return nil if opts[:status] && opts[:stop]
+
+      opts
+    end
+
+    # One line per session the plan found something to say about.
+    def restart_listing(plan, all:)
+      lines = plan.owed.map { |e| "  #{e.label} (pane #{e.pane}): #{e.running} → #{e.target}" }
+      lines += plan.rc.map do |e|
+        "  #{e.label} (pane #{e.pane}): #{e.running} → #{e.target}, Remote Control on — not restarted; #{Restart::BY_HAND_RC}"
+      end
+      lines += plan.skipped.map do |e|
+        what, fix = Restart::Outcome::KINDS.fetch(e.reason.to_s)
+        "  #{e.label}: [#{e.reason.to_s.tr('_', '-')}] #{what}; #{fix}"
+      end
+      lines << "  #{plan.outside} more Claude session(s) outside workspaces (use --all)" if plan.outside.positive? && !all
+      lines += plan.unverified.to_a.map do |e|
+        "  #{e.label}: on #{e.running}, the newest installed; its own launcher couldn't be checked (#{Restart::BY_HAND} if its footer says an update is installed)"
+      end
+      if plan.elsewhere.to_i.positive?
+        lines << "  #{plan.elsewhere} stale session(s) in another tmux server's panes (run restart-stale from that server)"
+      end
+      lines
+    end
+
+    def restart_nothing(plan)
+      on = plan.targets.empty? ? "" : " on #{plan.targets.join(', ')}"
+      return "restart-stale: nothing it can restart yet (#{plan.rc.size} with Remote Control on, listed above)" if plan.rc.any?
+
+      "restart-stale: nothing to restart (#{plan.current} session(s)#{on})"
+    end
+
+    def restart_status(check:)
+      st = Restart::Worker.running(Restart::Requests.socket)
+      if st
+        rows = Array(st["sessions"])
+        puts "restart-stale: restarting #{rows.size} session(s) (worker #{st['pid']}, switchboard #{st['version']})"
+        rows.each do |r|
+          wait = r["since"] ? ", #{humanize_secs(Time.now.to_i - r['since'])} so far, gives up in #{humanize_secs(r['deadline'] - Time.now.to_i)}" : ""
+          puts "  #{r['label']} (pane #{r['pane']}): #{r['running']} → #{r['target']} — #{r['step']}#{wait}"
+        end
+      else
+        puts "restart-stale: no restart running"
+      end
+      outcomes = Restart::Outcome.live
+      outcomes.each { |o| puts "  #{Restart::Outcome.line(o)}" }
+      check && outcomes.any? ? 1 : 0
+    end
+
+    def restart_stop
+      st = Restart::Worker.running(Restart::Requests.socket)
+      return puts("restart-stale: no restart running") || 0 unless st
+      # A reused pid is never signalled: only the worker's own pid and start time.
+      return puts("restart-stale: couldn't confirm the worker is still pid #{st['pid']}; nothing signalled") || 1 unless ProcessIdentity.same?(st["pid"], st["proc_start"])
+
+      Process.kill("TERM", st["pid"])
+      puts "restart-stale: stopping the worker (pid #{st['pid']}); it finishes the key it's on"
+      0
+    rescue Errno::ESRCH, Errno::EPERM
+      puts "restart-stale: no restart running"
+      0
+    end
+
+    def humanize_secs(secs)
+      secs = [secs.to_i, 0].max
+      secs < 120 ? "#{secs}s" : "#{secs / 60}m"
+    end
+
+    # Detached like the rename worker: the pane that ran restart-stale (often a monitor's
+    # Bash tool call) can return under it.
+    def spawn_restart_worker
+      bin = ENV["SWITCHBOARD_BIN"] or return false
+      Process.detach(Process.spawn(bin, "restart-stale-worker", pgroup: true, in: File::NULL, out: File::NULL, err: File::NULL))
+      true
+    rescue SystemCallError
+      false
+    end
+
+    def restart_stale_worker
+      Process.daemon(true, true)
+      Dir.chdir("/")
+      %w[TERM INT].each { |sig| trap(sig) { Restart::Worker.stop! } }
+      Restart::Worker.run(Restart::Requests.socket, workspaces: -> { Doctor.workspace_index(Config.new) })
     rescue StandardError
       nil
     end
@@ -422,6 +561,7 @@ module Switchboard
       when "on"
         ttl = Monitoring.positive_int(ttl_arg) # nil => default window; garbage falls back too
         Monitoring.mark(wt.path, ttl: ttl)
+        Monitoring.own(wt.path, ClaudeSessions.ancestor)
         puts "monitoring on#{" (ttl #{ttl}s)" if ttl}: #{leaf}"
       when "off"
         Monitoring.clear(wt.path)
@@ -807,6 +947,7 @@ module Switchboard
           switchboard path NAME      print the folder of the workspace called NAME (or PROJECT/NAME): p=$(switchboard path x) && cd -- "$p"
           switchboard name [PATH]    print the PROJECT/NAME of the workspace a folder (default: here) belongs to
           switchboard delete NAME    delete a workspace and everything switchboard kept for it; refuses anything that could lose work (-n: the plan; --creation ID: the one `new` built; --force: a human's override)
+          switchboard restart-stale  restart Claude sessions still on an older version than the installed one, in the background (-n: the plan; --all: outside workspaces too; --status [--check]; --stop)
           switchboard monitoring on [secs]|off  flag this workspace as running a background monitor (∞; optional secs = liveness ttl for slow loops; bare = status)
           switchboard monitoring notify  (from a monitored workspace) surface this cycle's output — bold + a distinct alert sound, even though routine ticks stay silent
           switchboard sound [done|waiting|alert]  play a state's sound (try audio / pick sounds)

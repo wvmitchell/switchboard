@@ -40,6 +40,7 @@ module Switchboard
       doctor_leftovers(config)
       doctor_remote_links
       doctor_session_names(index)
+      doctor_restarts
       doctor_orphan_sidebars
       doctor_reload_failures
     end
@@ -113,6 +114,12 @@ module Switchboard
 
       puts row(false, "session names: no live Claude session records a name — Claude changed the format; " \
                       "renames can't be confirmed")
+    end
+
+    # What `switchboard restart-stale` couldn't do, one line per session that still needs it
+    # (Restart::Outcome re-checks each: one restarted by hand, or gone, isn't shown).
+    def doctor_restarts
+      Restart::Outcome.live.each { |o| puts "  #{Marks.note} agent restart: #{Restart::Outcome.line(o)}" }
     end
 
     # The ⇅ glyph reads Claude's UNDOCUMENTED per-session files, and degrades to "no

@@ -113,7 +113,10 @@ module Switchboard
     def warn_leftover(pane, text)
       screen = Tmux.capture_pane(pane) or return
       region = Box.region_text(screen)
-      return unless region&.include?("#{text.split.first} ") || typed_prefix?(Box.parse(screen), text)
+      # A command with an argument is known by its word and a space (any worker's `/rename x`);
+      # a bare one, by the whole of it.
+      needle = text.include?(" ") ? "#{text.split.first} " : text
+      return unless region&.include?(needle) || typed_prefix?(Box.parse(screen), text)
 
       Tmux.notify_everyone("switchboard: '#{text}' is still in a Claude prompt; clear it before you send",
                            display_time: LEFTOVER_MS.to_s)
