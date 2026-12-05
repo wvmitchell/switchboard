@@ -282,7 +282,7 @@ module Switchboard
         rows = Array(st["sessions"])
         puts "restart-stale: restarting #{rows.size} session(s) (worker #{st['pid']}, switchboard #{st['version']})"
         rows.each do |r|
-          wait = r["since"] ? ", waiting #{humanize_secs(Time.now.to_i - r['since'])}, gives up in #{humanize_secs(r['deadline'] - Time.now.to_i)}" : ""
+          wait = r["since"] ? ", #{humanize_secs(Time.now.to_i - r['since'])} so far, gives up in #{humanize_secs(r['deadline'] - Time.now.to_i)}" : ""
           puts "  #{r['label']} (pane #{r['pane']}): #{r['running']} → #{r['target']} — #{r['step']}#{wait}"
         end
       else
