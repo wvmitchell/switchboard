@@ -665,13 +665,13 @@ module Switchboard
     # requires it (session URLs are private); seam=stubbed sessions; no_claim=Claude's own output
     def test_no_bridge_id_reaches_the_listing_or_an_outcome
       one, w1 = workspace("one")
-      secret = "session_01SECRETbridge"
-      plan = with_sessions([rec(1, one, bridge: secret), rec(2, one)], cwds: { 1 => one, 2 => one },
+      bridge = "bridge-under-test"
+      plan = with_sessions([rec(1, one, bridge: bridge), rec(2, one)], cwds: { 1 => one, 2 => one },
                            ttys: { 1 => "ttys001", 2 => "ttys002" }) { Restart.plan({ one => w1 }) }
       plan.stale.each { |e| Restart::Outcome.record(e, :restart_unconfirmed) }
       text = CLI.send(:restart_listing, plan, all: false).join("\n") +
              Dir.glob(File.join(Restart::Outcome.dir, "*")).map { |f| File.read(f) }.join
-      refute_includes text, secret
+      refute_includes text, bridge
       assert_includes text, "Remote Control on"
     end
 
