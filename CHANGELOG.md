@@ -10,6 +10,13 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.86.2] — Workspace listing moved, no behavior change (2026-12-05)
+
+### Changed
+- Internal only. Listing a project's workspaces, and finding which repo a folder's agent
+  hooks belong to, each go through one place now instead of asking git directly from a
+  dozen. Nothing you run behaves differently; it's groundwork for folder projects.
+
 ## [0.86.1] — Ready for folder projects (2026-12-05)
 
 ### Changed
