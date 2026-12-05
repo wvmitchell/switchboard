@@ -730,3 +730,18 @@ safe today; each is narrow).
   that lost the `id:` line `new` printed can only delete its throwaway by name, which
   skips the generation-token proof. *Start in:* `CLI#list_projects` for the table shape,
   `Creation.all` for the ids. **Priority:** P3.
+
+## Stale-session restart follow-ups
+
+- **Don't restart onto a Claude version the monitor hasn't vetted.** *Why:* `restart-stale`
+  moves every idle session to whatever is installed; a release that breaks a hook contract
+  would reach all of them at once. Today the monitor orders it (grep the changelog, then
+  restart), which is enough until a bad release lands. *Start in:* a `--max-version` (or a
+  vetted-version marker the monitor writes) read by `Restart.stale`. **Priority:** P3.
+
+- **Codex adapter for `restart-stale`.** *Why:* switchboard runs either agent, and the
+  Claude path ships first. Codex has no `/restart`: the plan is `/quit` then
+  `codex resume <id>` in the same pane, its running version read from `lsof -d txt`.
+  *Start in:* the plan's "Codex adapter" section; first prove one faithful quit-and-resume
+  through switchboard's normal launch path (shell-launched and pane-root panes) and handle
+  Codex's startup "Update available" menu. **Priority:** P2.

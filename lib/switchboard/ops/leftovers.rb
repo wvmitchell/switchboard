@@ -55,7 +55,7 @@ module Switchboard
         agents: AgentState.state_dir,
         session_outcome: SessionName::Outcome.dir,
         session_owner: SessionName::Owner.dir,
-        session_locks: File.join(SessionName::Outcome.dir, ".locks"),
+        session_locks: PaneKeys.locks_dir,
         pending_delete: PendingDelete.state_dir,
         delete_receipt: DeleteReceipt.dir,
         creation: Creation.state_dir,
@@ -93,10 +93,10 @@ module Switchboard
         left
       end
       pids.each do |pid|
-        lock = SessionName::Claude.lock_path(pid)
+        lock = PaneKeys.lock_path(pid)
         next unless File.exist?(lock)
 
-        if SessionName::Claude.drop_lock(pid)
+        if PaneKeys.drop_lock(pid)
           removed[:session_locks] += 1
         elsif !ProcessIdentity.alive?(pid)
           stuck << lock
@@ -363,7 +363,7 @@ module Switchboard
         live = ->(r) { Creation.owner_alive?(r, now, ProcessIdentity.method(:same?)) }
         Creation.delete(item.rec["id"], wait: false) { |cur| Creation.drop?(cur, item.projects, live) }
       elsif item.row == :session_locks && item.pid
-        SessionName::Claude.drop_lock(item.pid)
+        PaneKeys.drop_lock(item.pid)
       else
         File.delete(item.file)
       end
