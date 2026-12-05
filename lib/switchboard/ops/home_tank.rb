@@ -122,23 +122,26 @@ module Switchboard
     end
 
     def restart(pane, bin, counts, pause)
-      claimed(pane, pause) do
-        argv = command(bin: bin) or next
-        next unless Tmux.run("respawn-pane", "-k", "-t", pane[:id], *argv)
+      respawned = claimed(pane, pause) do
+        argv = command(bin: bin)
+        argv && Tmux.run("respawn-pane", "-k", "-t", pane[:id], *argv)
+      end
+      return unless respawned
 
-        if retagged?(pane, pause)
-          counts[:restarted] += 1
-        else
-          counts[:late] << pane[:id]
-        end
+      # Outside the claim: the new tank's Enter must not wait on our token while it retags.
+      if retagged?(pane, pause)
+        counts[:restarted] += 1
+      else
+        counts[:late] << pane[:id]
       end
     end
 
     # The handshake with Enter, before anything replaces a tank's pane: set a token, wait
     # out the tank's input poll, and yield only if the same tank still owns the pane (an
-    # Enter meanwhile untagged it: it's someone's shell now). The token is always cleared
-    # after, whatever happened, so a failed respawn never leaves Enter answering
-    # "restarting…".
+    # Enter meanwhile untagged it: it's someone's shell now). Returns the block's value,
+    # or false. The token is cleared as soon as the block returns, whatever happened, so a
+    # failed respawn never leaves Enter answering "restarting…"; and only while it's still
+    # ours, so one reload never erases another's claim.
     def claimed(pane, pause)
       token = SecureRandom.hex(4)
       Tmux.set_pane_option(pane[:id], "@sb_tank_respawn", token)
@@ -146,9 +149,11 @@ module Switchboard
       now = tagged_panes.find { |p| p[:id] == pane[:id] }
       same = now && now[:pane_pid] == pane[:pane_pid] && now[:tank_pid] == pane[:tank_pid] && live?(now) &&
              Tmux.pane_option(pane[:id], "@sb_tank_respawn") == token
-      yield if same
+      same ? yield : false
     ensure
-      Tmux.run("set-option", "-p", "-u", "-t", pane[:id], "@sb_tank_respawn")
+      if token && Tmux.pane_option(pane[:id], "@sb_tank_respawn") == token
+        Tmux.run("set-option", "-p", "-u", "-t", pane[:id], "@sb_tank_respawn")
+      end
     end
 
     def retagged?(pane, pause)
@@ -257,7 +262,7 @@ module Switchboard
       facts.merge(pane: { tank: mine ? mine[:tank_pid].to_s : "", live: mine ? live?(mine) : false, still: still,
                           command: command, start_failed: failed && TankLog.clean(failed),
                           exit_safe: !mine && untagged_home_shell? },
-                  still_line: still ? TankLog.clean(TankLog.last_for(id, boot).to_s) : nil)
+                  still_line: still && (line = TankLog.last_for(id, boot)) ? TankLog.clean(line) : nil)
     end
 
     def status_line(config)

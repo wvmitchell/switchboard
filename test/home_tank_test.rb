@@ -201,6 +201,32 @@ module Switchboard
       end
     end
 
+    # Value: protects=Enter works on a freshly restarted tank, and one reload never erases
+    # another's claim; fails_when=the token outlives the respawn into the retag wait, or the
+    # cleanup unsets a token it didn't set; why_new=round-2 review; seam=none; no_claim=real tmux
+    def test_the_claim_is_released_before_the_retag_wait_and_only_if_ours
+      with_bin do
+        with_tmux([tank("%1")]) do |_ran, state|
+          seen = :unset
+          stub_method(Tmux, :run, lambda { |*args|
+            state[:options].delete(["%1", "@sb_tank_respawn"]) if args[0, 3] == ["set-option", "-p", "-u"]
+            true
+          }) do
+            stub_method(HomeTank, :retagged?, ->(*) { seen = state[:options][["%1", "@sb_tank_respawn"]]; true }) do
+              HomeTank.respawn_tanks(preflight: ->(_) { [true, 0, ""] }, pause: no_pause)
+            end
+          end
+          assert_nil seen, "the token is gone before we wait for the new tank to tag itself"
+        end
+        with_tmux([tank("%1")]) do |ran, state|
+          # Another reload replaces our token while we wait: our cleanup leaves its claim alone.
+          HomeTank.claimed(tank("%1"), ->(_) { state[:options][["%1", "@sb_tank_respawn"]] = "theirs" }) { true }
+          refute_includes ran, ["set-option", "-p", "-u", "-t", "%1", "@sb_tank_respawn"]
+          assert_equal "theirs", state[:options][["%1", "@sb_tank_respawn"]]
+        end
+      end
+    end
+
     def test_a_late_tank_is_reported
       with_bin do
         with_tmux([tank("%1")]) do

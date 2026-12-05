@@ -1001,8 +1001,6 @@ module Switchboard
       refute Tmux.mouse?(nil), "outside tmux"
     end
 
-    # Value: protects=a tank behind another pane's zoom stops drawing; fails_when=pane_shown?
-    # ignores window_zoomed_flag or pane_active; why_new=new; seam=none; no_claim=a real zoom
     # Value: protects=a restarted tank isn't reported as a still frame; fails_when=tag_tank keeps
     # its predecessor's @sb_tank_still (pane options survive respawn-pane); why_new=new; seam=none; no_claim=real tmux
     def test_tagging_a_new_tank_clears_a_still_frame_flag
@@ -1013,6 +1011,8 @@ module Switchboard
       assert_includes ran, ["set-option", "-p", "-u", "-t", "%1", "@sb_tank_still"]
     end
 
+    # Value: protects=a tank behind another pane's zoom stops drawing; fails_when=pane_shown?
+    # ignores window_zoomed_flag or pane_active; why_new=new; seam=none; no_claim=a real zoom
     def test_pane_shown_counts_a_tank_behind_a_zoomed_pane_as_hidden
       { "1,1,0,0\n" => true, "1,1,1,1\n" => true, "1,1,1,0\n" => false, "0,1,0,0\n" => false,
         "1,0,0,0\n" => false }.each do |reply, shown|
