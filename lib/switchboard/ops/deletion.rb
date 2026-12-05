@@ -234,7 +234,7 @@ module Switchboard
       status, map = Names.read_all
       t.stored_name = status == :ok ? map[t.real]&.name : nil
       t.markers = Leftovers.owned_by(t.real, except: RESUME_EXCEPT)
-      locks = (t.agents || []).count { |pid, _| File.exist?(SessionName::Claude.lock_path(pid)) }
+      locks = (t.agents || []).count { |pid, _| File.exist?(PaneKeys.lock_path(pid)) }
       t.markers[:session_locks] = locks if locks.positive? # the real run drops them once their agents exit
       ignored = Git.ignored_paths(t.path) - [".claude/settings.local.json"] # switchboard's own hook wiring
       t.ignored = { "count" => ignored.size, "first" => ignored.first(10) }
@@ -662,7 +662,7 @@ module Switchboard
         elsif !ProcessIdentity.alive?(pid) then dead << pid
         end
       end
-      out.locks_kept.concat(maybe.uniq.select { |pid| File.exist?(SessionName::Claude.lock_path(pid)) })
+      out.locks_kept.concat(maybe.uniq.select { |pid| File.exist?(PaneKeys.lock_path(pid)) })
       (dead - maybe).uniq
     end
 

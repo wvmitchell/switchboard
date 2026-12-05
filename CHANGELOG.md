@@ -10,6 +10,15 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.85.1] — Groundwork for restarting out-of-date agent sessions (2026-12-04)
+
+### Changed
+- No change in what you see. The code that types `/rename` into a Claude session after a
+  workspace rename, and the checks that keep it from typing while you're at the pane, now
+  live in a part of switchboard that other commands can share. A coming command that
+  restarts out-of-date sessions will type through the same checks, and the two can never
+  type into the same session at once.
+
 ## [0.85.0] — New workspaces appear at the bottom of their project (2026-12-01)
 
 ### Changed

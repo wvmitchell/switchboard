@@ -24,6 +24,11 @@ and `<name>` its new name. That runs `SessionName.work`
 session in the workspace. It only spawns when `ENV["TMUX"]` is set (which also keeps the
 offline test suite from spawning it) and `sync_session_name_for` is on.
 
+The typing gates described below, the prompt-box reader (`Box.parse`) and the per-session
+typing lock live in `PaneKeys` (`pane_keys.rb`), which `SessionName::Claude` extends. They
+are kept separate so that anything else that types a command into Claude goes through the
+same gates and the same lock, and two workers never type into one session at once.
+
 A few details around the spawn:
 
 - **The agent is told.** `Result#spawned` makes the CLI tell the agent that the
