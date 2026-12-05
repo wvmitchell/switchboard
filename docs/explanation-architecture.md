@@ -121,7 +121,7 @@ wherever the nearest example was, and the codebase would slowly tangle.
 
 So each file belongs to one of five layers, and its folder says which: `support/`,
 `adapters/`, `state/` and `ops/`. The interfaces (`cli.rb`, `hook_commands.rb`, `sidebar.rb`
-and `sidebar/`) sit at the top of `lib/switchboard/`. A file may use anything in its own layer or
+and `sidebar/`, `tank.rb` and `tank/`) sit at the top of `lib/switchboard/`. A file may use anything in its own layer or
 a lower one, never a higher one:
 
 | Layer | What lives there | Examples |
@@ -130,7 +130,7 @@ a lower one, never a higher one:
 | **Adapters** | One module per outside thing, answering questions about it and degrading to `[]`/`{}`/`nil` | `Tmux`, `Git`, `Pr` (gh), `ClaudeSessions`, `AgentState`, `Width` |
 | **State** | Switchboard's own nouns: the workspace model, dispatch records, the per-workspace markers, and the snapshot of what's running where | `Model`, `Tree`, `Creation`, `Attention`, `Config`, `Presence` |
 | **Operations** | One module per thing a person or agent can trigger | `Creator`, `Rename`, `Workspaces`, `Installer`, `Upgrade`, `CodeReload`, `Doctor` |
-| **Interfaces** | Turn keys, commands or hook calls into operations and show the result | `CLI`, `HookCommands`, `Sidebar` and its concern files |
+| **Interfaces** | Turn keys, commands or hook calls into operations and show the result | `CLI`, `HookCommands`, `Sidebar` and its concern files, `Tank` (home's aquarium) |
 
 The sidebar is still the one front-end a person navigates with (see
 [above](#one-data-model-one-front-end)). The CLI is the other interface: the commands you

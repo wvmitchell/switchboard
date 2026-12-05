@@ -320,6 +320,13 @@ into the new image:
 
 The details of that payload are [below](#the-resume-payload).
 
+Home's tank is a different case: its only state is where its creatures are, which its
+first reading rebuilds silently. So it never re-execs itself and never takes `SIGUSR1`.
+A reload restarts it with `respawn-pane`, on its own binary, after that binary's
+`tank --check` passes, and only after a short handshake proves the pane is still the
+tank and not a shell you just opened with Enter
+([The home tank](explanation-sidebar-views.md#the-home-tank-aquarium)).
+
 ### What asks for a reload
 
 **A signal.** `upgrade --finish` (installed binary only) and `switchboard reload-sidebars`

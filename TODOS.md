@@ -756,3 +756,17 @@ safe today; each is narrow).
   the way the session would; indent `canary_left?`. Then live-check that the sessions file
   exists at the post-`/restart` SessionStart, which the `∞` keep relies on. *Start in:*
   `lib/switchboard/ops/restart/worker.rb`. **Priority:** P2.
+
+## Home aquarium follow-ups
+
+- **A treasure chest beside the sunken ship that opens when a PR merges.** *Why:* the tank
+  shows agents, but merges are the other good-news moment of the day, and the ship already
+  sits on the sand. *Start in:* `Pr`'s cache for merged state. The snapshot (`TankSnapshot`)
+  would gain an optional field, and an older tank shows scenery for a version it doesn't
+  know. *Effort:* human M / CC S. **Priority:** P3.
+- **A screensaver: tmux `lock-after-time` shows the tank full-screen in any session.**
+  *Why:* the tank has the most value when you aren't working. Both outside reviews
+  called this the bigger version of the idea. *Start in:* the tmux fragment the installer
+  writes (`lock-command`). The snapshot is only fresh while home is visible, so the
+  screensaver needs its own writer, or a home sidebar that keeps publishing while
+  locked. *Effort:* human M / CC S. **Priority:** P3.
