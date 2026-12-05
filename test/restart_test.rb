@@ -972,17 +972,22 @@ module Switchboard
       assert_equal 2, calls
     end
 
-    def test_a_row_for_a_session_now_current_is_cleared_by_the_worker
-      e = entry(pid: 9, label: "app/z")
-      Restart::Outcome.record(e, :skipped_unknown_cwd)
+    # Value: protects=a session that caught up stops being reported, except Remote Control left
+    # off, reported until it's back; fails_when=the caught-up clean-up erases rc_left_off, or
+    # keeps a stale skip; why_new=forget_caught_up; seam=holds? stubbed; no_claim=holds? itself
+    def test_a_caught_up_session_is_cleared_unless_its_row_still_holds
+      skip_row = entry(pid: 9, label: "app/z")
+      left_off = entry(pid: 8, label: "app/rc")
+      Restart::Outcome.record(skip_row, :skipped_unknown_cwd)
+      Restart::Outcome.record(left_off, :rc_left_off)
       Restart::Requests.write("sock", all: false)
-      plan = Restart::Plan.new(stale: [], skipped: [], current: 1, current_keys: [e.key], outside: 0, targets: [NEW])
-      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+      plan = Restart::Plan.new(stale: [], skipped: [], current: 2, current_keys: [skip_row.key, left_off.key], outside: 0, targets: [NEW])
+      stub_method(Restart::Outcome, :holds?, ->(row, *) { row["kind"] == "rc_left_off" }) do
         stub_method(Restart, :plan, ->(*, **) { plan }) do
           assert_equal :done, Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) {})
         end
       end
-      assert_empty Restart::Outcome.all
+      assert_equal ["rc_left_off"], Restart::Outcome.all.map { |o| o["kind"] }
     end
 
     def test_a_worker_that_cannot_plan_stops_on_request_and_reports_what_it_owed
@@ -1000,7 +1005,7 @@ module Switchboard
 
     def test_status_names_an_interrupted_rc_off_and_check_fails_on_it
       row = { "label" => "app/monitor", "pane" => "%5", "had_rc" => true }
-      stub_method(Restart::RemoteControl, :orphans, ->(_) { [row] }) do
+      stub_method(Restart::RemoteControl, :orphans, -> { [row] }) do
         code, out, = cli("--status", "--check")
         assert_equal 1, code
         assert_includes out, "[rc-off-interrupted] app/monitor (pane %5)"
@@ -1010,7 +1015,7 @@ module Switchboard
     def test_doctor_names_a_session_a_dead_run_left_with_rc_off
       row = { "label" => "app/monitor", "pane" => "%5", "had_rc" => true }
       out = nil
-      stub_method(Restart::RemoteControl, :orphans, ->(alive) { alive ? [] : [row] }) do
+      stub_method(Restart::RemoteControl, :orphans, -> { [row] }) do
         out, = capture_io { Doctor.doctor_restarts }
       end
       assert_includes out, "agent restart: [rc-off-interrupted] app/monitor (pane %5)"

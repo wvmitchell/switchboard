@@ -112,7 +112,8 @@ module Switchboard
           return skip(out, entry, :skipped_unknown_cwd)
         end
         out.outside += 1
-        return unless all && cwd
+        # A session whose RC we turned off is finished whatever the scope: recovery must reach it.
+        return unless (all || RemoteControl::Pending.rc_off?(entry.key)) && cwd
 
         entry.real = Paths.real_or_self(cwd)
         entry.label = Paths.home_relative(cwd)
@@ -123,7 +124,7 @@ module Switchboard
       entry.target = entry.binary && (seen[entry.binary] = probe(entry.binary, probes))
       return skip(out, entry, :skipped_no_binary) unless entry.target
       # On target, unless we turned its RC off: then it's owed until RC is back.
-      if entry.running >= entry.target && !RemoteControl::Pending.read(entry.key)&.[]("had_rc")
+      if entry.running >= entry.target && !RemoteControl::Pending.rc_off?(entry.key)
         out.current_keys << entry.key
         return out.current += 1
       end

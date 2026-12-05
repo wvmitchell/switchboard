@@ -295,7 +295,7 @@ module Switchboard
       end
       outcomes = Restart::Outcome.live
       outcomes.each { |o| puts "  #{Restart::Outcome.line(o)}" }
-      orphans = Restart::RemoteControl.orphans(!st.nil?)
+      orphans = Restart::RemoteControl.orphans
       orphans.each { |row| puts "  #{Restart::RemoteControl.orphan_line(row)}" }
       check && (outcomes.any? || orphans.any?) ? 1 : 0
     end

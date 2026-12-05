@@ -178,7 +178,7 @@ module Switchboard
           else
             error_since = nil
             plan.skipped.each { |e| Outcome.record(e, e.reason) }
-            Array(plan.current_keys).each { |k| Outcome.forget(k) unless progress.dig(k, :done) } # caught up: nothing to report
+            forget_caught_up(plan, progress)
             return :canary_failed if canary_left?(progress, plan)
 
             halt_rc(plan, progress, clock) if @rc_halt
@@ -204,9 +204,20 @@ module Switchboard
       def halt_rc(plan, progress, clock)
         plan.owed.each do |e|
           next unless rc_work?(e, progress) && !progress.dig(e.key, :rc_failed)
-          next if RemoteControl::Pending.read(e.key)&.[]("had_rc") # RC-off now: it must be finished
+          next if RemoteControl.rc_off?(e) # RC-off by our hand: it must be finished
 
           (progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) })[:done] = true
+        end
+      end
+
+      # A session now on its target has nothing left to report, unless its row still holds
+      # (Remote Control left off is reported until it's back, whatever the version).
+      def forget_caught_up(plan, progress)
+        Array(plan.current_keys).each do |k|
+          next if progress.dig(k, :done)
+
+          row = Outcome.read(k)
+          Outcome.forget(k) if row && !Outcome.holds?(row)
         end
       end
 
@@ -261,12 +272,15 @@ module Switchboard
         asker = ->(e) { initiator && e.pid == initiator["pid"] && e.proc_start == initiator["proc_start"] }
         others = owed.reject(&asker)
         list = others.empty? ? owed : others
+        # A session whose RC we turned off comes before anything else: it's someone's phone.
+        active = list.find { |e| RemoteControl.rc_off?(e) || progress.dig(e.key, :rc_failed) }
+        return [active] if active
+
         plain, rc = list.partition { |e| !rc_work?(e, progress) }
         return plain.sort_by { |e| e.label.to_s } unless plain.empty?
-        return [] if @rc_halt && rc.none? { |e| progress.dig(e.key, :rc_failed) }
+        return [] if @rc_halt
 
-        active = rc.find { |e| RemoteControl::Pending.read(e.key)&.[]("had_rc") || progress.dig(e.key, :rc_failed) }
-        [active || rc.min_by { |e| e.label.to_s }]
+        [rc.min_by { |e| e.label.to_s }]
       end
 
       def rc_work?(entry, progress) = entry.rc || progress.dig(entry.key, :rc_failed) ||
@@ -288,7 +302,7 @@ module Switchboard
           prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) }
           canary = confirmed?(progress, e)
           # The start deadline holds until RC is off; from then RemoteControl's own clocks run.
-          if clock.call - prog[:first] >= ceiling && !RemoteControl::Pending.read(e.key)&.[]("had_rc")
+          if clock.call - prog[:first] >= ceiling && !RemoteControl.rc_off?(e)
             if prog[:tries].positive? && !canary # the canary never got its retry: stop, don't move on
               finish(e, prog, :canary_failed)
               return :canary_failed
@@ -323,9 +337,13 @@ module Switchboard
         # A canary that dies or sticks in its prompt stops the run like one that never confirms:
         # a broken update must not walk the fleet one session at a time.
         when :lost, :failed_send
+          rc_off = result == :failed_send && RemoteControl.rc_off?(entry)
           finish(entry, prog, result == :lost ? :lost_after_restart : :failed_send)
           prog[:retryable] = result == :failed_send
-          return :canary_failed unless canary
+          # Our /restart is stuck in a session whose RC we turned off: keep visiting it, so RC
+          # comes back on (or is reported left off) once the prompt is cleared.
+          prog[:done] = false if rc_off
+          return :canary_failed unless canary || rc_off
         when :gone, :rc
           if prog[:tries].positive? && !canary # the canary exited, or RC came on, before it confirmed
             finish(entry, prog, result == :gone ? :lost_after_restart : :canary_failed)
@@ -336,6 +354,10 @@ module Switchboard
           return unless prog[:tries] > RETRIES
 
           finish(entry, prog, canary ? :restart_unconfirmed : :canary_failed)
+          prog[:retryable] = true
+          return :canary_failed unless canary
+        when :restart_unconfirmed # two restarts that never confirmed; RC is back on
+          finish(entry, prog, :restart_unconfirmed)
           prog[:retryable] = true
           return :canary_failed unless canary
         when :menu_unrecognized, :restart_ceiling, :rc_left_off

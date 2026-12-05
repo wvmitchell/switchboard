@@ -120,8 +120,7 @@ module Switchboard
     # (Restart::Outcome re-checks each: one restarted by hand, or gone, isn't shown).
     def doctor_restarts
       Restart::Outcome.live.each { |o| puts "  #{Marks.note} agent restart: #{Restart::Outcome.line(o)}" }
-      alive = !Restart::Worker.running(Restart::Requests.socket).nil?
-      Restart::RemoteControl.orphans(alive).each { |row| puts "  #{Marks.note} agent restart: #{Restart::RemoteControl.orphan_line(row)}" }
+      Restart::RemoteControl.orphans.each { |row| puts "  #{Marks.note} agent restart: #{Restart::RemoteControl.orphan_line(row)}" }
     end
 
     # The ⇅ glyph reads Claude's UNDOCUMENTED per-session files, and degrades to "no

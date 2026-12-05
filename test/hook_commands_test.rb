@@ -323,6 +323,20 @@ module Switchboard
       assert_equal 1, Dir.children(Monitoring.owner_dir).size
     end
 
+    def test_an_in_process_switch_to_another_conversation_clears_the_marker
+      nudge_config("background_presence" => true)
+      wt = monitoring_wt
+      me = { pid: 4242, proc_start: "Tue Nov 10 15:57:06 2026", session_id: "talk-1" }
+      Monitoring.mark(wt.path)
+      Monitoring.own(wt.path, me)
+      stub_method(ProcessIdentity, :same?, ->(*) { true }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) { me.merge(session_id: "talk-2") }) do
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"resume","cwd":"#{wt.path}"}))
+        end
+      end
+      assert_empty Monitoring.monitored([wt.path]), "same process, another conversation: its loop isn't this one"
+    end
+
     def test_monitoring_on_outside_claude_records_no_owner
       wt = monitoring_wt
       Monitoring.own(wt.path, { pid: 1, proc_start: "x" })

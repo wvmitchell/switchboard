@@ -20,39 +20,47 @@ module Switchboard
       def setting(name, default) = Restart.setting("RC_#{name}", default)
 
       # One visit to an RC session (or one we turned RC off in). Returns :confirmed (restarted
-      # and RC back where it was), a restart result (:lost, :failed_send, :unconfirmed, :held,
-      # :waiting, :gone), or an RC outcome: :menu_unrecognized, :restart_ceiling (RC back on,
-      # the restart skipped), :rc_left_off, or :rc_reconnect_failed (still retried).
+      # and RC back where it was), a restart result (:lost, :failed_send, :held, :waiting,
+      # :gone, :unconfirmed with RC still on), or an RC outcome: :menu_unrecognized,
+      # :restart_ceiling or :restart_unconfirmed (RC back on, the restart didn't happen),
+      # :rc_left_off, or :rc_reconnect_failed (still retried).
       def visit(entry, on_send: nil, now: Time.now.to_i)
         fresh = Claude.current(entry.pid) or return :waiting
         pending = Pending.read(entry.key)
         rc = !fresh[:bridge_id].to_s.empty?
+        # RC was on when we began but went off before our Disconnect: the owner's call. Ours to
+        # undo is only what we pressed.
+        if !rc && pending&.[]("had_rc") && !Pending.ours?(pending)
+          Pending.write(entry, "had_rc" => false)
+          pending = Pending.read(entry.key)
+        end
         if Claude.reached?(fresh, entry)
-          return done(entry) if rc || !pending&.[]("had_rc")
+          return done(entry) if rc || !Pending.ours?(pending)
 
           return rc_on(entry, pending, now)
         end
-        if pending&.[]("had_rc") && !rc
-          return off_and_restart(entry, pending, now, on_send) if pending["disconnect_sent"]
+        return off_and_restart(entry, pending, now, on_send) if !rc && Pending.ours?(pending)
 
-          Pending.write(entry, "had_rc" => false) # RC went off before our Disconnect: the owner's call
-        end
         unless rc # RC is off, and not by us: a plain restart, and nothing of ours left to undo
           result = Claude.restart(entry, on_send: on_send)
           Pending.delete(entry.key) if result == :confirmed
           return result
         end
-        return disconnect_pending(entry, pending) if pending&.[]("disconnect_sent")
+        return disconnect_pending(entry, pending, now) if pending&.[]("disconnect_sent")
 
         rc_off_step(entry, fresh, now, on_send)
       end
 
-      # We pressed Disconnect but RC is still on. With the menu still up it's landing; without
-      # it, the press didn't take: one more try, then an Outcome (RC was never off).
-      def disconnect_pending(entry, pending)
+      # We pressed Disconnect but RC is still on. A menu still up after a minute means our Enter
+      # never landed: close it. Without the menu the press didn't take: one more try, then an
+      # Outcome (RC was never off).
+      def disconnect_pending(entry, pending, now)
         screen = entry.pane && Tmux.capture_pane(entry.pane)
-        return :waiting if screen && Menu.present?(screen)
+        if screen && Menu.present?(screen)
+          return :waiting if now - pending["disconnect_at"].to_i < setting("MENU_WAIT", 60)
 
+          Menu.key(entry, "Escape")
+        end
         tries = pending["disconnect_tries"].to_i + 1
         if tries > 1
           Pending.delete(entry.key)
@@ -71,9 +79,9 @@ module Switchboard
           result = Claude.restart(entry, on_send: on_send, rc: true)
           # Accepted with RC on (a Claude that allows it) but RC didn't survive: it was on, so
           # it goes back on, as if we had turned it off ourselves.
-          if result == :confirmed && !rc_on?(entry)
+          if %i[confirmed unconfirmed].include?(result) && !rc_on?(entry)
             Pending.write(entry, "had_rc" => true, "disconnect_sent" => true, "rc_off_at" => now)
-            return rc_on(entry, Pending.read(entry.key), now)
+            return result == :confirmed ? rc_on(entry, Pending.read(entry.key), now) : :waiting
           end
           return result unless result == :refused
 
@@ -90,25 +98,38 @@ module Switchboard
         at.is_a?(Numeric) && now - (at / 1000) >= setting("QUIET", 300)
       end
 
+      # RC is off by our hand: restart, then RC back on. However the restart ends, RC goes back
+      # on before the session is reported: two restarts that don't confirm, or half an hour with
+      # no quiet moment.
       def off_and_restart(entry, pending, now, on_send)
         off_at = pending["rc_off_at"]
         unless off_at # RC went off after our confirm window: its clock starts now
           Pending.write(entry, "rc_off_at" => now)
           off_at = now
         end
-        if off_at && now - off_at.to_i >= setting("RESTART_CEILING", 1800)
-          result = rc_on(entry, pending, now)
-          return result == :confirmed ? :restart_ceiling : result
-        end
+        return back_on(entry, now, :restart_ceiling) if now - off_at.to_i >= setting("RESTART_CEILING", 1800)
+        return back_on(entry, now, :restart_unconfirmed) if pending["restart_tries"].to_i >= 2
+
         result = Claude.restart(entry, on_send: on_send)
-        result == :confirmed ? rc_on(entry, pending, now) : result
+        return rc_on(entry, pending, now) if result == :confirmed
+        return result unless result == :unconfirmed
+
+        Pending.write(entry, "restart_tries" => pending["restart_tries"].to_i + 1)
+        :waiting # the next visit tries once more, then turns RC back on
       end
 
-      # Type `/remote-control` and take the menu to Disconnect. Pending is written before the
-      # first key, and `disconnect_sent` (written, and read back) before the Enter on Disconnect,
-      # so a successor knows whether RC went off by our hand.
+      # RC back on first; only then is the restart's failure reported.
+      def back_on(entry, now, outcome)
+        result = rc_on(entry, Pending.read(entry.key), now)
+        result == :confirmed ? outcome : result
+      end
+
+      # Type `/remote-control` and take the menu to Disconnect. Pending is written (and read
+      # back) before the first key, and `disconnect_sent` before the Enter on Disconnect, so a
+      # successor knows whether RC went off by our hand.
       def rc_off(entry, now)
-        Pending.write(entry, "had_rc" => true, "disconnect_sent" => false, "deadline" => now + setting("LEFT_OFF", 14_400))
+        return :waiting unless Pending.write(entry, "had_rc" => true, "disconnect_sent" => false)
+
         sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { rc_on?(entry) })
         unless sent == :sent
           Pending.write(entry, "had_rc" => false) unless rc_on?(entry) # gone before Enter: the owner's
@@ -121,7 +142,7 @@ module Switchboard
       def rc_on(entry, pending, now)
         return done(entry) if rc_on?(entry)
 
-        age = now - (pending["rc_off_at"] || now).to_i
+        age = now - (pending&.[]("rc_off_at") || now).to_i
         return :rc_left_off if age >= setting("LEFT_OFF", 14_400)
 
         sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { !rc_on?(entry) })
@@ -137,6 +158,9 @@ module Switchboard
       end
 
       def rc_on?(entry) = !Claude.current(entry.pid)&.[](:bridge_id).to_s.empty?
+
+      # RC is off by our hand in this session right now.
+      def rc_off?(entry) = Pending.ours?(Pending.read(entry.key))
 
       # Wait for `cond` for up to RC_CONFIRM seconds.
       def poll(secs = setting("CONFIRM", 15))
@@ -163,14 +187,13 @@ module Switchboard
         end
       end
 
-      # A session left RC-off by a run that died: live, RC off, turned off by us, and no
-      # worker running. Doctor and --status name each one.
-      def orphans(worker_alive)
-        return [] if worker_alive
-
+      # A session left RC-off by our hand in a run that died: live, RC off, and no worker on its
+      # own tmux server. Doctor and --status name each one.
+      def orphans
         Pending.all.select do |row|
-          row["had_rc"] && ProcessIdentity.identity(row["pid"], row["proc_start"]) != :different &&
-            Claude.current(row["pid"])&.[](:bridge_id).to_s.empty?
+          Pending.ours?(row) && ProcessIdentity.identity(row["pid"], row["proc_start"]) != :different &&
+            Claude.current(row["pid"])&.[](:bridge_id).to_s.empty? &&
+            Worker.running(row["socket"] || Requests.socket).nil?
         end
       end
 
@@ -202,8 +225,13 @@ module Switchboard
         def base(entry)
           { "pid" => entry.pid, "proc_start" => entry.proc_start, "real" => entry.real, "label" => entry.label,
             "session_id" => entry.session_id, "pane" => entry.pane, "running" => entry.running&.to_s,
-            "target" => entry.target&.to_s }
+            "target" => entry.target&.to_s, "socket" => Requests.socket }
         end
+
+        # RC is off by our hand: we pressed Disconnect (only then do we ever turn it back on).
+        def ours?(row) = row.is_a?(Hash) && row["had_rc"] == true && row["disconnect_sent"] == true
+
+        def rc_off?(key) = ours?(read(key))
 
         def delete(key) = KeyedMarkerStore.delete(dir, key)
 
@@ -282,8 +310,12 @@ module Switchboard
             return unrecognized(entry, screen) if menu == :unrecognized
           end
           return unrecognized(entry, screen) unless menu[:cursor] == DISCONNECT
-          return unrecognized(entry, screen) unless Pending.write(entry, "disconnect_sent" => true)
-          return :waiting unless key(entry, "Enter")
+          return unrecognized(entry, screen) unless Pending.write(entry, "disconnect_sent" => true, "disconnect_at" => now)
+          unless key(entry, "Enter", disconnect: true) # the cursor re-read on the final capture
+            Pending.write(entry, "disconnect_sent" => false)
+            key(entry, "Escape")
+            return :waiting
+          end
 
           if RemoteControl.poll(RemoteControl.setting("OFF_CONFIRM", 10)) { !RemoteControl.rc_on?(entry) }
             Pending.write(entry, "rc_off_at" => now)
@@ -318,8 +350,9 @@ module Switchboard
         end
 
         # One key into the menu: the same Claude in front, the session waiting on it, nobody at
-        # the pane, no tmux mode or synchronized panes, and the menu still the bottommost block.
-        def key(entry, name)
+        # the pane, no tmux mode or synchronized panes, and the menu still the bottommost block
+        # (for the Enter on Disconnect: still exactly the known menu, its cursor on Disconnect).
+        def key(entry, name, disconnect: false)
           return false if Worker.stopping? && name != "Escape"
 
           raw = Claude.tty_of(entry.pid) or return false
@@ -330,6 +363,7 @@ module Switchboard
           return false unless Claude.current(entry.pid)&.[](:status) == ClaudeSessions::WAITING_STATUS &&
                               Claude.still_claude?(entry.pid, entry.proc_start, tty)
           return false unless (screen = Tmux.capture_pane(entry.pane)) && present?(screen)
+          return false if disconnect && parse(screen).then { |m| !m.is_a?(Hash) || m[:cursor] != DISCONNECT }
 
           Tmux.send_keys(entry.pane, name)
         end
