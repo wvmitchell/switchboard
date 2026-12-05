@@ -5,9 +5,9 @@ require_relative "../support/marks"
 
 module Switchboard
   # `switchboard doctor`: read-only checks of the dependencies, config, install wiring, hooks
-  # and running state, one row each. The config comes in as an argument, and the cwd's git
-  # root comes from Git.toplevel, registered or not, so a repo that isn't a project still
-  # gets its hook rows.
+  # and running state, one row each. The config comes in as an argument, and the cwd's hook
+  # root comes from Model.hook_root (its git root, registered or not), so a repo that isn't
+  # a project still gets its hook rows.
   module Doctor
     module_function
 
