@@ -18,7 +18,7 @@ module Switchboard
       SPECIES = %i[classic angel round long crab].freeze
 
       FRY = [[">°"], ["°<"]].freeze
-      CRAB_FRY = [["(°°)"]].freeze
+      CRAB_FRY = ["(°°)"].freeze
       EGG = ["o"].freeze
 
       # A sunken pirate ship, settled into the sand and listing a little: [line, role].
@@ -55,7 +55,7 @@ module Switchboard
 
       # Every character any sprite or scenery line uses; all width 1.
       def self.all_lines
-        FISH.values.flatten + CRAB.flatten + FRY.flatten + CRAB_FRY.flatten + EGG + SHIP.map(&:first) + ROCK + sign(999) +
+        FISH.values.flatten + CRAB.flatten + FRY.flatten + CRAB_FRY + EGG + SHIP.map(&:first) + ROCK + sign(999) +
           %w[~ - _ . · ° o O ∘ ˙ ( ) ¦]
       end
     end

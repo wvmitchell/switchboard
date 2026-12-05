@@ -29,11 +29,12 @@ module Switchboard
         nil # a feed failure never breaks a scan
       end
 
-      # The coalesced switch-in: the last clean scan, unchanged, so the tank wakes.
+      # The coalesced switch-in: the last clean scan, unchanged. Written even when nothing
+      # changed, because the new mtime is what wakes a hidden tank.
       def republish_tank
         return unless tank_feed_on? && @tank_entries
 
-        write_tank
+        write_tank(force: true)
       rescue StandardError
         nil
       end
@@ -51,9 +52,9 @@ module Switchboard
         nil
       end
 
-      def write_tank
+      def write_tank(force: false)
         digest = [@tank_entries, @tank_selected].hash
-        return if digest == @tank_digest && @tank_written && Time.now.to_f - @tank_written < HEARTBEAT
+        return if !force && digest == @tank_digest && @tank_written && Time.now.to_f - @tank_written < HEARTBEAT
 
         TankSnapshot.write(@tank_entries, written_at: @tank_scanned_at, selected: @tank_selected)
         @tank_digest = digest

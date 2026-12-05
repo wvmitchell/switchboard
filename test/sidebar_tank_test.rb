@@ -106,11 +106,12 @@ module Switchboard
       a = ws("a")
       sb = feeding([proj("app"), a], agents: { a.path => :done })
       sb.send(:publish_tank)
-      File.delete(TankSnapshot.path)
-      sb.instance_variable_set(:@tank_digest, nil)
+      old = File.mtime(TankSnapshot.path) - 100
+      File.utime(old, old, TankSnapshot.path)
 
       sb.send(:republish_tank)
       assert_equal :done, snapshot[:fish].first[:state]
+      refute_equal old, File.mtime(TankSnapshot.path), "an unchanged reading is still rewritten: its mtime wakes the tank"
     end
 
     def test_selected_follows_the_cursor_and_a_repeat_writes_nothing

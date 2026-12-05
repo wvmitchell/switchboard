@@ -37,7 +37,10 @@ module Switchboard
 
     def set_pane_option(pane, name, value) = run("set-option", "-p", "-t", pane, name, value.to_s)
 
+    # A new tank starts fresh: a still frame its predecessor flagged (pane options
+    # survive respawn-pane) is no longer true.
     def tag_tank(pane, pid:, bin:)
+      run("set-option", "-p", "-u", "-t", pane, "@sb_tank_still")
       set_pane_option(pane, "@sb_tank", pid)
       set_pane_option(pane, "@sb_tank_bin", bin) if bin
       run("select-pane", "-t", pane, "-T", TANK_TITLE)

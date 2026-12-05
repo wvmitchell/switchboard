@@ -89,6 +89,38 @@ module Switchboard
       w&.close
     end
 
+    # Value: protects=in the still frame a paste still never runs, even when its marker is split
+    # across reads; fails_when=still() feeds without full: and releases the marker's Esc;
+    # why_new=only the live loop was tested; seam=none; no_claim=a real terminal
+    def test_a_split_paste_in_the_still_frame_opens_no_shell
+      r, w = IO.pipe
+      runner = Tank::Runner.new(pane: "%1", bin: nil, stdin: r, stdout: StringIO.new)
+      result = nil
+      handed = []
+      stub_method(TankLog, :write, ->(*, **) {}) do
+        stub_method(Tmux, :set_pane_option, ->(*) {}) do
+          stub_method(Tmux, :pane_option, ->(*) { nil }) do
+            stub_method(Tmux, :untag_tank, ->(pane) { handed << pane }) do
+              stub_method(runner, :draw, ->(**) {}) do
+                # Already buffered, so one 256-byte read ends on the paste marker's first byte.
+                w.write("x" * 255 + "\e[200~echo hi\r\e[201~")
+                t = Thread.new { result = runner.send(:still, RuntimeError.new("boom")) }
+                sleep 0.3
+                runner.instance_variable_set(:@stop, true)
+                w.write("y")
+                t.join(3)
+              end
+            end
+          end
+        end
+      end
+      assert_empty handed, "a pasted Enter never hands the pane to a shell"
+      assert_equal 0, result, "the still frame ends on the stop"
+    ensure
+      r&.close
+      w&.close
+    end
+
     def test_enter_during_a_respawn_handshake_defers
       r, w = IO.pipe
       runner = Tank::Runner.new(pane: "%1", bin: nil, stdin: r, stdout: StringIO.new)

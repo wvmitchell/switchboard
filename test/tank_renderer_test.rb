@@ -159,6 +159,20 @@ module Switchboard
       assert_includes text(cells(model(w: 12, h: 1), waterline: "quit the editor to come back")).first, "quit the"
     end
 
+    # Value: protects=an arriving or hatching crab draws (its fry sprite is a list of lines);
+    # fails_when=CRAB_FRY nests an extra array and the renderer raises into the still frame;
+    # why_new=only first readings (no fry) drew crabs; seam=none; no_claim=none beyond protects
+    def test_an_arriving_crab_draws
+      crab = TankSnapshot::COLORS.size * Tank::Sprites::SPECIES.index(:crab)
+      m = model(fish: [fish("a", :done)])
+      m.apply({ status: :ok, written_at: NOW, selected: nil, fish: [fish("a", :done), fish("c", :done, look: crab),
+                                                                      fish("e", :building, look: crab + 1)] }, now: NOW)
+      m.apply({ status: :ok, written_at: NOW, selected: nil, fish: [fish("a", :done), fish("c", :done, look: crab),
+                                                                      fish("e", :done, look: crab + 1)] }, now: NOW)
+      assert(m.creatures.select { |c| m.crab?(c) }.all? { |c| c.fry.positive? }, "a crab fry and a hatched crab")
+      assert_includes text(cells(m)).join, "(°°)"
+    end
+
     def test_an_out_of_range_look_draws_without_raising
       m = model(fish: [fish("a", :done, look: 9999)])
       refute_empty cells(m)

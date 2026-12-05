@@ -345,6 +345,24 @@ module Switchboard
       end
     end
 
+    # Value: protects=home's first pane running the tank argv, after every tmux flag;
+    # fails_when=the argv lands before -x/-y (tmux reads them as the command) or is dropped;
+    # why_new=the size tests pass no command; seam=none; no_claim=a real tmux parsing the argv
+    def test_new_session_cmd_puts_the_first_panes_argv_last
+      argv = ["/bin/sh", "-c", "script", "sb-tank", "/bin/sb"]
+      stub_method(Tmux, :current_window_size, -> { [220, 50] }) do
+        cmd = Tmux.new_session_cmd("sb/home", "/h", argv)
+        assert_equal ["tmux", "-u", "new-session", "-d", "-s", "sb/home", "-c", "/h", "-x", "220", "-y", "50", *argv], cmd
+      end
+      launched = nil
+      stub_method(Tmux, :home_work_argv, -> { argv }) do
+        stub_method(Tmux, :ensure_session, ->(name, dir, start = nil, command: nil) { launched = [name, command] }) do
+          stub_method(Tmux, :ensure_sidebar, ->(*) {}) { Tmux.ensure_home }
+        end
+      end
+      assert_equal [Tmux::HOME, argv], launched, "ensure_home boots home's pane on the tank command"
+    end
+
     # --- ensure_work_pane: only splits a shell when the sidebar is the SOLE pane
     # (#64 home self-heal / fall-home landing). The two short-circuits are the
     # testable guards; the actual split is a raw shell-out, covered by the smoke layer.
@@ -361,6 +379,30 @@ module Switchboard
       stub_method(Tmux, :window_sidebar_pane, ->(*) { nil }) do
         assert_nil Tmux.ensure_work_pane("sb/home"), "nothing to sit a work pane beside"
       end
+    end
+
+    # Value: protects=only home regrows a tank; a workspace session's healed pane stays a
+    # shell, even when targeted by pane id; fails_when=the session check is dropped or reads
+    # the target string; why_new=the guards above never reach the split; seam=none; no_claim=real split
+    def test_ensure_work_pane_regrows_the_tank_only_in_home
+      argv = ["/bin/sh", "-c", "script"]
+      splits = []
+      sessions = { "sb/home" => Tmux::HOME, "%5" => Tmux::HOME, "sb/app/x" => "sb/app/x" }
+      stub_method(Tmux, :window_sidebar_pane, ->(*) { "%1" }) do
+        stub_method(Tmux, :window_panes, ->(*) { 1 }) do
+          stub_method(Tmux, :home_work_argv, -> { argv }) do
+            stub_method(Tmux, :session_of, ->(t) { sessions[t] }) do
+              stub_method(Tmux, :pin, ->(*) {}) do
+                stub_method(Tmux, :query, ->(*args) { splits << args; "%9\n" }) do
+                  %w[sb/home %5 sb/app/x].each { |t| assert_equal "%9", Tmux.ensure_work_pane(t, "/d") }
+                end
+              end
+            end
+          end
+        end
+      end
+      tails = splits.map { |s| s.drop(s.index("-c") + 2) }
+      assert_equal [argv, argv, []], tails, "home (by name or pane id) gets the tank; a workspace gets a shell"
     end
 
     # --- poke_sidebar_of: the config-reload / switch poke by session name ------
@@ -952,6 +994,41 @@ module Switchboard
       assert_empty typed
     end
 
+    def test_mouse_is_on_only_for_a_one
+      { "1\n" => true, "0\n" => false, "" => false, nil => false }.each do |out, on|
+        stub_method(Tmux, :query, ->(*) { out }) { assert_equal on, Tmux.mouse?("%1"), out.inspect }
+      end
+      refute Tmux.mouse?(nil), "outside tmux"
+    end
+
+    # Value: protects=a tank behind another pane's zoom stops drawing; fails_when=pane_shown?
+    # ignores window_zoomed_flag or pane_active; why_new=new; seam=none; no_claim=a real zoom
+    # Value: protects=a restarted tank isn't reported as a still frame; fails_when=tag_tank keeps
+    # its predecessor's @sb_tank_still (pane options survive respawn-pane); why_new=new; seam=none; no_claim=real tmux
+    def test_tagging_a_new_tank_clears_a_still_frame_flag
+      ran = []
+      stub_method(Tmux, :run, ->(*args) { ran << args; true }) do
+        Tmux.tag_tank("%1", pid: 42, bin: "/b/switchboard")
+      end
+      assert_includes ran, ["set-option", "-p", "-u", "-t", "%1", "@sb_tank_still"]
+    end
+
+    def test_pane_shown_counts_a_tank_behind_a_zoomed_pane_as_hidden
+      { "1,1,0,0\n" => true, "1,1,1,1\n" => true, "1,1,1,0\n" => false, "0,1,0,0\n" => false,
+        "1,0,0,0\n" => false }.each do |reply, shown|
+        stub_method(Tmux, :query, ->(*) { reply }) { assert_equal shown, Tmux.pane_shown?("%1"), reply.strip }
+      end
+      stub_method(Tmux, :query, ->(*) { nil }) { assert_nil Tmux.pane_shown?("%1"), "a dead server is neither" }
+    end
+
+    def test_mouse_states_name_the_sessions_that_override_the_global_value
+      outs = { "show-options" => "on\n", "list-sessions" => "1\tsb/app/a\n0\tsb/app/b\n0\tother\n" }
+      stub_method(Tmux, :query, ->(cmd, *) { outs[cmd] }) do
+        assert_equal [true, { "sb/app/b" => false }], Tmux.mouse_states
+      end
+      stub_method(Tmux, :query, ->(*) { nil }) { assert_nil Tmux.mouse_states, "no server" }
+    end
+
     private
 
     # Stub the seams toggle_sidebar drives: the session it reads, whether the
@@ -981,19 +1058,5 @@ module Switchboard
       end
     end
 
-    def test_mouse_is_on_only_for_a_one
-      { "1\n" => true, "0\n" => false, "" => false, nil => false }.each do |out, on|
-        stub_method(Tmux, :query, ->(*) { out }) { assert_equal on, Tmux.mouse?("%1"), out.inspect }
-      end
-      refute Tmux.mouse?(nil), "outside tmux"
-    end
-
-    def test_mouse_states_name_the_sessions_that_override_the_global_value
-      outs = { "show-options" => "on\n", "list-sessions" => "1\tsb/app/a\n0\tsb/app/b\n0\tother\n" }
-      stub_method(Tmux, :query, ->(cmd, *) { outs[cmd] }) do
-        assert_equal [true, { "sb/app/b" => false }], Tmux.mouse_states
-      end
-      stub_method(Tmux, :query, ->(*) { nil }) { assert_nil Tmux.mouse_states, "no server" }
-    end
   end
 end

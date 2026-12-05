@@ -158,6 +158,49 @@ module Switchboard
       end
     end
 
+    # Value: protects=Enter still hands over after a failed restart; fails_when=the handshake
+    # token is left set when respawn-pane fails; why_new=new; seam=none; no_claim=real tmux
+    def test_a_failed_respawn_clears_the_handshake_token
+      with_bin do
+        with_tmux([tank("%1")]) do |ran, state|
+          stub_method(Tmux, :run, lambda { |*args|
+            ran << args
+            state[:options].delete(["%1", "@sb_tank_respawn"]) if args[0, 3] == ["set-option", "-p", "-u"]
+            args.first != "respawn-pane"
+          }) do
+            HomeTank.respawn_tanks(preflight: ->(_) { [true, 0, ""] }, pause: no_pause)
+          end
+          assert_includes ran, ["set-option", "-p", "-u", "-t", "%1", "@sb_tank_respawn"]
+          assert_nil state[:options][["%1", "@sb_tank_respawn"]]
+        end
+      end
+    end
+
+    # Value: protects=turning the tank off never kills a shell Enter just opened; fails_when=the
+    # revert skips the handshake; why_new=only restarts had it; seam=none; no_claim=real tmux
+    def test_enter_during_the_off_revert_skips_the_pane
+      File.write(Config.path, YAML.dump("home_tank" => false))
+      with_tmux([tank("%1")]) do |ran, state|
+        counts = HomeTank.respawn_tanks(pause: ->(_) { state[:panes] = [] })
+        assert_empty(ran.select { |a| a.first == "respawn-pane" })
+        assert_equal 0, counts[:reverted]
+      end
+    end
+
+    # Value: protects=a reload's preflight runs the binary as a fresh process would (no inherited
+    # SB_REEXEC); fails_when=the env leaks and system Ruby refuses; why_new=new; seam=none; no_claim=real Ruby
+    def test_preflight_clears_sb_reexec
+      Dir.mktmpdir do |d|
+        bin = File.join(d, "switchboard")
+        File.write(bin, "#!/bin/sh\n[ -z \"$SB_REEXEC\" ] || { echo inherited >&2; exit 1; }\nexit 0\n")
+        File.chmod(0o755, bin)
+        ENV["SB_REEXEC"] = "1"
+        assert_equal [true, 0, ""], HomeTank.preflight(bin)
+      ensure
+        ENV.delete("SB_REEXEC")
+      end
+    end
+
     def test_a_late_tank_is_reported
       with_bin do
         with_tmux([tank("%1")]) do

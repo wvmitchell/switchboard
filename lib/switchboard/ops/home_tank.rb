@@ -33,6 +33,7 @@ module Switchboard
       tmux -u set-option -p -u -t "$p" @sb_tank_bin 2>/dev/null
       tmux -u select-pane -t "$p" -T "" 2>/dev/null
       printf '\033[?1049l\033[?25h\033[?2004l\033[0m'
+      stty sane 2>/dev/null
       exec "${SHELL:-/bin/sh}" -l
     SH
     TMUX_MIN = [3, 0].freeze
@@ -94,11 +95,13 @@ module Switchboard
       unless enabled?(config)
         shell = login_shell
         tanks.each do |p|
-          # An explicit shell: a bare respawn-pane would rerun the pane's own command, the launcher.
-          next unless Tmux.run("respawn-pane", "-k", "-t", p[:id], shell, "-l")
+          claimed(p, pause) do
+            # An explicit shell: a bare respawn-pane would rerun the pane's own command, the launcher.
+            next unless Tmux.run("respawn-pane", "-k", "-t", p[:id], shell, "-l")
 
-          Tmux.untag_tank(p[:id])
-          counts[:reverted] += 1
+            Tmux.untag_tank(p[:id])
+            counts[:reverted] += 1
+          end
         end
         return counts
       end
@@ -119,25 +122,33 @@ module Switchboard
     end
 
     def restart(pane, bin, counts, pause)
+      claimed(pane, pause) do
+        argv = command(bin: bin) or next
+        next unless Tmux.run("respawn-pane", "-k", "-t", pane[:id], *argv)
+
+        if retagged?(pane, pause)
+          counts[:restarted] += 1
+        else
+          counts[:late] << pane[:id]
+        end
+      end
+    end
+
+    # The handshake with Enter, before anything replaces a tank's pane: set a token, wait
+    # out the tank's input poll, and yield only if the same tank still owns the pane (an
+    # Enter meanwhile untagged it: it's someone's shell now). The token is always cleared
+    # after, whatever happened, so a failed respawn never leaves Enter answering
+    # "restarting…".
+    def claimed(pane, pause)
       token = SecureRandom.hex(4)
       Tmux.set_pane_option(pane[:id], "@sb_tank_respawn", token)
       pause.call(HANDSHAKE_SECS)
       now = tagged_panes.find { |p| p[:id] == pane[:id] }
       same = now && now[:pane_pid] == pane[:pane_pid] && now[:tank_pid] == pane[:tank_pid] && live?(now) &&
              Tmux.pane_option(pane[:id], "@sb_tank_respawn") == token
-      unless same # Enter handed the pane over meanwhile: it's someone's shell now
-        Tmux.run("set-option", "-p", "-u", "-t", pane[:id], "@sb_tank_respawn")
-        return
-      end
-      argv = command(bin: bin) or return
-      return unless Tmux.run("respawn-pane", "-k", "-t", pane[:id], *argv)
-
+      yield if same
+    ensure
       Tmux.run("set-option", "-p", "-u", "-t", pane[:id], "@sb_tank_respawn")
-      if retagged?(pane, pause)
-        counts[:restarted] += 1
-      else
-        counts[:late] << pane[:id]
-      end
     end
 
     def retagged?(pane, pause)
@@ -151,12 +162,14 @@ module Switchboard
     end
 
     # [ok, rc, first stderr line]: the binary loads its code and reads the snapshot.
+    # SB_REEXEC is cleared as CodeReload's preflight does: inherited, it would stop the
+    # binary's own re-exec onto a modern Ruby and fail a working install.
     def preflight(bin)
       r, w = IO.pipe
-      pid = Process.spawn(bin, "tank", "--check", in: File::NULL, out: File::NULL, err: w)
+      pid = Process.spawn({ "SB_REEXEC" => nil }, bin, "tank", "--check", in: File::NULL, out: File::NULL, err: w)
       w.close
       status = Timeout.timeout(PREFLIGHT_SECS) { Process.wait2(pid).last }
-      line = r.read.to_s.lines.first.to_s.strip
+      line = r.read_nonblock(4096, exception: false).to_s.lines.first.to_s.strip
       [status.success?, status.exitstatus, line]
     rescue Timeout::Error
       Process.kill("KILL", pid) rescue nil
@@ -166,6 +179,7 @@ module Switchboard
       [false, 127, e.message]
     ensure
       r&.close
+      w&.close unless w&.closed?
     end
 
     # Home's work pane is a plain untagged shell (a home from before the tank), and
@@ -243,7 +257,7 @@ module Switchboard
       facts.merge(pane: { tank: mine ? mine[:tank_pid].to_s : "", live: mine ? live?(mine) : false, still: still,
                           command: command, start_failed: failed && TankLog.clean(failed),
                           exit_safe: !mine && untagged_home_shell? },
-                  still_line: still ? TankLog.last_for(id, boot) : nil)
+                  still_line: still ? TankLog.clean(TankLog.last_for(id, boot).to_s) : nil)
     end
 
     def status_line(config)

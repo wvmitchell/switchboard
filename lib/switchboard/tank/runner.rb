@@ -224,7 +224,7 @@ module Switchboard
           return 0 if bytes.nil?
           next if bytes == :wait_readable
 
-          @paste.feed(bytes).each do |item|
+          @paste.feed(bytes, full: bytes.bytesize == 256).each do |item|
             if item.is_a?(String) && item.include?("\r")
               code = handoff
               return code if code
