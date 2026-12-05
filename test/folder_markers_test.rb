@@ -166,6 +166,43 @@ module Switchboard
       refute_empty DeleteReceipt.all, "the receipt survives"
     end
 
+    # --- creating workspaces ------------------------------------------------------------
+
+    # Value: protects=sidebar n / switchboard new never cut a branch or worktree in the repo a
+    # folder project sits in; fails_when=Creator.dispatch reserves for a marked project;
+    # why_new=folder projects are new; seam=none; no_claim=a newer release's own session creation
+    def test_creating_a_workspace_in_a_folder_project_is_refused
+      before = Git.worktrees(@outer).map { |w| w[:path] }.sort
+      assert_equal :folder_project, Creator.dispatch(config, "ops", "")
+      assert_empty Creation.all, "no record was written"
+      assert_equal before, Git.worktrees(@outer).map { |w| w[:path] }.sort
+      refute Git.branch_exists?(@outer, "quiet-fern"), "no branch cut in the enclosing repo"
+    end
+
+    # Value: protects=a record already queued for a folder project never builds; fails_when=the
+    # worker trusts the record; why_new=folder projects are new; seam=none; no_claim=none beyond protects
+    def test_a_queued_record_for_a_folder_project_fails_without_touching_git
+      rec = Creation.create(project: "ops", name: "late-owl", path: File.join(@ops, "late-owl"), task: "")
+      before = Git.worktrees(@outer).map { |w| w[:path] }.sort
+      stub_method(Git, :fetch_base, ->(*, **) { flunk "fetched for a folder project" }) { Creator.work(config, rec["id"]) }
+      assert_equal "failed", Creation.find(rec["id"])["state"]
+      assert_equal before, Git.worktrees(@outer).map { |w| w[:path] }.sort
+      refute Dir.exist?(File.join(@ops, "late-owl"))
+    end
+
+    def test_switchboard_new_refuses_a_folder_project
+      CLI.instance_variable_set(:@config, nil)
+      ENV["TMUX"] = "/tmp/fake-tmux,1,0" # past the inside-tmux check; nothing reaches a server
+      status = nil
+      _out, err = capture_io do
+        CLI.run(%w[new ops])
+      rescue SystemExit => e
+        status = e.status
+      end
+      refute_equal 0, status
+      assert_match(/ops: a folder project needs a newer switchboard/, err)
+    end
+
     # --- refusing what only a newer release can do -------------------------------------
 
     # Value: protects=this release never registers a project named --folder or a git project
@@ -199,9 +236,21 @@ module Switchboard
     end
 
     def test_adding_a_folder_project_is_refused_instead_of_registering_its_repo
-      entry, err = Registrar.register(config, @ops, name: "ops2")
+      sub = File.join(@session, "notes")
+      FileUtils.mkdir_p(sub)
+      [@ops, @session, sub].each do |dir|
+        entry, err = Registrar.register(config, dir, name: "ops2")
+        assert_nil entry, dir
+        assert_match(/folder project.*switchboard upgrade/, err)
+      end
+      assert_equal %w[app ops], Config.new.projects.map { |p| p["name"] }
+    end
+
+    def test_cloning_under_an_option_like_name_clones_nothing
+      entry, err = Registrar.clone(config, "file:///nowhere.git", name: "--folder")
       assert_nil entry
-      assert_match(/folder project.*switchboard upgrade/, err)
+      assert_match(/can't start with -/, err)
+      refute File.exist?(File.join(config.projects_root, "--folder"))
     end
   end
 end

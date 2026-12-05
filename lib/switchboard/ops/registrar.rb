@@ -15,9 +15,10 @@ module Switchboard
     # repo's directory leaf unless one is given. Returns [entry, nil] on success
     # or [nil, error_message].
     def register(config, path, name: nil, base: nil)
-      # Before git: a folder project inside some repo would otherwise register that repo.
-      if FolderMarkers.project?(File.expand_path(path.to_s))
-        return [nil, "#{path} is a folder project, which needs a newer switchboard; run `switchboard upgrade`"]
+      # Before git: a folder project (or any folder in one) inside some repo would otherwise
+      # register that repo.
+      if in_folder_project?(File.expand_path(path.to_s))
+        return [nil, "#{path} is in a folder project, which needs a newer switchboard; run `switchboard upgrade`"]
       end
 
       repo = Git.toplevel(File.expand_path(path.to_s))
@@ -56,6 +57,7 @@ module Switchboard
     def clone(config, url, name: nil, base: nil)
       name ||= name_from_url(url)
       return [nil, "can't derive a name from: #{url}"] if name.to_s.empty?
+      return [nil, "invalid name (can't start with -): #{name}"] if name.start_with?("-") # before cloning anything
       return [nil, "name taken: #{name}"] if config.project(name)
 
       root = config.projects_root
@@ -88,6 +90,18 @@ module Switchboard
       return [nil, "create failed: #{name}"] unless Git.init(dest)
 
       register(config, dest, name: name, base: base)
+    end
+
+    # The folder is a folder project, or sits anywhere inside one (a session, a subfolder).
+    def in_folder_project?(dir)
+      loop do
+        return true if FolderMarkers.project?(dir)
+
+        parent = File.dirname(dir)
+        return false if parent == dir
+
+        dir = parent
+      end
     end
 
     # Project name from a git URL: the last path segment, minus a trailing

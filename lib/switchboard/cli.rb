@@ -376,6 +376,7 @@ module Switchboard
         nil
       end
       return warn("no free workspace name — try again") if rec == :no_name
+      return warn("#{project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
       return warn("couldn't record the dispatch") unless rec.is_a?(Hash)
       return warn(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
 

@@ -18,8 +18,9 @@ refer to the project's earlier, private repository; the public tracker starts at
   no workspaces for it, never prunes its sessions, never calls its folders strays or their
   state leftovers, and leaves its delete receipts for the newer release to finish. A
   folder project inside some other git repo is never mistaken for that repo.
-- `switchboard create --folder` (either position) and `switchboard add` on a folder project
-  refuse and point at `switchboard upgrade`, instead of registering a git project. A
+- `switchboard create --folder` (either position), `switchboard add` on a folder project or
+  any folder inside one, and a new workspace in one (`n` in the sidebar, `switchboard new`)
+  refuse and point at `switchboard upgrade`, instead of creating anything with git. A
   project name can no longer start with `-`, so an option is never read as a name.
 
 ## [0.86.0] — Restart out-of-date Claude sessions in one command (2026-12-05)

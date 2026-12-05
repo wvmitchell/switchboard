@@ -84,8 +84,10 @@ it lists no workspaces for it, never prunes its sessions or calls their state or
 never treats its folders as strays, and leaves its delete receipts for newer code. That
 matters because a folder project can sit inside some git repo (a home directory that's a
 dotfiles repo puts the default worktree root inside one), and asking git about it would
-list that repo's worktrees as the project's own. `switchboard create --folder` and
-`switchboard add` on a marked folder refuse and point at `switchboard upgrade`.
+list that repo's worktrees as the project's own. `switchboard create --folder`,
+`switchboard add` on a marked folder (or any folder inside one) and a new workspace in one
+(`n`, `switchboard new`) refuse and point at `switchboard upgrade`: git would otherwise add
+a worktree and a branch to the enclosing repo.
 
 The markers are a cross-version contract: their names and meaning never change, so code
 from any release can tell what it's looking at.

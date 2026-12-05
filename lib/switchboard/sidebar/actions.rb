@@ -202,6 +202,7 @@ module Switchboard
           nil # an unwritable state dir (permissions, disk full): say so, keep the sidebar
         end
         return flash("no free workspace name — try again") if rec == :no_name
+        return flash("#{node.project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
         return flash("couldn't record the dispatch") unless rec.is_a?(Hash)
 
         flash(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
