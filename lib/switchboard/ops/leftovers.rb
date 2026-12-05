@@ -179,6 +179,7 @@ module Switchboard
           dir = File.join(root, leaf)
           next if File.symlink?(dir) || !File.directory?(dir)
           next if ctx.listed.any? { |w| under?(w, dir) || under?(dir, w) } || in_other_repo?(dir, root) || holds_a_checkout?(dir)
+          next if holds_a_folder_project?(dir)
 
           dir
         end
@@ -337,7 +338,17 @@ module Switchboard
 
       real = Paths.real_or_self(path)
       root = ctx.roots.find { |r| real.start_with?("#{r}/") } or return false
+      return false if FolderMarkers.inside?(real, upto: root) # a folder project's, wherever it sits
+
       ctx.listed.none? { |w| under?(real, w) } && !in_other_repo?(real, root)
+    end
+
+    # Is there a folder project anywhere inside `dir` (or is it one)? Never stray either.
+    def holds_a_folder_project?(dir)
+      Find.find(dir) { |f| return true if File.basename(f) == FolderMarkers::PROJECT_MARKER && File.lstat(f).file? }
+      false
+    rescue StandardError
+      true # unsure: never call it stray
     end
 
     # Is there a checkout anywhere inside `dir`? A folder that holds one is never stray,

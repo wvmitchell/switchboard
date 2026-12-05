@@ -24,23 +24,33 @@ module Switchboard
     end
 
     # The path is a folder project or sits anywhere inside one (a session, a subfolder),
-    # as written or through a symlink.
-    def inside?(path)
+    # as written or through a symlink. `upto` bounds the walk (inclusive): given git's
+    # toplevel, only a folder project inside that repo counts, so a repo kept inside a
+    # folder project, or under a stray marker, still answers for itself.
+    def inside?(path, upto: nil)
       return false if path.to_s.empty?
 
+      stop = upto && real_or_nil(upto)
       lexical = File.expand_path(path.to_s)
-      real = begin
-        File.realpath(lexical)
-      rescue SystemCallError
-        nil
-      end
-      [lexical, real].compact.uniq.any? { |dir| ancestry(dir).any? { |d| project?(d) } }
+      [lexical, real_or_nil(lexical)].compact.uniq.any? { |dir| ancestry(dir, stop).any? { |d| project?(d) } }
     end
 
-    def ancestry(dir)
+    # dir and its parents, up to and including stop; none when dir isn't under stop.
+    # Compared as bytes: a C-locale path is binary, git's answer UTF-8.
+    def ancestry(dir, stop = nil)
+      dir = dir.b
+      stop = stop&.b
+      return [] if stop && dir != stop && !dir.start_with?("#{stop.chomp('/')}/")
+
       dirs = [dir]
-      dirs << (dir = File.dirname(dir)) until File.dirname(dir) == dir
+      dirs << (dir = File.dirname(dir)) until dir == stop || File.dirname(dir) == dir
       dirs
+    end
+
+    def real_or_nil(path)
+      File.realpath(path.to_s)
+    rescue SystemCallError, ArgumentError
+      nil
     end
 
     def marker?(dir, name)

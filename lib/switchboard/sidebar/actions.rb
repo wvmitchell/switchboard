@@ -47,7 +47,8 @@ module Switchboard
         refresh_diffs
         return unless ENV["SWITCHBOARD_BIN"]
 
-        @config.projects.map { |p| p["name"] }.each { |name| maybe_refresh_prs(name) }
+        @config.projects.reject { |p| FolderMarkers.project?(p["path"]) } # no PRs to refresh
+               .each { |p| maybe_refresh_prs(p["name"]) }
         Tmux.notify("switchboard: refreshing #{@config.diff_counts? ? 'PRs + diffs' : 'PRs'}…")
       rescue StandardError
         nil

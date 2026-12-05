@@ -231,6 +231,42 @@ module Switchboard
       assert_equal outer_top, real(Git.toplevel(@root)), "the enclosing repo still answers outside it"
     end
 
+    # Value: protects=a git repo kept inside a folder project, or under a stray marker, keeps
+    # its nudges, rename and hooks; fails_when=the folder-project walk runs past git's own
+    # toplevel; why_new=folder projects are new; seam=none; no_claim=none beyond protects
+    def test_a_repo_inside_a_folder_project_still_answers_for_itself
+      nested = File.join(@ops, "tools")
+      FileUtils.mkdir_p(nested)
+      git(nested, "init", "-q")
+      assert_equal real(nested), real(Git.toplevel(nested))
+      File.write(File.join(File.dirname(@app), FolderMarkers::PROJECT_MARKER), "stray\n")
+      assert_equal real(@app), real(Git.toplevel(@app)), "a marker above the repo is not the repo's"
+      assert_nil Git.toplevel(@session), "a folder project inside the repo still answers nil"
+    end
+
+    # Value: protects=a folder project placed under a git project's worktree folder is never
+    # stray (doctor's rm -rf) nor its sessions' state orphaned (prune); fails_when=Leftovers
+    # protects folder projects by name only; why_new=folder projects are new; seam=none;
+    # no_claim=where a newer release places them
+    def test_a_folder_project_under_a_git_projects_folder_is_never_a_leftover
+      nested = File.join(@root, "app", "nest")
+      held = File.join(@root, "app", "holder", "deep")
+      [File.join(nested, "late-owl"), held].each { |d| FileUtils.mkdir_p(d) }
+      [nested, held].each { |d| File.write(File.join(d, FolderMarkers::PROJECT_MARKER), %({"v":1}\n)) }
+      strays = Leftovers.stray_folders(config).map { |d| real(d) }
+      refute_includes strays, real(nested)
+      refute_includes strays, real(File.dirname(held)), "a folder that holds one is no stray either"
+      refute Leftovers.orphaned?(File.join(nested, "late-owl"), Leftovers.context(config, Time.now))
+    end
+
+    def test_folder_projects_take_no_pr_refresh_slot
+      spawned = []
+      edges = Sidebar::Edges.new
+      edges.define_singleton_method(:maybe_refresh_prs) { |name| spawned << name }
+      edges.refresh_stale_prs(config)
+      assert_equal %w[app], spawned
+    end
+
     def test_a_symlink_into_a_folder_project_is_refused_like_the_folder
       link = path("alias")
       File.symlink(@session, link)

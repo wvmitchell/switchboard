@@ -86,9 +86,10 @@ and leaves its delete receipts for newer code. That matters because a folder pro
 sit inside some git repo (a home directory that's a dotfiles repo puts the default
 worktree root inside one), and asking git about it would list that repo's worktrees as the
 project's own. So git's answer for "which repo is this path in" is no repo at all anywhere
-inside a folder project, reached directly or through a symlink: a command run from a
-session there (`switchboard new .`, `rename`, `enable-hooks`) finds no workspace rather
-than the enclosing repo's. `switchboard create --folder`,
+inside a folder project that sits in that repo, reached directly or through a symlink: a
+command run from a session there (`switchboard new .`, `rename`, `enable-hooks`) finds no
+workspace rather than the enclosing repo's. The check stops at the repo's own top, so a
+repo kept inside a folder project still answers for itself. `switchboard create --folder`,
 `switchboard add` on a marked folder (or any folder inside one) and a new workspace in one
 (`n`, `switchboard new`) refuse and point at `switchboard upgrade`: git would otherwise add
 a worktree and a branch to the enclosing repo.

@@ -15,13 +15,12 @@ module Switchboard
     # repo's directory leaf unless one is given. Returns [entry, nil] on success
     # or [nil, error_message].
     def register(config, path, name: nil, base: nil)
-      # Before git: a folder project (or any folder in one) inside some repo would otherwise
-      # register that repo.
-      if FolderMarkers.inside?(path)
+      # Git.toplevel answers nil for a folder project (or any folder in one) inside a repo,
+      # rather than that repo: say why.
+      repo = Git.toplevel(File.expand_path(path.to_s))
+      if repo.nil? && FolderMarkers.inside?(path)
         return [nil, "#{path} is in a folder project, which needs a newer switchboard; run `switchboard upgrade`"]
       end
-
-      repo = Git.toplevel(File.expand_path(path.to_s))
       return [nil, "not a git repo: #{path}"] unless repo
 
       name ||= File.basename(repo)
