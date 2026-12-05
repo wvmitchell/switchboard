@@ -134,7 +134,7 @@ module Switchboard
       ctx = context(config, Time.now)
       return [] unless ctx.listed
 
-      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) }.select { |r| ctx.listed.include?(r["real"]) }
+      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || FolderMarkers.receipt?(r) }.select { |r| ctx.listed.include?(r["real"]) }
     end
 
     # The folders of dead deletes git no longer lists but that still hold files: prune can't
@@ -144,7 +144,7 @@ module Switchboard
       ctx = context(config, Time.now)
       return [] unless ctx.listed
 
-      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || ctx.listed.include?(r["real"]) }.filter_map do |r|
+      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || FolderMarkers.receipt?(r) || ctx.listed.include?(r["real"]) }.filter_map do |r|
         path = r["path"].to_s
         next unless File.exist?(path) && !holds_a_checkout?(path)
 
@@ -179,6 +179,7 @@ module Switchboard
           dir = File.join(root, leaf)
           next if File.symlink?(dir) || !File.directory?(dir)
           next if ctx.listed.any? { |w| under?(w, dir) || under?(dir, w) } || in_other_repo?(dir, root) || holds_a_checkout?(dir)
+          next if holds_a_folder_project?(dir)
 
           dir
         end
@@ -194,15 +195,22 @@ module Switchboard
       root = Paths.real_or_self(config.worktree_root)
       listed = Set.new
       projects = []
+      folders = [] # folder projects (no git): still registered, but never scanned here
       config.projects.each do |p|
         projects << p["name"]
+        if FolderMarkers.project?(p["path"])
+          folders << p["name"]
+          next
+        end
         trees = Git.worktrees(p["path"], strict: true) if p["path"] && Dir.exist?(p["path"])
         listed = nil if trees.nil?
         listed&.merge(trees.map { |w| Paths.real_or_self(w[:path]) })
       end
       # A name that sanitizes to nothing would make the worktree root itself a project folder.
-      roots = projects.compact.map { |n| Placeholder.sanitize(n) }.reject(&:empty?)
-                      .map { |leaf| File.join(root, leaf) }.select { |d| File.directory?(d) }
+      # A folder project's folder is no root: its sessions aren't strays, nor their state orphans.
+      roots = (projects.compact - folders).map { |n| Placeholder.sanitize(n) }.reject(&:empty?)
+                                          .map { |leaf| File.join(root, leaf) }
+                                          .select { |d| File.directory?(d) }
       Context.new(projects: projects.compact, listed: listed, roots: roots, now: now)
     rescue StandardError
       Context.new(projects: [], listed: nil, roots: [], now: now)
@@ -223,7 +231,7 @@ module Switchboard
       when :restart_request then markers(row, dir) { nil }
       when :creation then creation_items(ctx)
       when :delete_receipt
-        DeleteReceipt.all.map do |r|
+        DeleteReceipt.all.reject { |r| FolderMarkers.receipt?(r) }.map do |r|
           Item.new(row: row, file: DeleteReceipt.file(r["real"]), path: r["real"], rec: r, mtime: File.mtime(DeleteReceipt.file(r["real"])))
         rescue StandardError
           nil
@@ -330,7 +338,17 @@ module Switchboard
 
       real = Paths.real_or_self(path)
       root = ctx.roots.find { |r| real.start_with?("#{r}/") } or return false
+      return false if FolderMarkers.inside?(real, upto: root) # a folder project's, wherever it sits
+
       ctx.listed.none? { |w| under?(real, w) } && !in_other_repo?(real, root)
+    end
+
+    # Is there a folder project anywhere inside `dir` (or is it one)? Never stray either.
+    def holds_a_folder_project?(dir)
+      Find.find(dir, ignore_error: false) { |f| return true if File.basename(f) == FolderMarkers::PROJECT_MARKER && File.lstat(f).file? }
+      false
+    rescue StandardError
+      true # unsure: never call it stray
     end
 
     # Is there a checkout anywhere inside `dir`? A folder that holds one is never stray,

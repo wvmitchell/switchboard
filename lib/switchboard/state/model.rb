@@ -83,6 +83,10 @@ module Switchboard
     private
 
     def build_worktrees(project)
+      # A folder project (no git): this release only leaves it alone. Asking git would list
+      # the worktrees of whatever repo the folder sits in.
+      return [] if FolderMarkers.project?(project["path"])
+
       prs = Pr.for_project(project["name"])
       @prs[project["name"]] = prs # this project's branch->PR map, under its own key
 

@@ -47,7 +47,8 @@ module Switchboard
         refresh_diffs
         return unless ENV["SWITCHBOARD_BIN"]
 
-        @config.projects.map { |p| p["name"] }.each { |name| maybe_refresh_prs(name) }
+        @config.projects.reject { |p| FolderMarkers.project?(p["path"]) } # no PRs to refresh
+               .each { |p| maybe_refresh_prs(p["name"]) }
         Tmux.notify("switchboard: refreshing #{@config.diff_counts? ? 'PRs + diffs' : 'PRs'}…")
       rescue StandardError
         nil
@@ -202,6 +203,7 @@ module Switchboard
           nil # an unwritable state dir (permissions, disk full): say so, keep the sidebar
         end
         return flash("no free workspace name — try again") if rec == :no_name
+        return flash("#{node.project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
         return flash("couldn't record the dispatch") unless rec.is_a?(Hash)
 
         flash(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
