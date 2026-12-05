@@ -64,11 +64,15 @@ module Switchboard
 
     # Reserve a name and write the record that claims it as ONE step under the project's
     # reservation lock, so two panes can never hand out the same placeholder. The
-    # record, or :no_name / :no_record.
+    # record, or :no_name / :no_record / :folder_project.
     # `brief_from: "cli"` marks a brief another agent wrote (`switchboard new`), so the
     # launched agent is told its first message isn't the user asking.
     # `via: "cli"` keeps the record while its tree exists, so `delete --creation` finds it.
     def dispatch(config, project_name, task, brief_from: nil, via: nil)
+      # A folder project's sessions are a newer release's to make: git would add a worktree
+      # to whatever repo the folder sits in.
+      return :folder_project if FolderMarkers.project?(config.project(project_name)&.dig("path"))
+
       Creation.with_project_lock(project_name) do
         name, dest = reserve(config, project_name)
         next :no_name unless dest
@@ -78,6 +82,7 @@ module Switchboard
     end
 
     SPAWN_FAILED = "couldn't start the build worker"
+    FOLDER_PROJECT = "a folder project needs a newer switchboard; run `switchboard upgrade`"
 
     # Detach the worker for a dispatched record (the sidebar's `n` and `switchboard new`).
     # It daemonizes itself (setsid), so the caller closing mid-build can't take it down.
@@ -127,6 +132,7 @@ module Switchboard
 
       project = config.project(rec["project"])
       return Creation.mark_failed(id, "worktree_add", "unknown project") unless project
+      return Creation.mark_failed(id, "worktree_add", FOLDER_PROJECT) if FolderMarkers.project?(project["path"])
 
       Git.fetch_base(project["path"], project["base_ref"], timeout: Git::FETCH_DEADLINE) # best-effort, so a stalled fetch never pins the row on ◌
       return unless Creation.find(id)&.dig("state") == "building" # canceled during a slow fetch
@@ -320,7 +326,7 @@ module Switchboard
       # One strict read decides it: a failed listing, or a path it couldn't decode, could hide
       # the worktree that has it checked out. A repo always lists its main worktree, so an
       # empty list is a failure too.
-      listed = Git.worktrees(repo, strict: true)
+      listed = WorkspaceList.trees(repo, strict: true)
       return "couldn't list worktrees" if listed.nil? || listed.empty?
 
       holder = listed.find { |w| w[:branch] == branch }

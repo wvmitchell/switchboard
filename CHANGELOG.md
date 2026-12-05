@@ -27,6 +27,27 @@ refer to the project's earlier, private repository; the public tracker starts at
 - Running `restart-stale` again while it runs now retries a session it gave up on earlier.
 - A monitor's `∞` now survives a restart that Claude reports as a resume of the same session.
 
+## [0.86.2] — Workspace listing moved, no behavior change (2026-12-05)
+
+### Changed
+- Internal only. Listing a project's workspaces, and finding which repo a folder's agent
+  hooks belong to, each go through one place now instead of asking git directly from a
+  dozen. Nothing you run behaves differently; it's groundwork for folder projects.
+
+## [0.86.1] — Ready for folder projects (2026-12-05)
+
+### Changed
+- Groundwork for folder projects, projects with no git behind them that a coming release
+  adds. This release can't create one, but it recognizes one and leaves it alone: it lists
+  no workspaces for it, never prunes its sessions, never calls its folders strays or their
+  state leftovers, and leaves its delete receipts for the newer release to finish. A
+  folder project inside some other git repo is never mistaken for that repo, including
+  by a command run from inside it or a path that reaches it through a symlink.
+- `switchboard create --folder` (either position), `switchboard add` on a folder project or
+  any folder inside one, and a new workspace in one (`n` in the sidebar, `switchboard new`)
+  refuse and point at `switchboard upgrade`, instead of creating anything with git. A
+  project name can no longer start with `-`, so an option is never read as a name.
+
 ## [0.86.0] — Restart out-of-date Claude sessions in one command (2026-12-05)
 
 ### Added

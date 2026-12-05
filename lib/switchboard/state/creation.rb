@@ -390,10 +390,13 @@ module Switchboard
       rec["acked"] && terminal?(rec)
     end
 
-    # A checkout git could hand back as a workspace (a linked worktree's `.git` file).
-    # A bare leftover dir without one can't be entered, so it needs no guard.
+    # A checkout git could hand back as a workspace (a linked worktree's `.git` file), or a
+    # folder project's session (its marker). A bare leftover dir without either can't be
+    # entered, so it needs no guard.
     def tree_on_disk?(rec)
-      rec["path"] ? File.exist?(File.join(rec["path"], ".git")) : false
+      return false unless rec["path"]
+
+      File.exist?(File.join(rec["path"], ".git")) || FolderMarkers.session?(rec["path"])
     end
 
     # A build that stopped before its setup succeeded: its worktree must never get the

@@ -96,11 +96,16 @@ module Switchboard
     # Free-form input that isn't sanitize-stable (a space would make the source
     # dir and Creator's worktree segment diverge; a slash or leading dot invites
     # traversal/hidden dirs) is rejected, not silently mangled.
+    # Value: protects=the sidebar's add path rejects a name starting with - before it git-inits
+    # anything; fails_when=create's name check drops the "-" prefix (register's own check then
+    # refuses only after an orphan repo exists); why_new=option-like names are newly refused;
+    # seam=none; no_claim=the CLI's own argv refusal
     def test_create_rejects_an_unclean_name
-      ["my repo", "a/b", ".hidden", "we!rd"].each do |bad|
+      ["my repo", "a/b", ".hidden", "we!rd", "-x"].each do |bad|
         entry, err = Registrar.create(Config.new, bad)
         assert_nil entry, "#{bad.inspect} is rejected"
         assert_match(/invalid name/, err)
+        refute File.exist?(File.join(Config.new.projects_root, bad)), "#{bad.inspect} left nothing on disk"
       end
     end
 

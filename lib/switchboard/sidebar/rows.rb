@@ -58,7 +58,10 @@ module Switchboard
       # treat it like any other workspace. Then index records by row path.
       def inject_creations(records)
         real = @nodes.select { |n| n.kind == "ws" }.to_h { |n| [Creation.real_path(n.path), n.path] }
-        pending = records.reject { |r| r["state"] == "canceled" || real.key?(Creation.real_path(r["path"].to_s)) }
+        pending = records.reject do |r|
+          r["state"] == "canceled" || real.key?(Creation.real_path(r["path"].to_s)) ||
+            FolderMarkers.project?(@config.project(r["project"])&.dig("path")) # a newer release's session
+        end
         pending.group_by { |r| r["project"] }.each do |project, recs|
           header = @nodes.index { |n| n.kind == "proj" && n.project == project }
           next unless header # project no longer configured

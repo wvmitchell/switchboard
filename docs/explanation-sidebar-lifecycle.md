@@ -347,6 +347,13 @@ folder name and its session lookups would go by the old rules, so rename refuses
 pid matches the pane's `@sb_reload` tag, so a leftover value can't vouch for a different
 process.
 
+A sidebar also sets `@sb_folders` to its pid when its code leaves folder projects alone
+(see [folder projects are left alone](explanation-architecture.md#folder-projects-are-left-alone)),
+and clears it before every exec like `@sb_caps`. It's a separate option rather than a token
+inside `@sb_caps` because older code compares `@sb_caps` exactly, and an extra token would
+make it read every new sidebar as unable to read names. A release that creates folder
+projects reads `@sb_folders` to make sure no running sidebar predates it.
+
 **Untagged panes are restarted instead.** A sidebar older than 0.59, or one on tmux older
 than 3.0, has no tag, and `SIGUSR1`'s default action would kill it. So it's restarted with
 `respawn-pane -k` and *no* command, which reruns the pane's own start command. The respawn
@@ -559,8 +566,9 @@ hands over to a new one:
 - **Newer code accepts every older payload.** It reads each field leniently. One that won't
   decode is a blank resume, still a reload; only an absent payload is a cold start.
   `code_reload_test` pins a frozen v1 string.
-- **The signals never change meaning.** `@sb_reload`, `@sb_reload_failed`, `@sb_caps` and
-  `SIGUSR1` keep what they mean.
+- **The signals never change meaning.** `@sb_reload`, `@sb_reload_failed`, `@sb_caps`,
+  `@sb_folders` and `SIGUSR1` keep what they mean, and so do the folder-project markers
+  `.switchboard-project` and `.switchboard-session`.
 - **`Creation` records stay readable by older launchers,** because a launcher
   (`Creator.launch`) lives as long as its agent and keeps the code it started with.
 

@@ -99,8 +99,9 @@ module Switchboard
     def listings(config)
       config.projects.each_with_object({}) do |p, out|
         next unless p["path"] && Dir.exist?(p["path"])
+        next if FolderMarkers.project?(p["path"]) # a folder project: newer code deletes its sessions
 
-        trees = Git.worktrees(p["path"], strict: true)
+        trees = WorkspaceList.trees(p["path"], strict: true)
         return p["name"] unless trees
 
         out[p["name"]] = trees.reject { |w| w[:bare] }.map { |w| w.merge(real: Paths.real_or_self(w[:path])) }
@@ -110,7 +111,7 @@ module Switchboard
     # The receipt of a delete that stopped once git no longer listed its workspace, matched
     # by record id or by name; nil when none, a refusal when the name matches several.
     def interrupted_for(listed, name, creation)
-      gone = DeleteReceipt.all.reject { |r| listed.values.flatten.any? { |w| w[:real] == r["real"] } }
+      gone = DeleteReceipt.all.reject { |r| FolderMarkers.receipt?(r) || listed.values.flatten.any? { |w| w[:real] == r["real"] } }
       hits = gone.select do |r|
         next r["record"] == creation if creation
 
@@ -573,7 +574,7 @@ module Switchboard
         drop_admin_dir(t)
       end
 
-      trees = Git.worktrees(t.repo, strict: true)
+      trees = WorkspaceList.trees(t.repo, strict: true)
       if trees.nil?
         return refuse("remove-failed", "couldn't confirm git removed #{t.path}", changed: "its session is closed",
                                                                                  fix: "retry the same command once; fails again → ask a human")
@@ -680,7 +681,7 @@ module Switchboard
           out.gone << "branch #{name}"
           next
         end
-        trees = Git.worktrees(receipt["repo"], strict: true)
+        trees = WorkspaceList.trees(receipt["repo"], strict: true)
         rebasing = Git.rebasing_branches(receipt["repo"])
         if trees.nil? || rebasing.nil?
           out.failed << "branch #{name} (couldn't check whether it's in use)"
@@ -714,8 +715,12 @@ module Switchboard
     # A dead owner's receipt whose folder git no longer lists: take it over under the lock,
     # then finish step 6. Prune calls it too.
     def resume(receipt)
+      if FolderMarkers.receipt?(receipt)
+        return refuse("listing-failed", "#{receipt['path']} belongs to a folder project, which this switchboard can't finish deleting",
+                      fix: "upgrade switchboard (`switchboard upgrade`), then retry")
+      end
       # Its own repo decides, not the registered projects: a reaper's repo may not be one.
-      trees = Git.worktrees(receipt["repo"].to_s, strict: true)
+      trees = WorkspaceList.trees(receipt["repo"].to_s, strict: true)
       if trees.nil? || trees.any? { |w| Paths.real_or_self(w[:path]) == receipt["real"] || w[:path] == receipt["path"] }
         return refuse("listing-failed", "can't confirm git no longer lists #{receipt['path']}",
                       fix: "run `git worktree list` in #{receipt['repo']}; if it's listed, delete it by name")

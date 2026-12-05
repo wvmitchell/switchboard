@@ -24,6 +24,9 @@ module Switchboard
     FAILED_TAG = "@sb_reload_failed" # pane option: the root a reload couldn't switch to, or the bin when it wouldn't resolve (doctor, the next reload)
     CAPS_TAG = "@sb_caps" # pane option: "<sidebar pid>:names" while this pane runs code that reads stored names (Rename.stale_peers)
     CAPS = "names"
+    # pane option: this sidebar's pid while it runs code that leaves folder projects alone. Its
+    # own option, not a CAPS token: older readers compare @sb_caps exactly.
+    FOLDERS_TAG = "@sb_folders"
     SIGNAL = "USR1"
     SPREAD = 30          # seconds an off-screen sidebar may wait, so a fleet doesn't boot + rescan at once
     PREFLIGHT_SECS = 3
@@ -282,9 +285,10 @@ module Switchboard
       # Advertise what this code reads, and clear it before an exec (value 0): only code that
       # understands stored names sets it again, so a reload into an older binary leaves it off.
       args += if value.to_s == "0"
-                [";", "set-option", "-p", "-u", "-t", pane, CAPS_TAG]
+                [";", "set-option", "-p", "-u", "-t", pane, CAPS_TAG, ";", "set-option", "-p", "-u", "-t", pane, FOLDERS_TAG]
               else
-                [";", "set-option", "-p", "-t", pane, CAPS_TAG, "#{value}:#{CAPS}"]
+                [";", "set-option", "-p", "-t", pane, CAPS_TAG, "#{value}:#{CAPS}",
+                 ";", "set-option", "-p", "-t", pane, FOLDERS_TAG, value.to_s]
               end
       Tmux.run(*args) == true
     end

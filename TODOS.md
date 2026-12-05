@@ -500,6 +500,23 @@ safe today; each is narrow).
   enable-hooks over codex tables or a missing end marker, …). *Start in:* the cell list in the
   ship review; `test/codex_hook_test.rb`, `test/installer_test.rb`. **Priority:** P4.
 
+- **Doctor: warn when Codex's shared app-server daemon is stale.** *Why:* codex-cli 0.173+
+  routes the TUI through a long-running, self-updating daemon. Once (2026-12-04, CLI 0.173.0,
+  daemon 0.174.0 up since 2026-11-17) it silently stopped running the global hook block:
+  every Codex dot was dead while doctor read "9/9 trusted". `codex app-server daemon restart`
+  fixed it; the cause (cached config vs version skew) wasn't isolated. *Start in:* doctor's
+  codex section: read `codex app-server daemon version` (JSON: `cliVersion`,
+  `appServerVersion`, `status`) and warn with the restart command when the versions differ,
+  or when the daemon started before the codex block was last written. Treat an unreadable or
+  unrecognized answer as no signal (fail closed). **Priority:** P2.
+
+- **Move the security monitor into a folder project.** *Why:* its playbook
+  (`docs/howto-security-monitor.md`) hosts it in a git workspace renamed
+  `switchboard-security-monitor`, with a branch it never uses; folder projects (once
+  shipped) are the intended home for standing agents. *Start in:* the playbook's setup
+  steps: create an `ops` folder project, `n` a session, rename it, and update the
+  "Workspace name" row. Depends on folder projects PR 1. **Priority:** P3.
+
 ## Background-wait `◷` (v0.56.0) follow-ups
 
 - **Probe the Stop payload's `background_tasks` field.** *What:* Claude 2.1.310's `Stop`

@@ -30,6 +30,12 @@ module Switchboard
   # Assembles the project -> worktree tree from switchboard's own config (git
   # for truth, gh for PR badges). No emdash/Conductor database at runtime.
   class Model
+    # The folder an agent's hooks belong to for a path: today its git root, registered or
+    # not (hooks can be wired into any repo). `config` is for project kinds that need it.
+    def self.hook_root(path, config: nil)
+      Git.toplevel(File.expand_path(path))
+    end
+
     # The workspace a path (default: the cwd) is in, or nil outside every registered project.
     # Git.toplevel is the question for "which git root", registered or not. Both sides are
     # realpath-normalized so a match holds across macOS symlinked roots (/tmp, symlinked
@@ -83,10 +89,14 @@ module Switchboard
     private
 
     def build_worktrees(project)
+      # A folder project (no git): this release only leaves it alone. Asking git would list
+      # the worktrees of whatever repo the folder sits in.
+      return [] if FolderMarkers.project?(project["path"])
+
       prs = Pr.for_project(project["name"])
       @prs[project["name"]] = prs # this project's branch->PR map, under its own key
 
-      listed = Git.worktrees(project["path"])
+      listed = WorkspaceList.trees(project["path"])
       trees = listed.reject { |w| w[:bare] }.map do |w|
         branch = w[:branch] || Git.current_branch(w[:path])
         Worktree.new(
