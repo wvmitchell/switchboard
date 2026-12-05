@@ -47,7 +47,7 @@ module Switchboard
         refresh_diffs
         return unless ENV["SWITCHBOARD_BIN"]
 
-        @config.projects.reject { |p| FolderMarkers.project?(p["path"]) } # no PRs to refresh
+        @config.projects.reject { |p| WorkspaceList.folder?(p["path"], p["kind"]) } # no PRs to refresh
                .each { |p| maybe_refresh_prs(p["name"]) }
         Tmux.notify("switchboard: refreshing #{@config.diff_counts? ? 'PRs + diffs' : 'PRs'}…")
       rescue StandardError
@@ -203,7 +203,6 @@ module Switchboard
           nil # an unwritable state dir (permissions, disk full): say so, keep the sidebar
         end
         return flash("no free workspace name — try again") if rec == :no_name
-        return flash("#{node.project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
         return flash("couldn't record the dispatch") unless rec.is_a?(Hash)
 
         flash(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
@@ -330,7 +329,7 @@ module Switchboard
       # repo already on disk, clone one from a URL, or create a brand-new one.
       def add
         rows, cols = winsize
-        print "\e[#{rows};1H\e[K\e[?25h#{trunc('add — [l] local · [c] clone · [n] new', cols)}"
+        print "\e[#{rows};1H\e[K\e[?25h#{trunc('add — [l] local · [c] clone · [n] new · [f] folder', cols)}"
         $stdout.flush
         choice = read_char(leaving_closes: true)
         print "\e[?25l"
@@ -338,6 +337,7 @@ module Switchboard
         when "l" then add_local
         when "c" then add_clone
         when "n" then add_create
+        when "f" then add_folder
         else reload
         end
       end
@@ -373,6 +373,37 @@ module Switchboard
 
         _, err = Registrar.create(@config, name)
         after_project_change(err)
+      end
+
+      # A folder project (no git): its sessions are subfolders. Then the one-time trust step,
+      # offered, never done for you: `o` opens a pane in the folder running the project's
+      # agent, to answer Claude's folder-trust dialog once (its sessions inherit it). That
+      # pane is no workspace, so it shows no dot.
+      def add_folder
+        name = prompt_line("name for the folder project")
+        return reload if blank_input?(name)
+
+        entry, err = Registrar.create_folder(@config, name)
+        after_project_change(err)
+        trust_step(entry) if entry
+      end
+
+      def trust_step(entry)
+        rows, cols = winsize
+        print "\e[#{rows};1H\e[K\e[?25h#{trunc("trust #{entry['path']} once in Claude: [o] open a pane there · any other key skips", cols)}"
+        $stdout.flush
+        choice = read_char(leaving_closes: true)
+        print "\e[?25l"
+        open_trust_pane(entry) if choice&.downcase == "o"
+        reload
+      end
+
+      def open_trust_pane(entry)
+        hint = Registrar.trust_hint(@config, entry["name"], entry["path"])
+        pane = ENV["TMUX_PANE"]
+        command = @config.session_command_for(entry["name"]) || "claude"
+        opened = pane && Tmux.run("split-window", "-h", "-t", pane, "-c", entry["path"], command)
+        flash(hint.last) unless opened # no client to open it in: the command to run yourself
       end
 
       # Shared tail of the add verbs: surface any error, re-read the now-grown
@@ -507,6 +538,12 @@ module Switchboard
       def discard_built(rec)
         project = @config.project(rec["project"]) or return
         Tmux.kill(Worktree.new(project: rec["project"], path: rec["path"]))
+        if WorkspaceList.folder?(project["path"], project["kind"])
+          files = WorkspaceList.user_entries(rec["path"])
+          return flash("kept #{rec['name']}: it holds files — d on its row deletes it") unless files&.empty?
+
+          return start_folder_removal(project["path"], rec["path"], files_approved: false)
+        end
         # Setup or the agent may already have written there: remove only a tree that's
         # still untouched, else keep it (re-entry stays a plain shell) for d on its row,
         # which asks before forcing.
@@ -579,6 +616,8 @@ module Switchboard
 
         repo = project["path"]
         label = node.name
+        return delete_folder_session(node, repo) if WorkspaceList.folder?(repo, project["kind"])
+
         base = project["base_ref"]
         branches = WorkspaceBranches.plan(repo, node.path, base)
         listing = branches && WorkspaceBranches.listing(branches, base)
@@ -630,6 +669,97 @@ module Switchboard
           Tmux.kill(worktree, session)
           reload(hooks_only: true)
         end
+      end
+
+      PREVIEW_CAP = 5_000 # entries the confirm looks at before saying its counts are partial
+
+      # A folder session has no git to say what's unsaved: what's in it besides
+      # switchboard's own files is shown (how many, how big, the newest), and confirming
+      # approves removing it. The reaper does the rest in order (Workspaces.remove_folder!).
+      def delete_folder_session(node, repo)
+        files = WorkspaceList.user_entries(node.path)
+        approved = files.nil? || files.any?
+        if approved
+          scan = WorkspaceList.scan(node.path, cap: PREVIEW_CAP)
+          linked = Deletion.linked_worktrees(node.path, scan) unless scan.partial
+          return flash("#{node.name}: #{linked.what} — delete it with `switchboard delete`") if linked
+
+          paint_above_prompt(folder_preview(scan, files))
+          drain_input
+          return unless confirm("delete #{node.name} with its files?")
+        else
+          return unless confirm("delete #{node.name}?")
+        end
+
+        rec = @creation_for[node.path]
+        if rec
+          Creation.transition(rec["id"], from: Creation::PRE_READY, to: :canceled)
+          Creation.ack(rec["id"])
+        end
+        worktree = Worktree.new(project: node.project, path: node.path, branch: nil, dirty: false, pr: nil, base: nil, primary: false)
+        session = Tmux.session_for(worktree)
+        start_folder_removal(repo, node.path, files_approved: approved)
+        deleting_current = !(current = Tmux.session_of).nil? && current == session
+        Tmux.go_home if deleting_current
+        Tmux.send_clients_home("=#{session}") if session
+        Tmux.kill(worktree, session)
+        reload(hooks_only: true) unless deleting_current
+      end
+
+      # What the confirm shows: escaped, one name a line, never following a link.
+      def folder_preview(scan, files)
+        floor = scan.partial ? "at least " : ""
+        lines = ["holds #{floor}#{scan.count} file(s), #{floor}#{human_bytes(scan.bytes)}"]
+        if scan.newest
+          lines << "newest: #{Deletion.escape(scan.newest)} (#{age(scan.newest_at)} ago)"
+        end
+        lines.concat(scan.repos.map { |r| "contains a git repository at #{Deletion.escape(r)}" })
+        shown = Array(files).first(5).map { |f| "  #{Deletion.escape(f)}" }
+        shown << "  … #{files.size - 5} more" if files && files.size > 5
+        lines + shown
+      end
+
+      def age(time)
+        secs = (Time.now - time).to_i.clamp(0, nil)
+        return "#{secs}s" if secs < 60
+        return "#{secs / 60}m" if secs < 3600
+        return "#{secs / 3600}h" if secs < 86_400
+
+        "#{secs / 86_400}d"
+      end
+
+      def human_bytes(n)
+        return "#{n} B" if n < 1024
+
+        size = n.to_f
+        unit = %w[KB MB GB TB].find do |_|
+          size /= 1024
+          size < 1024
+        end
+        format("%.1f %s", size, unit || "TB")
+      end
+
+      # The folder reap: its row hides now, and the daemon outlives this session's kill.
+      # No binary to spawn: the same removal, inline.
+      def start_folder_removal(repo, path, files_approved:)
+        bin = ENV["SWITCHBOARD_BIN"]
+        unless bin
+          why = Workspaces.remove_folder!(repo, path, files_approved: files_approved)
+          return flash("kept it: #{why}") if why
+
+          return
+        end
+
+        PendingDelete.mark(path)
+        @pending_delete.add(path)
+        args = [bin, "reap-worktree", repo, path, "", Workspaces::FOLDER_REAP]
+        args << Workspaces::FILES_APPROVED if files_approved
+        Process.detach(Process.spawn(*args, in: File::NULL, out: File::NULL, err: File::NULL))
+      rescue SystemCallError
+        PendingDelete.clear(path)
+        @pending_delete.delete(path)
+        why = Workspaces.remove_folder!(repo, path, files_approved: files_approved)
+        flash("kept it: #{why}") if why
       end
 
       # Hand the removal to the background `reap-worktree` daemon and hide the row now

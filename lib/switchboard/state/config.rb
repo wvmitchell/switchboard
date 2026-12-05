@@ -4,6 +4,7 @@ require "yaml"
 require "fileutils"
 require_relative "../support/marker_block"
 require_relative "../support/paths"
+require_relative "../support/keyed_marker_store"
 
 module Switchboard
   # Switchboard's own project registry — what lets it stand alone, with no
@@ -154,11 +155,12 @@ module Switchboard
     # structure (unexpanded paths and per-project keys). The single config-write
     # path shared by the CLI `add`/`clone` and the sidebar's add action, so the
     # two never drift. Returns the written entry.
-    def self.add_project(name, repo, base = nil)
+    def self.add_project(name, repo, base = nil, kind: nil)
       file = path
       data = File.exist?(file) ? (YAML.safe_load_file(file) || {}) : default_data
       entry = { "name" => name, "path" => repo }
       entry["base"] = base if base
+      entry["kind"] = kind if kind
       (data["projects"] ||= []) << entry
       # Atomic temp+rename (via MarkerBlock, symlink- + mode-aware for a stowed
       # config): a peer sidebar now re-reads config on every rebuild + stats it in
@@ -177,6 +179,18 @@ module Switchboard
     # Reads the file fresh (never a cached @data), so it's correct even when a
     # long-lived sidebar's config is stale. Returns the removed raw entry, or nil
     # when no project by that name is registered (or there's no config yet).
+    # One registry change at a time across every process: a create re-reads the config
+    # and re-checks for a clash under it, so two can't both take a name or a folder.
+    # Not re-entrant.
+    def self.with_lock
+      dir = KeyedMarkerStore.dir("SWITCHBOARD_CREATION_DIR", "creation")
+      FileUtils.mkdir_p(dir)
+      File.open(File.join(dir, "registry.lock"), File::RDWR | File::CREAT, 0o644) do |lock|
+        lock.flock(File::LOCK_EX)
+        yield
+      end
+    end
+
     def self.remove_project(name)
       file = path
       return nil unless File.exist?(file)
@@ -455,12 +469,20 @@ module Switchboard
       worktree_creation_command
     end
 
-    # A setup the user configured but we can't run — a list step YAML read as a map
-    # (an unquoted `: `), a number, `true`. Off (absent, `false`, empty) is valid.
-    def setup_invalid?(name)
+    # A folder project's setup: its own `worktree_creation_command` only. The global one
+    # sets up checkouts, and a folder project's sessions aren't checkouts.
+    def folder_setup_for(name)
       key = "worktree_creation_command"
       node = project_node(name)
-      raw = node&.key?(key) ? node[key] : @data[key]
+      node&.key?(key) ? setup_script(node[key]) : nil
+    end
+
+    # A setup the user configured but we can't run — a list step YAML read as a map
+    # (an unquoted `: `), a number, `true`. Off (absent, `false`, empty) is valid.
+    def setup_invalid?(name, folder: false)
+      key = "worktree_creation_command"
+      node = project_node(name)
+      raw = node&.key?(key) ? node[key] : (folder ? nil : @data[key])
       !(raw.nil? || raw == false || raw.is_a?(String) || (raw.is_a?(Array) && raw.all?(String)))
     end
 
@@ -525,6 +547,7 @@ module Switchboard
           "name" => p["name"],
           "path" => File.expand_path(p["path"]),
           "base_ref" => p["base"] || base,
+          "kind" => p["kind"] == "folder" ? "folder" : "git",
           # Per-project override, falling back to the global default.
           "session_command" => p["session_command"].to_s.empty? ? session_command : p["session_command"]
         }

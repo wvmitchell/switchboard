@@ -24,11 +24,13 @@ module Switchboard
       "not-found" => 1, "ambiguous" => 2, "names-unreadable" => 3,
       "primary" => 4, "inside" => 4, "not-yours" => 4, "building" => 4, "locked" => 4, "deleting" => 4,
       "listing-failed" => 4, "other-server" => 4, "tmux-unknown" => 4,
-      "dirty" => 5, "unpushed" => 5, "branches-unknown" => 5, "busy" => 5,
+      "linked-worktree" => 4,
+      "dirty" => 5, "unpushed" => 5, "branches-unknown" => 5, "busy" => 5, "has-files" => 5,
       "remove-failed" => 6, "partial" => 7, "session-alive" => 8, "process-alive" => 8, "changed-during-delete" => 8,
       "usage" => 64, "failed" => 70
     }.freeze
-    FORCEABLE = %w[dirty unpushed branches-unknown busy].freeze
+    FORCEABLE = %w[dirty unpushed branches-unknown busy has-files].freeze
+    HAS_FILES_FIX = "move what you want to keep out of the folder, or ask a human (only a human approves --force)"
 
     # token nil is success. lines: the plan (dry run) or what was removed and kept.
     Result = Struct.new(:token, :what, :changed, :fix, :details, :lines, keyword_init: true) do
@@ -40,7 +42,7 @@ module Switchboard
     # resolving once the folder is gone).
     Target = Struct.new(:project, :repo, :base, :path, :real, :name, :rec, :branches, :sessions,
                         :sidebars, :head, :force, :agents, :stored_name, :markers, :ignored, :panes, :pane_procs, :escaped,
-                        keyword_init: true)
+                        :folder, :marker, keyword_init: true)
 
     # What forget settled, each a list of subjects ("name x", "branch y", "record z"):
     # removed now, kept on purpose, already gone before this run reached it, or failed.
@@ -64,7 +66,7 @@ module Switchboard
       end
 
       listed = listings(config)
-      return refuse("listing-failed", "couldn't list #{listed}'s worktrees", fix: "run `git worktree list` in #{listed} to see why, then retry") if listed.is_a?(String)
+      return listing_failed(config, listed) if listed.is_a?(String)
 
       # A live workspace always wins; only a name or record that no longer resolves can
       # mean a delete that stopped after its folder (or record) was gone.
@@ -99,19 +101,27 @@ module Switchboard
     def listings(config)
       config.projects.each_with_object({}) do |p, out|
         next unless p["path"] && Dir.exist?(p["path"])
-        next if FolderMarkers.project?(p["path"]) # a folder project: newer code deletes its sessions
 
-        trees = WorkspaceList.trees(p["path"], strict: true)
+        trees = WorkspaceList.trees(p["path"], strict: true, kind: p["kind"])
         return p["name"] unless trees
 
         out[p["name"]] = trees.reject { |w| w[:bare] }.map { |w| w.merge(real: Paths.real_or_self(w[:path])) }
       end
     end
 
+    def listing_failed(config, name)
+      path = config.project(name)&.dig("path")
+      if WorkspaceList.folder?(path.to_s, config.project(name)&.dig("kind"))
+        return refuse("listing-failed", "couldn't list the sessions of folder project #{name} (#{path})",
+                      fix: "run `switchboard doctor` to see why, then retry")
+      end
+      refuse("listing-failed", "couldn't list #{name}'s worktrees", fix: "run `git worktree list` in #{name} to see why, then retry")
+    end
+
     # The receipt of a delete that stopped once git no longer listed its workspace, matched
     # by record id or by name; nil when none, a refusal when the name matches several.
     def interrupted_for(listed, name, creation)
-      gone = DeleteReceipt.all.reject { |r| FolderMarkers.receipt?(r) || listed.values.flatten.any? { |w| w[:real] == r["real"] } }
+      gone = DeleteReceipt.all.reject { |r| listed.values.flatten.any? { |w| w[:real] == r["real"] } }
       hits = gone.select do |r|
         next r["record"] == creation if creation
 
@@ -142,6 +152,10 @@ module Switchboard
         return refuse("primary", "#{target.path} is #{target.project}'s own checkout, not a workspace", fix: "ask a human")
       end
 
+      if target.folder && !target.marker.is_a?(Hash)
+        return refuse("not-yours", "#{target.path} has a session marker switchboard can't read", fix: "ask a human")
+      end
+
       rec ||= Creation.for_path(target.real)
       if creation
         mismatch = rec["project"] != target.project || Paths.real_or_self(rec["path"].to_s) != target.real
@@ -170,7 +184,8 @@ module Switchboard
         p = config.project(project)
         trees.map do |w|
           wt = Worktree.new(project: project, path: w[:path], branch: w[:branch])
-          Target.new(project: project, repo: p["path"], base: p["base_ref"], path: w[:path], real: w[:real], name: wt.display_name)
+          Target.new(project: project, repo: p["path"], base: p["base_ref"], path: w[:path], real: w[:real], name: wt.display_name,
+                     folder: w[:folder] ? true : false, marker: (FolderMarkers.read_session(w[:path]) if w[:folder]))
         end
       end
     end
@@ -178,6 +193,11 @@ module Switchboard
     # The live tree carries the token its record was stamped with: a tree re-created at
     # the same path can't, since git removes the whole admin dir with the worktree.
     def token_matches?(path, rec)
+      if WorkspaceList.folder?(File.dirname(path)) || rec["kind"] == "folder"
+        marker = FolderMarkers.read_session(path)
+        return marker.is_a?(Hash) && !rec["token"].to_s.empty? && marker["token"] == rec["token"]
+      end
+
       admin = Git.admin_dir(path) or return false
       File.read(File.join(admin, TOKEN_FILE)).strip == rec["token"].to_s
     rescue StandardError
@@ -213,11 +233,11 @@ module Switchboard
       if receipt && DeleteReceipt.owner_alive?(receipt)
         return refuse("deleting", "another delete of #{t.path} is running (pid #{receipt['owner_pid']})", fix: "retry at the next check")
       end
-      if !Git.lock_reason(t.path).nil? && !Creation.unfinished_at?(t.path)
+      if !t.folder && !Git.lock_reason(t.path).nil? && !Creation.unfinished_at?(t.path)
         return refuse("locked", "#{t.path} is locked (git worktree lock)", fix: "`git worktree unlock #{Shellwords.escape(t.path)}` if you locked it on purpose and are done, else leave it")
       end
 
-      t.branches = WorkspaceBranches.plan(t.repo, t.path, t.base, gc: false)
+      t.branches = t.folder ? [] : WorkspaceBranches.plan(t.repo, t.path, t.base, gc: false)
       refusal = safety(t)
       return refusal if refusal
       # A forced delete never signals anything outside its session: one already running in
@@ -237,12 +257,14 @@ module Switchboard
       t.markers = Leftovers.owned_by(t.real, except: RESUME_EXCEPT)
       locks = (t.agents || []).count { |pid, _| File.exist?(PaneKeys.lock_path(pid)) }
       t.markers[:session_locks] = locks if locks.positive? # the real run drops them once their agents exit
-      ignored = Git.ignored_paths(t.path) - [".claude/settings.local.json"] # switchboard's own hook wiring
+      ignored = t.folder ? [] : Git.ignored_paths(t.path) - [".claude/settings.local.json"] # switchboard's own hook wiring
       t.ignored = { "count" => ignored.size, "first" => ignored.first(10) }
     end
 
     # The checks --force covers (7–9). Run at preflight and again once the session is closed.
     def safety(t)
+      return folder_safety(t) if t.folder
+
       lines = Git.status_lines(t.path)
       unless t.force
         return refuse("dirty", "#{t.path} has changes git status can't read", fix: "fix the repository, or ask a human (only a human approves --force)") if lines.nil?
@@ -263,6 +285,51 @@ module Switchboard
       return refuse("busy", "#{t.name} is in use: #{busy.first}", fix: "wait for it to finish and retry at the next check, or ask a human (only a human approves --force)", details: busy.drop(1)) if busy && !t.force
 
       nil
+    end
+
+    # A folder session has no git to say what's unsaved: anything in it switchboard didn't
+    # put there (WorkspaceList::OWN_FILES) is the agent's work, and --force is a human's call.
+    # Even forced, a git checkout in it that's a worktree of some repo (or backs one outside
+    # it) stops the delete: removing it would break the other side.
+    def folder_safety(t)
+      scan = WorkspaceList.scan(t.path)
+      unless t.force
+        files = WorkspaceList.user_entries(t.path)
+        return refuse("has-files", "can't read what's in #{t.path}", fix: HAS_FILES_FIX) if files.nil?
+
+        unless files.empty?
+          repos = scan.repos.map { |r| "contains a git repository at #{r}" }
+          return refuse("has-files", "#{t.path} holds files switchboard didn't make (#{files.size} at its top)", fix: HAS_FILES_FIX,
+                                                                                                                 details: repos + files)
+        end
+      end
+      linked = linked_worktrees(t.path, scan)
+      return linked if linked
+
+      busy = busy(t)
+      return refuse("busy", "#{t.name} is in use: #{busy.first}", fix: "wait for it to finish and retry at the next check, or ask a human (only a human approves --force)", details: busy.drop(1)) if busy && !t.force
+
+      nil
+    end
+
+    def linked_worktrees(path, scan)
+      if scan.partial
+        return refuse("linked-worktree", "can't check all of #{path} for git worktrees (over #{WorkspaceList::SCAN_CAP} entries)",
+                      fix: "ask a human")
+      end
+      found = scan.linked.map { |rel| "#{rel} is a worktree of a repository outside it" }
+      scan.repos.each do |rel|
+        repo = rel == "." ? path : File.join(path, rel)
+        trees = WorkspaceList.trees(repo, strict: true)
+        next found << "couldn't list the worktrees of #{rel}" unless trees
+
+        outside = trees.reject { |w| w[:bare] || under?(Paths.real_or_self(w[:path]), Paths.real_or_self(path)) }
+        found.concat(outside.map { |w| "#{rel} has a worktree outside it: #{w[:path]} (`git -C #{Shellwords.escape(repo)} worktree remove` it first)" })
+      end
+      return nil if found.empty?
+
+      refuse("linked-worktree", "#{path} holds a git checkout linked to another folder", fix: "remove or move the linked worktree first, or ask a human",
+                                                                                           details: found)
     end
 
     def unpushed(t)
@@ -453,6 +520,8 @@ module Switchboard
     end
 
     def token_ok?(t)
+      return false if t.folder && FolderMarkers.read_session(t.path) != t.marker # replaced, or its marker rewritten
+
       t.rec.nil? || t.rec["token"].to_s.empty? || token_matches?(t.path, t.rec)
     end
 
@@ -472,6 +541,7 @@ module Switchboard
           "record" => t.rec&.dig("id"), "token" => t.rec&.dig("token"), "server" => Creation.current_server,
           "branches" => (t.branches || []).map { |e| "#{e.sha}:#{e.name}" }, "phase" => "claimed", "deleted" => []
         }.merge(receipt_facts(t)).merge(DeleteReceipt.owner)
+        receipt["kind"] = "folder" if t.folder
         # A dead delete's agents are dead to this preflight too, which would forget their locks.
         receipt["agents"] = (receipt["agents"] + Array(cur&.dig("agents"))).uniq if cur
         next refuse("failed", "couldn't write the delete receipt in #{DeleteReceipt.dir}", fix: "check that folder's permissions, then retry") unless DeleteReceipt.write(receipt)
@@ -559,6 +629,7 @@ module Switchboard
     # Step 5. Unforced, git itself refuses a file written after the re-check. Returns the
     # list of kept-on-purpose lines (a residue folder), or the refusal.
     def remove_folder(t, receipt)
+      return remove_session_folder(t, receipt) if t.folder
       return abandon(t, changed_head(t)) if Git.head(t.path) != t.head && Dir.exist?(t.path)
 
       if Dir.exist?(t.path)
@@ -588,7 +659,39 @@ module Switchboard
       File.exist?(t.path) ? [residue_line(t.path)] : []
     end
 
+    # A folder session, unforced: only switchboard's own files go, one by one, and the
+    # folder with rmdir, so a file written since the last check keeps it (and its marker).
+    # Forced: everything, but only a real folder directly in its project's folder.
+    def remove_session_folder(t, receipt)
+      if Dir.exist?(t.path)
+        unless Paths.real_or_nil(File.dirname(t.path)) == Paths.real_or_nil(t.repo) && FolderMarkers.real_dir?(t.path)
+          return abandon(t, refuse("not-yours", "#{t.path} is no longer a folder in #{t.project}", changed: "its session is closed", fix: "ask a human"))
+        end
+
+        if t.force
+          FileUtils.rm_rf(t.path, secure: true)
+        elsif !WorkspaceList.remove_own(t.path)
+          return abandon(t, refuse("changed-during-delete", "files appeared in #{t.path} after the check",
+                                   changed: "its session is closed and its record acknowledged",
+                                   fix: "open it to see what changed, then retry or ask a human",
+                                   details: Array(WorkspaceList.user_entries(t.path))))
+        end
+      end
+      if File.exist?(t.path) || File.symlink?(t.path)
+        return abandon(t, refuse("remove-failed", "couldn't remove #{t.path}", changed: "its session is closed; the workspace still shows",
+                                                                              fix: "retry the same command once; fails again → ask a human")) if FolderMarkers.session?(t.path)
+
+        return refuse("remove-failed", "#{t.path} is only partly removed", changed: "its session is closed and its marker is gone",
+                                                                          fix: "retry the same command once; fails again → ask a human")
+      end
+      advance(receipt, "removed")
+      []
+    end
+
     def residue_line(path) = "#{path} (git no longer lists it, but files are left: `rm -rf #{Shellwords.escape(path)}`)"
+
+    # A folder session's leftovers are someone's to look at, never to be told to rm -rf.
+    def folder_residue_line(path) = "#{path} (its marker is gone, but files are left; look before removing them)"
 
     # A folder gone by hand while git still lists it: `worktree prune` is repo-wide, so only
     # this tree's own admin dir goes, once its gitdir proves it ours.
@@ -715,15 +818,13 @@ module Switchboard
     # A dead owner's receipt whose folder git no longer lists: take it over under the lock,
     # then finish step 6. Prune calls it too.
     def resume(receipt)
-      if FolderMarkers.receipt?(receipt)
-        return refuse("listing-failed", "#{receipt['path']} belongs to a folder project, which this switchboard can't finish deleting",
-                      fix: "upgrade switchboard (`switchboard upgrade`), then retry")
-      end
+      folder = receipt["kind"] == "folder" || FolderMarkers.receipt?(receipt)
       # Its own repo decides, not the registered projects: a reaper's repo may not be one.
-      trees = WorkspaceList.trees(receipt["repo"].to_s, strict: true)
+      trees = WorkspaceList.trees(receipt["repo"].to_s, strict: true, kind: ("folder" if folder))
       if trees.nil? || trees.any? { |w| Paths.real_or_self(w[:path]) == receipt["real"] || w[:path] == receipt["path"] }
-        return refuse("listing-failed", "can't confirm git no longer lists #{receipt['path']}",
-                      fix: "run `git worktree list` in #{receipt['repo']}; if it's listed, delete it by name")
+        fix = folder ? "run `switchboard doctor`; if it's listed, delete it by name" : "run `git worktree list` in #{receipt['repo']}; if it's listed, delete it by name"
+        what = folder ? "can't confirm #{receipt['path']} is no longer a session" : "can't confirm git no longer lists #{receipt['path']}"
+        return refuse("listing-failed", what, fix: fix)
       end
 
       taken = Creation.with_project_lock(receipt["project"]) do
@@ -736,7 +837,8 @@ module Switchboard
       return refuse("deleting", "another delete of #{receipt['path']} took it over", fix: "retry at the next check") unless taken
 
       # Files git left behind stay [partial], as on the first run, until they really go.
-      left = File.exist?(taken["path"].to_s) ? [residue_line(taken["path"])] : []
+      residue = folder ? folder_residue_line(taken["path"]) : residue_line(taken["path"])
+      left = File.exist?(taken["path"].to_s) ? [residue] : []
       finish(taken, residue: left, folder: left.empty? ? :gone : :left)
     end
 

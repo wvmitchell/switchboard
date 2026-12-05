@@ -38,6 +38,7 @@ module Switchboard
       doctor_sessions(config)
       doctor_names(config)
       doctor_leftovers(config)
+      doctor_folder_projects(config)
       doctor_remote_links
       doctor_session_names(index)
       doctor_restarts
@@ -342,6 +343,33 @@ module Switchboard
       strays.each do |dir|
         puts row(false, "#{dir}: a folder no workspace owns (git doesn't list it, so it has no name) — #{running.call(dir)}if nothing in it is needed, " \
                         "run `rm -rf #{Shellwords.escape(dir)}`")
+      end
+    rescue StandardError
+      nil
+    end
+
+    # Folder projects (no git): the filesystem is their only record, so a lost marker is
+    # named here. Nothing in one is ever offered for `rm -rf`: a subfolder without its
+    # session marker may be a session whose agent cleaned it away.
+    def doctor_folder_projects(config)
+      folders = config.projects.select { |p| WorkspaceList.folder?(p["path"].to_s, p["kind"]) }
+      return if folders.empty?
+
+      folders.each do |p|
+        if !Dir.exist?(p["path"])
+          puts row(false, "folder project #{p['name']}: its folder #{p['path']} is missing — restore it, or `switchboard remove #{Shellwords.escape(p['name'])}`")
+        elsif !FolderMarkers.project?(p["path"])
+          marker = File.join(p["path"], FolderMarkers::PROJECT_MARKER)
+          puts row(false, "folder project #{p['name']}: its marker #{marker} is missing, so its sessions can't be listed — " \
+                          "restore it: `printf '{\"v\":1}\n' > #{Shellwords.escape(marker)}`")
+        else
+          sessions = WorkspaceList.trees(p["path"], kind: "folder").size
+          puts row(true, "folder project #{p['name']}: #{sessions} session(s)")
+        end
+      end
+      Leftovers.unmarked_folders(config).each do |dir|
+        puts row(false, "#{Deletion.escape(dir)}: a folder in a folder project with no session marker (a session that lost it, " \
+                        "or a folder put there) — look at what's in it; it isn't a workspace until it's marked")
       end
     rescue StandardError
       nil

@@ -25,10 +25,11 @@ module Switchboard
       when "add"               then add_project(argv[1], argv[2], argv[3])
       when "remove", "rm"      then remove_project(argv[1])
       when "clone"             then clone_project(argv[1], argv[2])
-      when "create"            then exit(64) if folder_flag?(argv) || create_project(argv[1]) == :usage
+      when "create"            then exit(64) if create_project(argv.drop(1)) == :usage
       when "refresh"           then refresh(*refresh_args(argv))
       when "reap-worktree"     then reap_worktree(argv[1], argv[2], argv[3], force_branch: argv[4] == "--force-branch",
-                                                  branches: WorkspaceBranches.from_args(argv))
+                                                  branches: WorkspaceBranches.from_args(argv),
+                                                  folder: argv.include?(Workspaces::FOLDER_REAP), files_approved: argv.include?(Workspaces::FILES_APPROVED))
       when "new"               then exit(1) unless new_workspace(argv.drop(1))
       when "projects"          then exit(1) unless list_projects(argv.drop(1))
       when "create-workspace"  then create_workspace(argv[1])
@@ -129,6 +130,8 @@ module Switchboard
     def refresh(name = nil, poke_pane = nil)
       projects = name ? config.projects.select { |p| p["name"] == name } : config.projects
       projects.each do |p|
+        next if WorkspaceList.folder?(p["path"], p["kind"]) # no git, no PRs
+
         Pr.refresh(p["name"], p["path"], branch_limit: config.max_branch_history) if Dir.exist?(p["path"])
       end
       poke_after(poke_pane)
@@ -141,11 +144,26 @@ module Switchboard
     # controlling terminal, the only thing that survives the pane-teardown SIGHUP when
     # the caller kills its own session (deleting the workspace you're in). Then the
     # removal core clears the marker and repaints every pane from git truth.
-    def reap_worktree(repo, path, branch, force_branch: false, branches: nil)
+    def reap_worktree(repo, path, branch, force_branch: false, branches: nil, folder: false, files_approved: false)
       return unless repo && path
 
       Process.daemon(true, true) # new session, no ctty; keep the already-/dev/null'd stdio
+      return reap_folder!(repo, path, files_approved: files_approved) if folder
+
       reap_worktree!(repo, path, branch, force_branch: force_branch, branches: branches)
+    end
+
+    # A folder session's reap. One that stays (files appeared, a linked checkout) comes back
+    # to the tree, and tmux says why: its session is already closed.
+    def reap_folder!(repo, path, files_approved: false)
+      name = Worktree.new(project: "", path: path).display_name # before the delete forgets it
+      why = Workspaces.remove_folder!(repo, path, files_approved: files_approved)
+      PendingDelete.clear(path)
+      Tmux.broadcast_warm
+      Tmux.notify_everyone("switchboard: kept #{name} (#{why}); its session is closed", display_time: Tmux.display_time) if why
+    rescue StandardError
+      PendingDelete.clear(path)
+      nil
     end
 
     # Background update check (#47; a visible sidebar spawns it when the cache is
@@ -376,7 +394,6 @@ module Switchboard
         nil
       end
       return warn("no free workspace name — try again") if rec == :no_name
-      return warn("#{project}: #{Creator::FOLDER_PROJECT}") if rec == :folder_project
       return warn("couldn't record the dispatch") unless rec.is_a?(Hash)
       return warn(Creator::SPAWN_FAILED) unless Creator.spawn_worker(rec["id"])
 
@@ -391,6 +408,10 @@ module Switchboard
       if target == "."
         return here if here
 
+        kind, folder = Model.resolve(config, Dir.pwd)
+        if kind == :inside # a folder project's own folder is no workspace, so `.` can't say which
+          return warn(%(#{folder['name']} is a folder project: name it — switchboard new #{Shellwords.escape(folder['name'])} "<task>"))
+        end
         return warn("not inside a registered project — name one: #{names.join(', ')}")
       end
       return target if names.include?(target)
@@ -432,7 +453,8 @@ module Switchboard
       path_w = paths.map(&:length).max
       projects.each_with_index do |p, i|
         mark = p["name"] == here ? "*" : " "
-        puts "#{mark} #{p['name'].ljust(name_w)}  #{paths[i].ljust(path_w)}   (base #{p['base_ref']})"
+        tail = p["kind"] == "folder" ? "(folder)" : "(base #{p['base_ref']})"
+        puts "#{mark} #{p['name'].ljust(name_w)}  #{paths[i].ljust(path_w)}   #{tail}"
       end
       true
     end
@@ -637,8 +659,10 @@ module Switchboard
       Installer.apply_keybindings(announce: true)
     end
 
+    # One argument re-adds a folder project's folder (named after it), as `remove` left it.
     def add_project(name, path, base = nil)
-      return warn("usage: switchboard add <name> <path> [base-ref]") if name.nil? || path.nil?
+      name, path = nil, name if path.nil? && name && FolderMarkers.project?(File.expand_path(name))
+      return warn("usage: switchboard add <name> <path> [base-ref]") if path.nil?
 
       entry, err = Registrar.register(config, path, name: name, base: base)
       return warn(err) if err
@@ -673,22 +697,18 @@ module Switchboard
     # Create a brand-new empty repo under `projects_root` and register it — the
     # CLI twin of the sidebar's add → [n] new. The repo is born with an empty
     # initial commit so `n` (a worktree) works right away.
-    # `create --folder` (either position) is a newer release's folder project. This one must
-    # refuse it outright: reading `--folder` as a name, or ignoring it, would register a git
-    # project instead.
-    def folder_flag?(argv)
-      return false unless argv.drop(1).include?("--folder")
-
-      warn "[unsupported] `switchboard create --folder` needs a newer switchboard; run `switchboard upgrade`"
-      true
-    end
-
-    def create_project(name)
-      return warn("usage: switchboard create <name>") if name.nil?
-      if name.start_with?("-") # an option this release doesn't know, not a name
-        warn "usage: switchboard create <name>  (a name can't start with -)"
+    # `create --folder <name>` (the flag either side of the name) makes a folder project: no
+    # git, its sessions are its subfolders.
+    def create_project(args)
+      args = args.dup
+      folder = args.delete("--folder")
+      name = args.first
+      if name.nil? || args.size > 1 || name.start_with?("-") # an option this release doesn't know, not a name
+        warn "usage: switchboard create [--folder] <name>  (a name can't start with -)"
         return :usage
       end
+
+      return create_folder_project(name) if folder
 
       entry, err = Registrar.create(config, name)
       return warn(err) if err
@@ -696,10 +716,18 @@ module Switchboard
       puts "created + added #{entry['name']} -> #{entry['path']}"
     end
 
+    def create_folder_project(name)
+      entry, err = Registrar.create_folder(config, name)
+      return warn(err) if err
+
+      puts "created folder project #{entry['name']} -> #{entry['path']}"
+      puts Registrar.trust_hint(Config.new, entry["name"], entry["path"])
+    end
+
     # Wire agent-state hooks into a single worktree's local agent settings
     # (scoped, never global). Defaults to the worktree you're standing in.
     def enable_hooks(path = nil)
-      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree (pass a path)")
+      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree or a folder session (pass a path)")
 
       AgentHooks.enable(worktree) # claude, per-worktree
       # current?, not enabled?: an older release's hooks would still read as enabled after a
@@ -733,7 +761,7 @@ module Switchboard
     # The per-worktree opt-out: every new worktree gets the hooks, so this is how one goes
     # without. False (exit 1) when they're still there, since disable swallows a failed write.
     def disable_hooks(path = nil)
-      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree (pass a path)")
+      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree or a folder session (pass a path)")
 
       AgentHooks.disable(worktree) # claude, per-worktree
       # disable leaves a file it can't parse or read untouched, and enabled? reads that as off:
@@ -949,10 +977,11 @@ module Switchboard
           switchboard upgrade      update to the newest release (Homebrew, or a fast-forward pull in a clone) and re-wire tmux + hooks
           switchboard init         create an empty config (no projects yet)
           switchboard config       edit config.yml in $EDITOR (per-project settings)
-          switchboard add N P [B]  register an existing repo (name, path, base ref)
+          switchboard add N P [B]  register an existing repo (name, path, base ref); `add P` re-adds a folder project
           switchboard remove N     unregister a project (its repo on disk stays; alias: rm)
           switchboard clone U [N]  clone a repo under projects_root, then register
           switchboard create N     create a brand-new empty repo under projects_root, then register
+          switchboard create --folder N  a folder project: no git, each session its own subfolder (docs/howto-folder-projects.md)
           switchboard new P [TASK|-]  dispatch a new workspace in project P (`.` = this one) with an agent on TASK (- reads it from stdin), like `n`
           switchboard projects     list registered projects (* = the one you're in; --names for names only)
           switchboard refresh      re-fetch PR badges from gh (normally automatic)
@@ -977,7 +1006,7 @@ module Switchboard
           ↑↓ ^N/^P move (projects, workspaces, and a workspace's branches)
           /        search — highlight matches by name (n/N step, ↵ then ↵ open, esc end)
           ↵        switch to the workspace's tmux session (or collapse a project)
-          a        add a project (register a local repo, clone a URL, or create a new one)
+          a        add a project (register a local repo, clone a URL, create a new one, or a folder project)
           n        create a new worktree in the highlighted project
           o        open the highlighted PR in the browser (gh pr view --web)
           R        refresh PR badges now (catch a PR merged/closed on GitHub)

@@ -6,6 +6,10 @@ module Switchboard
   module Workspaces
     module_function
 
+    # The folder reap's flags on `reap-worktree` (argv is a contract between a sidebar and its own binary).
+    FOLDER_REAP = "--folder"
+    FILES_APPROVED = "--files-approved"
+
     # Tear down every sb/ session. Returns the sessions it killed. Cancels first: an in-flight
     # build must not open a session after the kill.
     def quit_all
@@ -44,6 +48,56 @@ module Switchboard
       Git.delete_branch(repo, branch, force: force_branch) unless branches
       DeleteReceipt.delete(real) if out.failed.empty?
       report_kept(out.kept)
+    end
+
+    # A folder session, for the sidebar's `d`, in the order `switchboard delete` keeps:
+    # claim the receipt (none, no delete), wait for the session the sidebar just killed to
+    # close, check what's in the folder, then remove it. Without `files_approved` only
+    # switchboard's own files go (WorkspaceList.remove_own), so a file written after the
+    # confirm keeps the folder. A git checkout in it linked to a folder outside always
+    # keeps it. Returns nil when it's gone, else why it stayed (the caller says so).
+    def remove_folder!(repo, path, files_approved: false)
+      real = Paths.real_or_self(path)
+      receipt = receipt_fields(repo, path, real, nil).merge("kind" => "folder", "phase" => "claimed")
+      return "couldn't write the delete receipt" unless DeleteReceipt.write(receipt)
+
+      wait_closed(real)
+      why = remove_folder_files(repo, path, files_approved)
+      if why
+        DeleteReceipt.delete(real)
+        return why
+      end
+
+      out = Deletion.forget(receipt.merge("phase" => "removed"))
+      DeleteReceipt.delete(real) if out.failed.empty?
+      nil
+    end
+
+    def remove_folder_files(repo, path, files_approved)
+      return nil unless Dir.exist?(path)
+      return "it's no longer a folder in its project" unless Paths.real_or_nil(File.dirname(path)) == Paths.real_or_nil(repo) && FolderMarkers.real_dir?(path)
+
+      if files_approved
+        linked = Deletion.linked_worktrees(path, WorkspaceList.scan(path))
+        return linked.what if linked
+
+        FileUtils.rm_rf(path, secure: true)
+      elsif !WorkspaceList.remove_own(path)
+        return "files appeared in it after the confirm"
+      end
+      File.exist?(path) ? "couldn't remove all of it" : nil
+    end
+
+    # The sidebar kills the session after starting this (it may be the sidebar's own): give
+    # its processes a moment to go before the folder is checked.
+    def wait_closed(real, timeout: Deletion::POST_CLOSE_WAIT)
+      deadline = Time.now + timeout
+      loop do
+        live = Tmux.sessions_strict
+        break if live.nil? || live.none? { |s| s[:path] && Paths.real_or_nil(s[:path]) == real } || Time.now >= deadline
+
+        sleep 0.1
+      end
     end
 
     def reaper_receipt(repo, path, real, branches)

@@ -134,12 +134,14 @@ module Switchboard
       ctx = context(config, Time.now)
       return [] unless ctx.listed
 
-      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || FolderMarkers.receipt?(r) }.select { |r| ctx.listed.include?(r["real"]) }
+      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) }.select { |r| ctx.listed.include?(r["real"]) }
     end
 
     # The folders of dead deletes git no longer lists but that still hold files: prune can't
     # finish those receipts until the files go. Doctor advises rm -rf for these, so each must
     # be provably not a checkout: its own repo (registered or not) decides, as resume does.
+    # Never a folder session's: what's left there is someone's to look at (doctor's
+    # unmarked_folders names it).
     def files_left(config)
       ctx = context(config, Time.now)
       return [] unless ctx.listed
@@ -188,6 +190,22 @@ module Switchboard
       end
     end
 
+    # The subfolders of folder projects that carry no session marker (never dot-folders or
+    # links): a session whose marker was lost (an agent's `git clean`), or a folder someone
+    # put there. Never strays to remove: doctor names them, prune keeps their state.
+    def unmarked_folders(config)
+      config.projects.flat_map do |p|
+        next [] unless p["path"] && WorkspaceList.folder?(p["path"], p["kind"]) && Dir.exist?(p["path"])
+
+        Dir.children(p["path"]).sort.filter_map do |leaf|
+          dir = File.join(p["path"], leaf)
+          dir if !leaf.start_with?(".") && FolderMarkers.real_dir?(dir) && !FolderMarkers.session?(dir)
+        end
+      rescue SystemCallError
+        []
+      end
+    end
+
     # "attention 1, agents 2", for doctor and prune.
     def breakdown(counts) = counts.map { |row, n| "#{row.to_s.tr('_', ' ')} #{n}" }.join(", ")
 
@@ -195,14 +213,11 @@ module Switchboard
       root = Paths.real_or_self(config.worktree_root)
       listed = Set.new
       projects = []
-      folders = [] # folder projects (no git): still registered, but never scanned here
+      folders = [] # folder projects: their sessions are listed, but their folders are no roots
       config.projects.each do |p|
         projects << p["name"]
-        if FolderMarkers.project?(p["path"])
-          folders << p["name"]
-          next
-        end
-        trees = WorkspaceList.trees(p["path"], strict: true) if p["path"] && Dir.exist?(p["path"])
+        folders << p["name"] if WorkspaceList.folder?(p["path"].to_s, p["kind"])
+        trees = WorkspaceList.trees(p["path"], strict: true, kind: p["kind"]) if p["path"] && Dir.exist?(p["path"])
         listed = nil if trees.nil?
         listed&.merge(trees.map { |w| Paths.real_or_self(w[:path]) })
       end
@@ -231,7 +246,7 @@ module Switchboard
       when :restart_request then markers(row, dir) { nil }
       when :creation then creation_items(ctx)
       when :delete_receipt
-        DeleteReceipt.all.reject { |r| FolderMarkers.receipt?(r) }.map do |r|
+        DeleteReceipt.all.map do |r|
           Item.new(row: row, file: DeleteReceipt.file(r["real"]), path: r["real"], rec: r, mtime: File.mtime(DeleteReceipt.file(r["real"])))
         rescue StandardError
           nil
