@@ -1,0 +1,539 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+
+module Switchboard
+  # restart-stale: discovery (which sessions are behind, against which launcher), the typing
+  # rule (PaneKeys' gates plus the highlighted autocomplete row), the worker's ordering and
+  # Outcomes, and the CLI's exit contract. No real Claude or tmux: a FakePane stands in for
+  # the pane and its sessions file, and the autocomplete row is pinned by a real capture.
+  class RestartTest < SandboxTest
+    FIXTURES = File.expand_path("fixtures/restart", __dir__)
+    OLD = Gem::Version.new("2.1.335")
+    NEW = Gem::Version.new("2.1.337")
+
+    def setup
+      super
+      ENV["SWITCHBOARD_RESTART_CONFIRM"] = "0"
+    end
+
+    def teardown
+      ENV.delete("SWITCHBOARD_RESTART_CONFIRM")
+      ENV.delete("SWITCHBOARD_RESTART_CEILING")
+      super
+    end
+
+    # One Claude pane and its sessions file. Typing a `/` command opens the autocomplete
+    # above the box with `highlight` on its first row; Enter on `/restart` re-execs it
+    # (`restarts`: the version moves) unless `restarts` is false.
+    class FakePane
+      attr_accessor :box, :status, :focused, :version, :bridge, :highlight, :restarts, :alive, :keys
+
+      def initialize(pid: 4242)
+        @pid = pid
+        @box = ""
+        @status = "idle"
+        @focused = false
+        @version = "2.1.335"
+        @bridge = nil
+        @highlight = nil
+        @restarts = true
+        @alive = true
+        @keys = []
+      end
+
+      def screen
+        rule = "\e[38;2;136;136;136m#{'─' * 60}"
+        line = @box.empty? ? "\e[39m❯ \e[2mTry \"refactor <filepath>\"\e[0m" : "\e[39m❯ #{@box}"
+        menu = if @box.start_with?("/")
+                 top = @highlight || @box
+                 "  ❯ #{top}          Restart on 2.1.337 and keep this session\n    /deep-research   research\n"
+               else
+                 "\n"
+               end
+        "older output\n#{menu}#{rule}\n#{line}\n#{rule}\n  ⏵⏵ auto mode on\n"
+      end
+
+      def type(text)
+        @keys << [:literal, text]
+        @box += text
+        true
+      end
+
+      def press(*keys)
+        @keys << keys
+        keys.each do |k|
+          case k
+          when "BSpace" then @box = @box[0...-1]
+          when "Enter"
+            @version = "2.1.337" if @box == "/restart" && (@highlight.nil? || @highlight == "/restart") && @restarts
+            @box = ""
+          end
+        end
+        true
+      end
+
+      def entered? = @keys.any? { |k| k == ["Enter"] }
+
+      def record
+        { pid: @pid, proc_start: "start", status: @status, version: @version, bridge_id: @bridge, kind: "interactive" }
+      end
+    end
+
+    def entry(pid: 4242, label: "app/one")
+      Restart::Entry.new(pid: pid, proc_start: "start", real: path("worktrees", "app", label.split("/").last),
+                         label: label, running: OLD, target: NEW, pane: "%1", rc: false)
+    end
+
+    def with_pane(fake, &blk)
+      stubs = [
+        [Restart::Claude, :current, ->(_) { fake.alive ? fake.record : nil }],
+        [PaneKeys, :current, ->(_) { fake.alive ? fake.record : nil }],
+        [Restart::Claude, :tty_of, ->(_) { "ttys001\n" }],
+        [Restart::Claude, :foreground?, ->(*) { fake.alive }],
+        [ProcessIdentity, :same?, ->(*) { fake.alive }],
+        [ProcessIdentity, :identity, ->(*) { fake.alive ? :same : :different }],
+        [Tmux, :panes_by_tty, lambda {
+          { "ttys001" => { pane: "%1", focused: fake.focused, recent_input: false, last_input: 0, sessions: ["$0"],
+                           in_mode: false, synchronized: false, width: 120 } }
+        }],
+        [Tmux, :capture_pane, ->(_) { fake.screen }],
+        [Tmux, :notify_everyone, ->(*, **) {}],
+        [Tmux, :send_literal, ->(_, text) { fake.type(text) }],
+        [Tmux, :send_keys, ->(_, *keys) { fake.press(*keys) }],
+        [Restart, :pause, ->(_) {}]
+      ]
+      stubs.reverse.reduce(blk) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
+    end
+
+    # --- the highlighted autocomplete row ---
+
+    # Value: protects=Enter only runs our command; fails_when=the row reader misses the real
+    # layout (Enter would never go) or reads a non-highlighted row; why_new=new gate;
+    # seam=a real 2.1.336 capture; no_claim=other Claude versions
+    def test_the_highlighted_row_reads_a_real_capture
+      screen = File.read(File.join(FIXTURES, "box_restart_autocomplete.txt"))
+      assert_equal "/restart", Restart::Claude.highlighted(screen)
+      assert_equal [:text, "/restart"], PaneKeys::Box.parse(screen), "the box still reads with the menu open"
+    end
+
+    def test_no_highlighted_row_or_two_of_them_is_no_answer
+      fake = FakePane.new
+      assert_nil Restart::Claude.highlighted(fake.screen), "no menu"
+      fake.box = "/restart"
+      two = fake.screen.sub("    /deep-research", "  ❯ /deep-research")
+      assert_nil Restart::Claude.highlighted(two)
+    end
+
+    # --- one session ---
+
+    def test_an_idle_session_gets_restart_and_confirms_by_its_version
+      fake = FakePane.new
+      sent = false
+      result = with_pane(fake) { Restart::Claude.restart(entry, on_send: -> { sent = true }) }
+      assert_equal :confirmed, result
+      assert_equal [[:literal, "/restart"], ["Enter"]], fake.keys
+      assert sent, "the attempt is counted before Enter"
+    end
+
+    # Value: protects=Enter never runs a different command; fails_when=a competing prefix
+    # command ranks first and Enter runs it; why_new=the plan's autocomplete gate;
+    # seam=FakePane's menu; no_claim=Claude's ranking
+    def test_another_highlighted_command_backs_out_without_enter
+      fake = FakePane.new
+      fake.highlight = "/restart-foo"
+      result = with_pane(fake) { Restart::Claude.restart(entry) }
+      assert_equal :waiting, result
+      refute fake.entered?
+      assert_equal "", fake.box, "our text came back out"
+    end
+
+    def test_busy_shell_or_a_dialog_types_nothing
+      %w[busy shell waiting].each do |status|
+        fake = FakePane.new
+        fake.status = status
+        assert_equal :waiting, with_pane(fake) { Restart::Claude.restart(entry) }, status
+        assert_empty fake.keys, status
+      end
+    end
+
+    def test_remote_control_on_or_someone_at_the_pane_types_nothing
+      fake = FakePane.new
+      fake.bridge = "bridge-1"
+      assert_equal :rc, with_pane(fake) { Restart::Claude.restart(entry) }
+      fake = FakePane.new
+      fake.focused = true
+      assert_equal :held, with_pane(fake) { Restart::Claude.restart(entry) }
+      assert_empty fake.keys
+    end
+
+    def test_a_draft_in_the_box_is_never_touched
+      fake = FakePane.new
+      fake.box = "half a thought"
+      assert_equal :waiting, with_pane(fake) { Restart::Claude.restart(entry) }
+      assert_empty fake.keys
+    end
+
+    def test_a_version_that_never_moves_is_unconfirmed_and_one_that_already_moved_is_done
+      fake = FakePane.new
+      fake.restarts = false
+      assert_equal :unconfirmed, with_pane(fake) { Restart::Claude.restart(entry) }
+      fake = FakePane.new
+      fake.version = "2.1.337"
+      assert_equal :confirmed, with_pane(fake) { Restart::Claude.restart(entry) }
+      assert_empty fake.keys, "restarted by hand meanwhile: no keys"
+    end
+
+    def test_a_session_that_exits_after_enter_is_lost
+      fake = FakePane.new
+      fake.restarts = false
+      with_pane(fake) do
+        stub_method(Tmux, :send_keys, lambda { |_, *keys|
+          fake.press(*keys)
+          fake.alive = false if keys == ["Enter"]
+          true
+        }) { assert_equal :lost, Restart::Claude.restart(entry) }
+      end
+    end
+
+    # --- discovery ---
+
+    def workspace(name)
+      dir = path("worktrees", "app", name)
+      FileUtils.mkdir_p(dir)
+      real = File.realpath(dir)
+      [real, Worktree.new(project: "app", path: real, primary: false)]
+    end
+
+    def with_sessions(records, cwds:, ttys:, binary: "/bin/claude", target: NEW, panes: :default, tmux_elsewhere: false, &blk)
+      panes = ttys.values.uniq.to_h { |t| [t, { pane: "%#{t[-1]}" }] } if panes == :default
+      stubs = [
+        [ClaudeSessions, :records, -> { records }],
+        [ProcessIdentity, :alive?, ->(_) { true }],
+        [ProcessIdentity, :same?, ->(*) { true }],
+        [Tmux, :panes_by_tty, -> { panes }],
+        [Agents, :cwds_of, ->(_) { cwds }],
+        [PaneKeys, :tty_of, ->(pid) { ttys[pid] }],
+        [Restart, :binary_of, ->(*) { binary }],
+        [Restart, :installed, ->(_) { target }],
+        [Restart, :under_tmux?, ->(_) { tmux_elsewhere }]
+      ]
+      stubs.reverse.reduce(blk) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
+    end
+
+    def rec(pid, cwd, version: "2.1.335", kind: "interactive", bridge: nil)
+      { pid: pid, proc_start: "s#{pid}", cwd: cwd, version: version, kind: kind, bridge_id: bridge, status: "idle" }
+    end
+
+    # Value: protects=the plan restarts exactly the behind, reachable, in-scope sessions;
+    # fails_when=a background session, a current one, one outside workspaces or one with RC
+    # is typed into, or a skip goes unreported; why_new=new op; seam=stubbed sessions/tmux/lsof;
+    # no_claim=the real launcher probe (below)
+    def test_the_plan_sorts_every_session
+      one, w1 = workspace("one")
+      two, w2 = workspace("two")
+      outside = path("elsewhere")
+      FileUtils.mkdir_p(outside)
+      records = [rec(1, one), rec(2, two, version: "2.1.337"), rec(3, one, kind: "bg"), rec(4, two, bridge: "b"),
+                 rec(5, outside), rec(6, one, version: "garbage"), rec(7, two)]
+      cwds = { 1 => one, 2 => two, 3 => one, 4 => two, 5 => outside, 6 => one, 7 => two }
+      ttys = { 1 => "ttys001", 2 => "ttys002", 4 => "ttys004", 5 => "ttys005", 6 => "ttys006", 7 => "ttys009" }
+      panes = { "ttys001" => { pane: "%1" }, "ttys004" => { pane: "%4" }, "ttys005" => { pane: "%5" } }
+      plan = with_sessions(records, cwds: cwds, ttys: ttys, panes: panes) { Restart.plan({ one => w1, two => w2 }) }
+      assert_equal [1], plan.owed.map(&:pid)
+      assert_equal [4], plan.rc.map(&:pid)
+      assert_equal 1, plan.current
+      assert_equal 1, plan.outside
+      assert_equal({ 6 => :skipped_unknown_version, 7 => :skipped_not_in_tmux }, plan.skipped.to_h { |e| [e.pid, e.reason] })
+      assert_equal "app/one", plan.owed.first.label
+
+      all = with_sessions(records, cwds: cwds, ttys: ttys, panes: panes) { Restart.plan({ one => w1, two => w2 }, all: true) }
+      assert_includes all.owed.map(&:pid), 5, "--all adds sessions outside workspaces"
+    end
+
+    def test_the_kernel_cwd_places_a_session_and_an_unplaced_one_is_unknown
+      one, w1 = workspace("one")
+      two, w2 = workspace("two")
+      ws = { one => w1, two => w2 }
+      moved = with_sessions([rec(1, one)], cwds: { 1 => two }, ttys: { 1 => "ttys001" }) { Restart.plan(ws) }
+      assert_equal "app/two", moved.owed.first.label, "the recorded cwd is only a startup stamp"
+      unplaced = with_sessions([rec(1, one)], cwds: {}, ttys: { 1 => "ttys001" }) { Restart.plan(ws) }
+      assert_equal [:skipped_unknown_cwd], unplaced.skipped.map(&:reason), "unknown is never nothing stale"
+    end
+
+def test_a_session_in_another_servers_pane_is_that_servers_business
+  one, w1 = workspace("one")
+  plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: { 1 => "ttys001" }, panes: {}, tmux_elsewhere: true) do
+    Restart.plan({ one => w1 })
+  end
+  assert_empty plan.skipped, "never [skipped-not-in-tmux] for a pane on another server"
+  assert_empty plan.stale
+end
+
+    def test_no_launcher_and_an_unreadable_pane_list
+      one, w1 = workspace("one")
+      plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: { 1 => "ttys001" }, binary: nil) { Restart.plan({ one => w1 }) }
+      assert_equal [:skipped_no_binary], plan.skipped.map(&:reason)
+      plan = with_sessions([rec(1, one)], cwds: { 1 => one }, ttys: {}, panes: nil) { Restart.plan({ one => w1 }) }
+      assert_equal :tmux_unreadable, plan.error
+    end
+
+    # Value: protects=only an owner-trusted launcher outside every workspace is ever run;
+    # fails_when=a repo's own `claude` wrapper or a writable file is executed; why_new=the
+    # probe runs a program; seam=a tmp "install" dir passed as known; no_claim=real installs
+    def test_only_a_trusted_launcher_is_probed
+      install = path("install", "bin")
+      FileUtils.mkdir_p(install)
+      good = File.join(install, "claude")
+      File.write(good, "#!/bin/sh\necho '2.1.337 (Claude Code)'\n")
+      File.chmod(0o755, good)
+      known = [File.realpath(path("install")), path("install")]
+      assert Restart.trusted?(good, [], known: known)
+      assert_equal NEW, Restart.installed(good)
+      refute Restart.trusted?(good, [File.realpath(path("install"))], known: known), "inside a workspace"
+      File.chmod(0o775, good)
+      refute Restart.trusted?(good, [], known: known), "group-writable"
+      File.chmod(0o755, good)
+      refute Restart.trusted?(good, [], known: [path("other")]), "not a known install location"
+    end
+
+    def test_a_launcher_that_hangs_is_cut_off
+      slow = path("slow")
+      File.write(slow, "#!/bin/sh\nsleep 5\n")
+      File.chmod(0o755, slow)
+      t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_nil Restart.capture([slow, "--version"], timeout: 0.3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t, :<, 3
+    end
+
+    def test_the_launcher_is_the_claude_word_never_its_symlink_target
+      install = path("bin")
+      FileUtils.mkdir_p(install)
+      target = path("versions", "2.1.335")
+      FileUtils.mkdir_p(File.dirname(target))
+      File.write(target, "#!/bin/sh\n")
+      File.chmod(0o755, target)
+      File.symlink(target, File.join(install, "claude"))
+      stub_method(IO, :popen, ->(*, **) { "node #{File.join(install, 'claude')} --resume x\n" }) do
+        stub_method(Restart, :trusted?, ->(p, *) { p == File.join(install, "claude") }) do
+          assert_equal File.join(install, "claude"), Restart.binary_of(1)
+        end
+      end
+    end
+
+    # --- Outcomes ---
+
+    def test_an_outcome_holds_until_the_session_catches_up_or_goes
+      e = entry
+      Restart::Outcome.record(e, :restart_unconfirmed)
+      row = Restart::Outcome.all.first
+      assert_match(/\A\[restart-unconfirmed\] app\/one \(pane %1\): on 2\.1\.335, target 2\.1\.337 — /, Restart::Outcome.line(row))
+      stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
+        stub_method(PaneKeys, :current, ->(_) { { version: "2.1.335" } }) { assert Restart::Outcome.holds?(row) }
+        stub_method(PaneKeys, :current, ->(_) { { version: "2.1.337" } }) { refute Restart::Outcome.holds?(row) }
+        stub_method(PaneKeys, :current, ->(_) {}) { assert Restart::Outcome.holds?(row), "unreadable keeps it" }
+      end
+      stub_method(ProcessIdentity, :identity, ->(*) { :unknown }) { assert Restart::Outcome.holds?(row), "ps failing keeps it" }
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) { refute Restart::Outcome.holds?(row) }
+    end
+
+    def test_a_lost_session_is_reported_for_a_day_with_its_resume_command
+      e = entry
+      e.session_id = "abc-123"
+      Restart::Outcome.record(e, :lost_after_restart)
+      row = Restart::Outcome.all.first
+      assert_includes Restart::Outcome.line(row), "claude --resume abc-123"
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) do
+        assert Restart::Outcome.holds?(row)
+        refute Restart::Outcome.holds?(row, Time.now + Restart::Outcome::LOST_FOR)
+      end
+    end
+
+    def test_a_skip_is_written_once_and_never_in_the_sandbox
+      e = entry
+      Restart::Outcome.record(e, :skipped_no_binary)
+      file = Dir.glob(File.join(Restart::Outcome.dir, "*")).first
+      File.utime(Time.now - 600, Time.now - 600, file)
+      Restart::Outcome.record(e, :skipped_no_binary)
+      assert_operator File.mtime(file), :<, Time.now - 300, "the same skip again rewrites nothing"
+      FileUtils.rm_f(file)
+      ENV["SWITCHBOARD_SANDBOX"] = "1"
+      Restart::Outcome.record(e, :skipped_no_binary)
+      assert_empty Restart::Outcome.all
+    ensure
+      ENV.delete("SWITCHBOARD_SANDBOX")
+    end
+
+    # --- the worker ---
+
+    def plan_of(*entries)
+      Restart::Plan.new(stale: entries, skipped: [], current: 0, outside: 0, targets: [NEW])
+    end
+
+    def run_worker(plan, results, initiator: nil, clock: nil)
+      visited = []
+      Restart::Requests.write("sock", all: false, initiator: initiator) if initiator
+      t = 0.0
+      clock ||= -> { t += 1 }
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, ->(*, **) { plan.call }) do
+          stub_method(Restart::Claude, :restart, lambda { |e, on_send: nil|
+            r = results.call(e, visited)
+            on_send&.call if %i[confirmed unconfirmed lost].include?(r)
+            visited << e.pid
+            r
+          }) do
+            return [Restart::Worker.run("sock", workspaces: -> { {} }, clock: clock, sleeper: ->(_) {}), visited]
+          end
+        end
+      end
+    end
+
+    # Value: protects=a bad update can't sweep the fleet; fails_when=a second session is
+    # typed into before the first restart confirms, or after it fails; why_new=the canary
+    # rule; seam=stubbed plan and typing; no_claim=what makes a restart fail
+    def test_a_canary_that_never_confirms_stops_the_run
+      a = entry(pid: 1, label: "app/a")
+      b = entry(pid: 2, label: "app/b")
+      result, visited = run_worker(-> { plan_of(a, b) }, ->(*) { :unconfirmed })
+      assert_equal :canary_failed, result
+      assert_equal [1, 1], visited, "one retry on the canary, nothing else touched"
+      assert_equal ["canary_failed"], Restart::Outcome.all.map { |o| o["kind"] }
+    end
+
+    def test_a_busy_session_yields_and_the_asker_goes_last
+      a = entry(pid: 1, label: "app/a")
+      b = entry(pid: 2, label: "app/b")
+      me = entry(pid: 3, label: "app/aa-monitor")
+      left = [a, b, me]
+      results = lambda do |e, visited|
+        next :waiting if e.pid == 1 && visited.count(1).zero? # busy on the first visit
+
+        left.delete(e)
+        :confirmed
+      end
+      result, visited = run_worker(-> { plan_of(*left) }, results, initiator: { pid: 3, proc_start: "start" })
+      assert_equal :done, result
+      assert_equal [1, 2, 1, 3], visited
+    end
+
+    def test_a_session_quiet_for_an_hour_gets_an_outcome
+      ENV["SWITCHBOARD_RESTART_CEILING"] = "3"
+      a = entry(pid: 1)
+      result, = run_worker(-> { plan_of(a) }, ->(*) { :held })
+      assert_equal :done, result
+      assert_equal ["start_ceiling"], Restart::Outcome.all.map { |o| o["kind"] }
+    end
+
+    def test_a_second_worker_on_the_same_server_leaves
+      lock = Restart::Worker.try_lock("sock")
+      assert_equal :busy, Restart::Worker.run("sock", workspaces: -> { {} })
+    ensure
+      lock&.close
+    end
+
+    def test_a_crash_logs_and_reports_every_session_owed
+      a = entry(pid: 1)
+      result, = run_worker(-> { plan_of(a) }, ->(*) { raise "boom" })
+      assert_equal :error, result
+      assert_includes File.read(Restart::Worker.error_log), "RuntimeError: boom"
+      assert_equal 0o600, File.stat(Restart::Worker.error_log).mode & 0o777
+      assert_equal ["worker_error"], Restart::Outcome.all.map { |o| o["kind"] }
+      refute File.exist?(Restart::Worker.state_file("sock")), "no live state left"
+    end
+
+    # Value: protects=a request is never lost between a worker's last look and its exit;
+    # fails_when=the closing re-check is skipped; why_new=the hand-off protocol; seam=a
+    # request written during the closing pass; no_claim=real process timing
+    def test_a_request_arriving_as_the_worker_closes_is_served
+      a = entry(pid: 1)
+      calls = 0
+      plan = lambda do
+        calls += 1
+        Restart::Requests.write("sock", all: false) if calls == 1 # lands while the first pass finds nothing
+        calls >= 2 && calls < 3 ? plan_of(a) : plan_of
+      end
+      result, visited = run_worker(plan, ->(*) { :confirmed })
+      assert_equal :done, result
+      assert_equal [1], visited
+    end
+
+    def test_hand_off_starts_joins_or_fails
+      req = Restart::Requests.write("sock", all: false)
+      spawned = 0
+      started = Restart::Worker.hand_off("sock", req, spawn: lambda {
+        spawned += 1
+        File.delete(req) # the new worker took it
+        true
+      })
+      assert_equal [:started], started
+      assert_equal 1, spawned
+
+      req = Restart::Requests.write("sock", all: false)
+      lock = Restart::Worker.try_lock("sock")
+      stub_method(Restart::Worker, :running, ->(_) { { "pid" => 1, "closing" => false } }) do
+        assert_equal [:joined], Restart::Worker.hand_off("sock", req, spawn: -> { flunk "no second worker" })
+      end
+      stub_method(Restart::Worker, :running, ->(_) { { "pid" => 1, "closing" => true } }) do
+        result = Restart::Worker.hand_off("sock", req, spawn: -> { flunk "locked" }, wait: 0.2, sleeper: ->(_) {})
+        assert_equal :failed, result.first, "a closing worker that never lets go"
+      end
+      lock.close
+      assert_equal :failed, Restart::Worker.hand_off("sock", req, spawn: -> { false }).first
+    end
+
+    # --- the CLI's contract ---
+
+    def cli(*args)
+      code = nil
+      out, err = capture_io { code = CLI.send(:restart_stale, args) }
+      [code, out, err]
+    end
+
+    def test_usage_errors_exit_2
+      [%w[--bogus], %w[--check], %w[--status -n], %w[--stop --all], %w[--status --stop]].each do |args|
+        assert_equal 2, cli(*args).first, args.join(" ")
+      end
+    end
+
+    def test_planning_failures_exit_3_and_name_their_token
+      stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(error: :tmux_unreadable) }) do
+        code, _, err = cli
+        assert_equal 3, code
+        assert_includes err, "[tmux-unreadable]"
+      end
+    end
+
+    def test_nothing_stale_exits_0_and_a_worker_that_wont_start_exits_4
+      none = plan_of
+      one = plan_of(entry)
+      stub_method(Restart, :plan, ->(*, **) { none }) do
+        code, out, = cli
+        assert_equal 0, code
+        assert_includes out, "nothing to restart (0 session(s) on 2.1.337)"
+      end
+      stub_method(Restart, :plan, ->(*, **) { one }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) {}) do
+          stub_method(CLI, :spawn_restart_worker, -> { false }) do
+            code, _, err = cli
+            assert_equal 4, code
+            assert_includes err, "[worker-failed]"
+          end
+          code, out, = cli("-n")
+          assert_equal 0, code
+          assert_includes out, "would restart 1 session(s)"
+        end
+      end
+    end
+
+    def test_status_check_exits_1_while_an_outcome_holds
+      Restart::Outcome.record(entry, :failed_send)
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        code, out, = cli("--status", "--check")
+        assert_equal 1, code
+        assert_includes out, "[failed-send]"
+      end
+      stub_method(Restart::Outcome, :holds?, ->(*) { false }) { assert_equal 0, cli("--status", "--check").first }
+    end
+  end
+end

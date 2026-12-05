@@ -60,13 +60,42 @@ module Switchboard
       real = realpath(path) or return
 
       KeyedMarkerStore.delete(state_dir, key(real))
+      KeyedMarkerStore.delete(owner_dir, key(real))
+    end
+
+    # Which Claude process declared the marker: its pid and procStart from its sessions
+    # file, or nothing when `on` didn't run under a Claude. A SessionStart from that same
+    # process (an in-place `/restart` keeps both) is no new process, so the marker survives
+    # it. Its own store, so the marker files and their readers are untouched.
+    def own(path, session)
+      real = realpath(path) or return
+      return KeyedMarkerStore.delete(owner_dir, key(real)) unless session && session[:pid] && !session[:proc_start].to_s.empty?
+
+      KeyedMarkerStore.write(owner_dir, key(real), [real, session[:pid], session[:proc_start]].join("\t"))
+    end
+
+    # Was the marker at `path` declared by this very process? Unknown on either side is no.
+    def owned_by?(path, session)
+      real = realpath(path) or return false
+      return false unless session && session[:pid]
+
+      content = File.read(File.join(owner_dir, key(real))).chomp
+      _, pid, start = content.split("\t", 3)
+      pid.to_i == session[:pid] && !start.to_s.empty? && start == session[:proc_start].to_s &&
+        ProcessIdentity.same?(session[:pid], start)
+    rescue StandardError
+      false
+    end
+
+    def owner_dir
+      KeyedMarkerStore.dir("SWITCHBOARD_MONITORING_OWNER_DIR", "monitoring-owner")
     end
 
     # Wipe every marker. Called on `quit`: tearing down all sb/ sessions kills every
     # agent at once, so their monitoring declarations are now stale. Per-file isolated
     # and fully rescued; a restarted agent re-declares if it's still monitoring.
     def clear_all
-      Dir.glob(File.join(state_dir, "*")).each do |file|
+      Dir.glob(File.join(state_dir, "*")).concat(Dir.glob(File.join(owner_dir, "*"))).each do |file|
         File.delete(file) if File.file?(file)
       rescue StandardError
         next

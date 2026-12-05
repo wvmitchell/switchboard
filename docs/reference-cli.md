@@ -541,6 +541,78 @@ surfaced something": the workspace bolds and plays a distinct **`alert`** sound,
 exception to the otherwise-silent routine ticks. It no-ops with a hint if the workspace
 isn't monitoring. See [agent presence](explanation-agent-presence.md#the-declared-alert--monitoring-notify).
 
+### `switchboard restart-stale [-n|--dry-run] [--all] | --status [--check] | --stop`
+
+Restart the Claude sessions that are still running an older version than the one
+installed. Claude installs updates in the background, but each running session keeps its
+old binary until someone types `/restart` in it. This command types it for you, in every
+session that is behind, once it's safe to.
+
+It prints what it found and hands the typing to a background worker, so it returns at
+once. The worker restarts one session first and waits for it to come back on the new
+version before touching the rest, and restarts the session you ran it from last. Each
+session gets `/restart` only between turns, with nobody at its pane and nothing typed in
+its prompt, the same rules the [session-name sync](explanation-session-name-sync.md)
+follows. A session that stays busy for an hour is left alone and reported.
+
+By default it looks only at sessions working in a switchboard workspace. `--all` adds
+every other Claude session in a pane on this tmux server.
+
+Sessions with **Remote Control** on are listed but not restarted yet: Claude refuses
+`/restart` while a session is connected, so for now each needs `/remote-control` →
+Disconnect, then `/restart`, then `/remote-control` by hand.
+
+```sh
+switchboard restart-stale -n        # the plan, nothing typed
+switchboard restart-stale           # restart in the background
+switchboard restart-stale --status  # what the worker is doing, and anything it couldn't do
+```
+
+Nothing behind:
+
+```
+restart-stale: nothing to restart (5 session(s) on 2.1.337)
+```
+
+One session behind:
+
+```
+  app/fix-login (pane %41): 2.1.335 → 2.1.337
+restart-stale: restarting 1 session(s) in the background [started]; follow with --status
+```
+
+`[joined]` in place of `[started]` means a worker was already running and took the
+request.
+
+| Case | Output | Exit |
+|------|--------|------|
+| Nothing to restart, or the request was handed to a worker | stdout, as above | 0 |
+| A flag it doesn't know, or one that doesn't combine | usage on stderr | 2 |
+| Claude's sessions folder can't be read | `[sessions-unreadable]` on stderr; nothing was planned | 3 |
+| tmux's panes can't be listed | `[tmux-unreadable]` on stderr; nothing was planned | 3 |
+| The worker didn't start | `[worker-failed]` and the cause on stderr | 4 |
+
+`--status` prints what the worker is waiting on for each session and when it will give up,
+then every session a run couldn't restart. `--status --check` exits 1 while any of those
+remain, for scripts. `--stop` asks the running worker to stop before its next key.
+
+What a run couldn't do shows in `--status` and in `doctor` as `agent restart:` lines, each
+with its code, the versions, and the fix. A line goes away by itself once that session is
+on the new version or has exited.
+
+| Code | Meaning |
+|------|---------|
+| `[skipped-not-in-tmux]` | The session is behind but not in a tmux pane switchboard can type into. |
+| `[skipped-no-binary]` | Its `claude` launcher isn't one switchboard trusts to ask for the installed version (an executable you own, in a known install location, outside every workspace). |
+| `[skipped-unknown-version]` | Claude's sessions file doesn't say which version the session runs. |
+| `[skipped-unknown-cwd]` | Which folder it runs in couldn't be read. |
+| `[restart-unconfirmed]` | `/restart` was sent twice, but the session's version never moved. |
+| `[failed-send]` | `/restart` couldn't be taken back out of the prompt after a gate closed; clear it. |
+| `[start-ceiling]` | No safe moment came within the hour. |
+| `[lost-after-restart]` | The session exited during its restart; the line names the `claude --resume` that reopens it, and stays for a day. |
+| `[canary-failed]` | The first restart didn't confirm, so the run stopped before touching any other session. |
+| `[worker-error]` | The worker stopped on an unexpected error; the line names the log. |
+
 ### `switchboard sound [done|waiting|alert|failed]`
 Play a state's configured sound, for trying audio out or auditioning sounds.
 Defaults to `done`. Uses the global sound config, blocks until it finishes, and
@@ -687,6 +759,7 @@ no-op outside the right tmux context.
 | `launch <dest>` | the line the worker types into the new pane | Run the setup script, then start the agent with the task. |
 | `reap-worktree <repo> <path> <branch> …` | the sidebar's `d` (spawned detached) | Remove a workspace's worktree and branches in the background, so the input loop never waits on it. |
 | `sync-session-name <dest> <name>` | a rename (spawned detached) | Type `/rename <name>` into the workspace's live Claude sessions when it's safe. |
+| `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe, one tmux server at a time. |
 | `rename-nudge [--stop]` | the Claude `SessionStart` and `Stop` hooks, and Codex's | Print the agent's naming and dispatch instructions; on `--stop`, report the turn's state too. |
 | `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. |
 

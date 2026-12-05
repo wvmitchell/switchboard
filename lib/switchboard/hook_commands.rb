@@ -66,7 +66,12 @@ module Switchboard
       end
 
       source = payload["source"]
-      Monitoring.clear(wt.path) if MonitoringNudge.clears_on?(source) # new/resumed/forked process only
+      # New/resumed/forked process only. An in-place `/restart` reports `startup` from the same
+      # process, whose loop survived, so the marker stays when that process declared it.
+      if MonitoringNudge.clears_on?(source) &&
+         !(source == "startup" && Monitoring.owned_by?(wt.path, ClaudeSessions.ancestor))
+        Monitoring.clear(wt.path)
+      end
       puts MonitoringNudge.context_json if MonitoringNudge.nudges_on?(source) # + clear/compact: re-teach
     rescue StandardError
       nil # a hook must never error a session boundary; emit nothing on any fault

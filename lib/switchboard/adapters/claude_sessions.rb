@@ -251,7 +251,32 @@ module Switchboard
       { pid: data["pid"], cwd: data["cwd"], bridge_id: data["bridgeSessionId"], kind: data["kind"].to_s,
         started_at: data["startedAt"], proc_start: data["procStart"].to_s,
         status: data["status"].to_s, status_at: data["statusUpdatedAt"],
-        name: name.is_a?(String) ? name : nil } # SessionName confirms a rename by it
+        name: name.is_a?(String) ? name : nil, # SessionName confirms a rename by it
+        version: data["version"].is_a?(String) ? data["version"] : nil, # Restart compares it with the installed one
+        session_id: data["sessionId"].is_a?(String) ? data["sessionId"] : nil }
+    end
+
+    # The live Claude session this process runs under: the nearest ancestor with a sessions
+    # file (a hook, or `switchboard` run from Claude's Bash tool, sits a shell or two below
+    # it), as its record, or nil. The record must name that pid and still be its process.
+    def ancestor(pid = Process.ppid, depth: 8)
+      depth.times do
+        return nil unless pid.is_a?(Integer) && pid > 1
+
+        if session_file?(pid)
+          r = record(read_json(File.join(sessions_dir, "#{pid}.json")))
+          return r && r[:pid] == pid && ProcessIdentity.same?(pid, r[:proc_start]) ? r : nil
+        end
+        pid = parent_of(pid)
+      end
+      nil
+    end
+
+    def parent_of(pid)
+      out = IO.popen(["ps", "-o", "ppid=", "-p", pid.to_s], err: File::NULL, &:read).to_s.strip
+      out.match?(/\A\d+\z/) ? out.to_i : nil
+    rescue StandardError
+      nil
     end
 
     # UTF-8 whatever the locale: under tmux's C locale a default read is US-ASCII,

@@ -790,6 +790,16 @@ out of context, and `SessionStart` fires again on them precisely so a hook can r
 So an agent that starts a monitor *after* either still knows to run `monitoring on`
 (`MonitoringNudge.clears_on?` vs. `nudges_on?`).
 
+**An in-place `/restart` keeps it.** Claude's `/restart` re-execs the same process (the pid
+and its start time don't change) and fires `SessionStart` with source `startup`, the same
+source a brand-new session reports. The monitor's loop survives a restart (its recurring
+job comes back with the conversation), so clearing its `∞` there would be wrong. So
+`monitoring on` also records which Claude process declared it, by pid and start time, in a
+store of its own (`monitoring-owner`, beside the markers rather than inside them, so older
+readers of the marker files see nothing new). On a `startup` from that very process the
+clear is skipped. A resume or a fork is a new process and still clears, and so does any
+case where either side is unknown, such as a marker declared from outside Claude.
+
 **Renames leave the marker alone.** It is keyed by the workspace folder's realpath, and a
 rename never moves the folder, so the marker (like `Attention`'s bold) simply stays put.
 
@@ -1099,6 +1109,40 @@ someone already signed in as you.
 `:phone_link` sits *last* in `Keymap::ACTIONS`, because an earlier action's default beats a
 later one's remap. Added mid-list, `p` would take the key from anyone who had remapped
 `rename` (or any later action) to it.
+
+## Restarting stale sessions
+
+Claude installs its updates in the background, but every running session keeps the binary
+it started with until someone types `/restart` in it. A machine running a dozen long-lived
+sessions, monitors especially, ends up mostly on older versions than the one installed:
+they miss fixes, they nag about the update in their footer, and the version a monitor
+checks its contracts against is not the one its own sessions run.
+
+`switchboard restart-stale` finds those sessions and types `/restart` into each. It reads
+the running version from each session's Claude sessions file and asks that session's own
+launcher (`claude --version`) for the installed one, so a session started from another
+install is compared with its own. Only a launcher you own, in a known install location and
+outside every workspace, is ever run: a repository can ship a script called `claude`.
+
+**The typing follows the session-name sync's rules**, through the same shared gates and the
+same per-session lock, so a rename and a restart never type into one session at once (see
+[the session-name sync](explanation-session-name-sync.md)). One rule is new. Typing a `/`
+opens Claude's command list, and Enter runs whichever row is highlighted, which is not
+always the text in the box. So the worker presses Enter only when the highlighted row reads
+exactly `/restart`, and otherwise takes its text back out.
+
+**A restart is confirmed from the sessions file, not the screen.** `/restart` keeps the same
+process, so the same pid and start time report a newer `version` within a few seconds.
+Nothing moving after two tries is reported; the process exiting is reported with the
+`claude --resume` command that reopens its conversation.
+
+**One goes first.** Until one restart confirms, only one session is in flight, and if that
+one fails the run stops. A broken update then costs one session, not all of them. The
+session that ran the command goes last, so a monitor that triggers the run finishes its turn
+before its own restart.
+
+**Remote Control waits for now.** Claude refuses `/restart` while a session is connected
+through Remote Control. Those sessions are listed with the steps to do by hand.
 
 ## The dot glyphs
 

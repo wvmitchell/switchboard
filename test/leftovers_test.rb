@@ -200,6 +200,27 @@ module Switchboard
       assert_equal [dead], found(:session_locks)
     end
 
+    # Value: protects=restart rows go only once their process is provably another one, and a
+    # lost session's row stays its day; fails_when=a failed ps drops a live session's row or a
+    # worker's state, or a lost row goes with its pid; why_new=new rows; seam=identity stubbed
+    def test_restart_rows_go_only_for_a_verified_stranger
+      e = Restart::Entry.new(pid: 4242, proc_start: "s", real: @live, label: "app/live", running: Gem::Version.new("1.0.0"),
+                             target: Gem::Version.new("1.0.1"))
+      Restart::Outcome.record(e, :failed_send)
+      lost = e.dup.tap { |x| x.pid = 4343 }
+      Restart::Outcome.record(lost, :lost_after_restart)
+      MarkerBlock.atomic_write(Restart::Worker.state_file("sock"), JSON.generate("pid" => 4444, "proc_start" => "w"), follow: false)
+      stub_method(ProcessIdentity, :identity, ->(*) { :unknown }) do
+        assert_empty found(:restart_outcome)
+        assert_empty found(:restart_worker)
+      end
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) do
+        assert_equal [@live], found(:restart_outcome), "the lost row stays its day"
+        assert_equal [4444], found(:restart_worker)
+      end
+      assert_equal 2, Leftovers.owned_by(@live)[:restart_outcome], "delete takes a workspace's rows"
+    end
+
     # Value: protects=prune never unlinks a typing lock a worker holds, even under a dead
     # pid; fails_when=Leftovers.remove plain-deletes session_locks instead of drop_lock;
     # why_new=session_name_test covers drop_lock and sweep, not prune's remove path;

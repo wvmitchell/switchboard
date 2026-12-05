@@ -49,6 +49,7 @@ module Switchboard
       {
         attention: Attention.state_dir,
         monitoring: Monitoring.state_dir,
+        monitoring_owner: Monitoring.owner_dir,
         notify: Notify.state_dir,
         offstage_hold: OffstageHold.state_dir,
         order: Order.state_dir,
@@ -56,6 +57,9 @@ module Switchboard
         session_outcome: SessionName::Outcome.dir,
         session_owner: SessionName::Owner.dir,
         session_locks: PaneKeys.locks_dir,
+        restart_outcome: Restart::Outcome.dir,
+        restart_worker: Restart::Worker.dir,
+        restart_request: Restart::Requests.dir,
         pending_delete: PendingDelete.state_dir,
         delete_receipt: DeleteReceipt.dir,
         creation: Creation.state_dir,
@@ -85,7 +89,7 @@ module Switchboard
     # Returns [{ row => removed count }, files it couldn't remove].
     def clear_workspace(real, except: [], pids: [])
       removed = Hash.new(0)
-      stuck = (dirs.keys - except - %i[session_locks names]).flat_map do |row|
+      stuck = (dirs.keys - except - %i[session_locks names restart_worker restart_request]).flat_map do |row|
         mine = owned(row, real)
         mine.each { |i| File.delete(i.file) rescue nil }
         left = mine.map(&:file).select { |f| File.exist?(f) }
@@ -108,7 +112,7 @@ module Switchboard
     # Read-only: { row => count } of the entries clear_workspace would remove for `real`
     # (the dry run's markers line), never the rows in `except`.
     def owned_by(real, except: [])
-      (dirs.keys - except - %i[session_locks names]).to_h { |row| [row, owned(row, real).size] }.reject { |_, n| n.zero? }
+      (dirs.keys - except - %i[session_locks names restart_worker restart_request]).to_h { |row| [row, owned(row, real).size] }.reject { |_, n| n.zero? }
     end
 
     def owned(row, real)
@@ -207,13 +211,16 @@ module Switchboard
     def items(row, ctx)
       dir = dirs.fetch(row)
       case row
-      when :attention, :notify, :session_outcome, :offstage_hold, :order
+      when :attention, :notify, :session_outcome, :offstage_hold, :order, :monitoring_owner
         markers(row, dir) { |content| content.split("\t").first }
       when :monitoring then markers(row, dir) { |content| Monitoring.decode(content).first }
       when :agents then agent_items(dir)
       when :session_owner then pid_items(row, dir) { |f| File.read(f)[/\A\d+/] }
       when :session_locks then pid_items(row, dir) { |f| File.basename(f)[/\A\d+\z/] }
       when :pending_delete then markers(row, dir) { nil }
+      when :restart_outcome then restart_items(row, dir) { |d| d["real"] }
+      when :restart_worker then restart_items(row, dir, ext: ".json") { nil }
+      when :restart_request then markers(row, dir) { nil }
       when :creation then creation_items(ctx)
       when :delete_receipt
         DeleteReceipt.all.map do |r|
@@ -229,6 +236,20 @@ module Switchboard
       KeyedMarkerStore.entries(dir).filter_map do |file, content, mtime|
         Item.new(row: row, file: file, path: yield(content), mtime: mtime)
       rescue StandardError # a marker that isn't valid UTF-8, say: skipped, as the sidebar's scan skips it
+        nil
+      end
+    end
+
+    # A restart store's JSON rows: the pid and procStart that own each, and its folder.
+    def restart_items(row, dir, ext: nil)
+      KeyedMarkerStore.entries(dir).filter_map do |file, content, mtime|
+        next if ext && !file.end_with?(ext)
+
+        data = JSON.parse(content)
+        next unless data.is_a?(Hash) && data["pid"].is_a?(Integer)
+
+        Item.new(row: row, file: file, path: yield(data), pid: data["pid"], rec: data, mtime: mtime)
+      rescue StandardError
         nil
       end
     end
@@ -279,6 +300,12 @@ module Switchboard
       case item.row
       when :pending_delete then ctx.now - item.mtime > PendingDelete::TTL
       when :session_owner, :session_locks then !ProcessIdentity.alive?(item.pid)
+      # Only a verified stranger: ps failing keeps a row (unknown is not gone). A lost session's
+      # row is its only trace, kept for its day.
+      when :restart_outcome
+        item.rec["kind"] == "lost_after_restart" ? ctx.now.to_i - item.rec["at"].to_i >= Restart::Outcome::LOST_FOR : restart_gone?(item)
+      when :restart_worker then restart_gone?(item)
+      when :restart_request then ctx.now - item.mtime > GRACE # a worker takes a request within seconds
       when :creation then creation_leftover?(item.rec, ctx)
       # A dead owner's delete whose workspace git no longer lists: prune finishes it, unless
       # files are left in its folder (doctor names those; they're the user's to remove).
@@ -287,6 +314,8 @@ module Switchboard
       else orphaned?(item.path, ctx)
       end
     end
+
+    def restart_gone?(item) = ProcessIdentity.identity(item.pid, item.rec["proc_start"]) == :different
 
     # The same decision the sidebar's Creation.gc makes, with its owner-alive test.
     def creation_leftover?(rec, ctx)
@@ -359,7 +388,7 @@ module Switchboard
         return DeleteReceipt.read(item.path).nil?
       end
 
-      if item.rec
+      if item.row == :creation
         live = ->(r) { Creation.owner_alive?(r, now, ProcessIdentity.method(:same?)) }
         Creation.delete(item.rec["id"], wait: false) { |cur| Creation.drop?(cur, item.projects, live) }
       elsif item.row == :session_locks && item.pid

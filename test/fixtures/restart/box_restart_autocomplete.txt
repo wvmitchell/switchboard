@@ -1,0 +1,45 @@
+
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;153;153;153mv2.1.336[39m
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;153;153;153mOpus 5.5 · Claude Ultra[39m
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;153;153;153m~/spike/ws · [38;2;78;186;101m]8;id=x;https://claude.ai/code/session_REDACTED?from=cli\/rc[39m]8;;\
+
+
+  /remote-control is active[38;2;153;153;153m · Continue here, on your phone, or at ]8;id=x;https://claude.ai/code/session_REDACTED\https://claude.ai/code/session_REDACTED[39m]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [38;2;177;185;249m❯ /[1mrestart[0m[38;2;177;185;249m                                                [1mRestart[0m[38;2;177;185;249m on 2.1.337 and keep this session[39m
+  [38;2;153;153;153m  /deep-research                                          [dynamic workflow] Deep research harness — fan-out web searches, fetch[39m
+                                                                               [38;2;153;153;153msources, adversarially verify claims, synthesize a cited r…[39m
+  [38;2;153;153;153m  /anthropic-skills:deep-research                         Use this skill when the user's prompt requires (1) researching a topic across[39m
+                                                            [38;2;153;153;153mmultiple sources, comparing options or alternatives, analyzing trends or hist…[39m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [38;2;177;185;249m/restart[39m
+[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;255;193;7m⏵⏵ auto mode on[38;2;153;153;153m (shift+tab to cycle)[39m
