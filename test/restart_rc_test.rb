@@ -684,5 +684,104 @@ module Switchboard
       assert_equal [7], plan.owed.map(&:pid)
       assert_operator plan.owed.first.running, :>=, plan.owed.first.target, "nothing to restart: it just gets RC back"
     end
+
+    # Value: protects=an RC-off Outcome is reported while RC is off and cleared once it's back,
+    # whatever the version; fails_when=holds? judges rc_left_off by version (cleared while RC is
+    # still off) or keeps it after RC returns; why_new=holds?'s RC_OFF branch was only ever
+    # stubbed; seam=none; no_claim=how RC came back
+    def test_an_rc_off_outcome_holds_while_rc_is_off_whatever_the_version
+      %i[rc_left_off rc_reconnect_failed].each do |kind|
+        Restart::Outcome.record(entry, kind)
+        row = Restart::Outcome.all.find { |o| o["kind"] == kind.to_s }
+        stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
+          stub_method(PaneKeys, :current, ->(_) { { version: "2.1.337", bridge_id: nil } }) do
+            assert Restart::Outcome.holds?(row), "#{kind}: on target, RC still off"
+          end
+          stub_method(PaneKeys, :current, ->(_) { { version: "2.1.335", bridge_id: "b" } }) do
+            refute Restart::Outcome.holds?(row), "#{kind}: RC back on, even behind its target"
+          end
+        end
+        stub_method(ProcessIdentity, :identity, ->(*) { :different }) { refute Restart::Outcome.holds?(row), "#{kind}: gone" }
+        Restart::Outcome.forget(entry.key)
+      end
+    end
+
+    # Value: protects=a refusal Claude doesn't print the way we expect still reads as refused
+    # from the facts (RC on, version unmoved); fails_when=confirm's timeout returns :unconfirmed
+    # with RC on, so the probe counts as a try and RC is never turned off; why_new=only the
+    # on-screen refusal was tested; seam=none; no_claim=Claude's real refusal wording
+    def test_a_refusal_without_its_line_on_screen_is_still_refused
+      fake = FakeRCPane.new
+      fake.accepts_restart = true # Enter on /restart prints nothing ...
+      fake.restarts = false       # ... and changes nothing
+      tries = 0
+      result = with_pane(fake) { Restart::RemoteControl.visit(entry, on_send: -> { tries += 1 }) }
+      assert_equal :waiting, result
+      assert Pending.read(entry.key)["refused"]
+      assert_equal 0, tries, "a refusal is no try at the update"
+      assert_equal "bridge-1", fake.bridge
+    end
+
+    # Value: protects=RC turned back on is retried quietly before RECONNECT, not reported at the
+    # first miss; fails_when=one slow reconnect reports rc_reconnect_failed and halts every other
+    # RC session; why_new=only the past-RECONNECT branch was tested; seam=none; no_claim=bridge timing
+    def test_a_young_reconnect_that_misses_waits_and_stays_ours
+      fake = FakeRCPane.new
+      fake.bridge = nil
+      fake.version = "2.1.337"
+      fake.connects = false
+      now = Time.now.to_i
+      with_pane(fake) { Pending.write(entry, ours("rc_off_at" => now - 100)) }
+      assert_equal :waiting, cycle(fake, n: 1, now: now)
+      assert Pending.ours?(Pending.read(entry.key)), "still ours to bring back"
+    end
+
+    # Value: protects=a crashed worker's successor finishes a session whose RC we turned off
+    # even with no request waiting; fails_when=the idle guard ignores Pending and the successor
+    # exits, leaving RC off; why_new=only the not-ours idle case was tested; seam=plan stubbed;
+    # no_claim=who spawns the successor
+    def test_a_worker_with_no_request_still_finishes_an_rc_off_session
+      Pending.write(rc(1, "app/off"), ours("rc_off_at" => Time.now.to_i))
+      planned = false
+      plan = lambda do |*, **|
+        planned = true
+        Restart::Plan.new(stale: [], skipped: [], current: 0, outside: 0, targets: [NEW])
+      end
+      result = stub_method(Restart, :plan, plan) do
+        Restart::Worker.run("sock", workspaces: -> { {} }, sleeper: ->(_) {})
+      end
+      assert planned, "it planned instead of exiting idle"
+      assert_equal :done, result
+    end
+
+    # Value: protects=the start ceiling never abandons a session whose RC we turned off;
+    # fails_when=the ceiling records start_ceiling and stops visiting it, so RC stays off;
+    # why_new=pass's rc_off? exemption had no test; seam=stubbed visits; no_claim=RemoteControl's own clocks
+    def test_the_start_ceiling_never_abandons_a_session_whose_rc_we_turned_off
+      ENV["SWITCHBOARD_RESTART_CEILING"] = "3"
+      off = rc(1, "app/off")
+      Pending.write(off, ours("rc_off_at" => Time.now.to_i))
+      left = [off]
+      visits = 0
+      Restart::Requests.write("sock", all: false)
+      visit = lambda do |e, **|
+        next :waiting if (visits += 1) < 6
+
+        left.delete(e)
+        Pending.delete(e.key)
+        :confirmed
+      end
+      t = 0.0
+      result = stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]) }) do
+          stub_method(Restart::RemoteControl, :visit, visit) do
+            Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {})
+          end
+        end
+      end
+      assert_equal :done, result
+      assert_equal 6, visits, "visited past the ceiling until RC was back"
+      assert_empty Restart::Outcome.all
+    end
   end
 end
