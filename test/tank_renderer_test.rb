@@ -131,6 +131,7 @@ module Switchboard
     def test_the_sign_is_the_first_scenery_to_go
       refute_nil model(w: 74, h: 20).layout.sign
       assert_nil model(w: 73, h: 20).layout.sign, "too narrow to fit between the ship and the rock"
+      (36..59).each { |w| assert_nil model(w: w, h: 20).layout.sign, "#{w} columns: no ship, so no sign" }
       assert_nil model(w: 110, h: 13).layout.sign, "too short"
       assert_nil model(w: 110, h: 1).layout.sign, "never under the e waterline"
       [74, 80, 110, 200].each do |w|

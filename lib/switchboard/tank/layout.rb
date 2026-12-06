@@ -29,9 +29,9 @@ module Switchboard
       # and the rock, a quarter of the way down: [x, top] of the board, or nil where there
       # isn't room (it's the first scenery to go).
       def sign
-        return nil unless creatures? && h >= SIGN_MIN_ROWS
+        return nil unless creatures? && h >= SIGN_MIN_ROWS && ship_x # the first scenery to go: never without the ship
 
-        ship_end = ship_x ? ship_x + Sprites::SHIP_WIDTH : 0
+        ship_end = ship_x + Sprites::SHIP_WIDTH
         right = (rock_x || w) - 2 - Sprites::BUBBLER_WIDTH
         x = [(w * 0.62).to_i - Sprites::SIGN_WIDTH / 2, right].min
         return nil if x < ship_end + 2
