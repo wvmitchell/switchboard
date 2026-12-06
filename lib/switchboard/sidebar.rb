@@ -214,6 +214,7 @@ module Switchboard
       loop do
         maybe_reexec # returns only when no reload is due (or it failed safe)
         open_due_click
+        publish_selection # the tank's `selected`: once per pass, after keys and any keep_cursor
         render if @visible && !@idle_read # never paint a hidden pane
         # Wake often enough to animate the spinner/blink, but only while a dot is
         # on screen; otherwise sit on the slow REFRESH/IDLE interval. State scans
@@ -504,6 +505,7 @@ module Switchboard
       @reloader.note_announcing_scan if announce_sounds && @visible # a reload's first scan may announce only after this (R7)
       refresh_diffs if edges.any? # a finished turn likely just committed — repaint its count
       @attention = Attention.marked(ws_paths)          # load for render, after the marks land
+      publish_tank                                     # the home tank's snapshot; a rescued scan never gets here
       finished = true
     rescue StandardError
       @agents = {}
@@ -844,6 +846,7 @@ module Switchboard
       return locate unless @visible    # hidden background poke: badges are cached, nothing to paint
       unless reload_due? # coalesce a rapid switch storm into one heavy reload
         @reloader.silence_pending_reload
+        republish_tank # the tank wakes on the last clean scan instead of waiting for the next
         return locate
       end
 
@@ -983,3 +986,4 @@ require_relative "sidebar/actions"
 require_relative "sidebar/prompt"
 require_relative "sidebar/rows"
 require_relative "sidebar/mouse"
+require_relative "sidebar/tank_feed"

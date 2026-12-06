@@ -684,13 +684,24 @@ switchboard reads, or every live one fails the start-time check, i.e. a Claude u
 moved or reshaped them), a `CLAUDE_CONFIG_DIR` that differs between your shell and tmux
 (inside tmux only), orphaned sidebar processes, a rename's session-name sync that failed
 (with the retry), what `restart-stale` couldn't do (`agent restart:` lines, each with its
-fix), and sidebars left on old code by a failed reload. A line about one
+fix), sidebars left on old code by a failed reload, and what home's work pane is running
+(a `home tank:` line, below; a `home_tank` that isn't true or false is flagged). A line about one
 workspace leads with its `<project>/<name>`, as the sidebar shows it, with the folder after
 it in parentheses; a folder no workspace owns says it has no name. Read-only. Its
 network calls are the release check (Homebrew only) and `gh`'s auth check. Hook staleness is judged
 only from the installed `switchboard`; run from another copy, doctor just reports the
 hooks as present.
 The first place to look when something's off.
+
+The `home tank:` line is informational, never a failure. The first state that applies:
+
+| State | Meaning | What to do |
+|---|---|---|
+| `off` | `home_tank: false`. `off (tank running until next reload-sidebars; …)` while a tank still runs | `switchboard reload-sidebars` turns it into a shell |
+| `no home session` | tmux is running but has no `sb/home` (with no tmux server at all, doctor prints no line here) | `switchboard home` |
+| `running` | home's work pane is the tank. `running (still frame: …)` names the error that froze it | `switchboard reload-sidebars` starts it fresh |
+| `shell` | home's work pane is a plain shell. `shell (start failed: …)` quotes why the tank couldn't start | type `exit` in that shell for a tank (it ends the shell); the line says when the sidebar or extra panes must come first |
+| `work pane busy (…)` | something else runs there | nothing; the tank comes back the next time home's pane is born |
 
 ### `switchboard sandbox`
 Dogfood **this checkout's** sidebar in a throwaway, fully-isolated tmux — a hermetic
@@ -732,11 +743,28 @@ inside `switchboard sandbox` to see a sidebar code edit without detaching.
 - A sidebar whose binary is missing, isn't switchboard (its `version` doesn't print
   `switchboard X.Y.Z`), or fails the test run is left as it is.
 
+Home's tank is restarted too: on its own binary, after `tank --check` passes for that
+binary (3 seconds at most), with an `N tanks restarted` line. A tank whose binary fails
+the check keeps running its old code and gets a line naming the binary and the log. With
+`home_tank: false` the tank becomes a login shell instead. A shell in home is never
+touched; when home still has one from before the tank, a line says to type `exit` in it.
+
 Each sidebar reloads its OWN binary, so running this from another checkout never
 repoints a sidebar. Prints `sidebars: N asked to reload in place, M restarted`, plus a line
 for any left running, any that closed before the reload reached them, and any whose last
 reload failed that were asked again now (or are already mid-reload), or `no sidebars
 running`. Exits 0.
+
+### `switchboard tank [--check]`
+Home's aquarium: every workspace is a creature that moves the way its sidebar dot reads
+([The home tank](explanation-sidebar-views.md#the-home-tank-aquarium)). Home's work pane
+runs it; you don't. It refuses to run anywhere but home's work pane, with its terminal in
+the foreground: outside tmux, in another session or as a background job it prints why and
+exits 2, as it does for an unknown argument. `--check` loads the code and reads the
+snapshot without touching the terminal or the pane, and exits 1 with a one-line reason
+when it can't (the test run `reload-sidebars` makes before restarting a tank). In the
+tank, Enter hands you a login shell; any other key only flashes a `↵ shell` hint in the
+corner for a few seconds, and a paste never runs.
 
 ### `switchboard version` (aliases: `-v`, `--version`)
 Print the version (`switchboard X.Y.Z`).

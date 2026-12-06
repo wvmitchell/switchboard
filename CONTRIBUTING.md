@@ -25,6 +25,14 @@ These are not negotiable — they're the project's identity:
    rather than raising into the sidebar. A long-lived TUI with a person watching
    it can survive stale data; it can't survive a backtrace.
 
+## Seeing your change
+
+`bin/switchboard sandbox` runs this checkout's sidebar in a throwaway, isolated tmux
+server with seeded workspaces, torn down when you detach. It's the one-command way to
+look at a change, including home's tank: home boots on it, so you can watch the
+creatures, press `e` and `~`, and run `switchboard reload-sidebars` inside it to pick
+up an edit without detaching.
+
 ## Running the tests
 
 The suite is stdlib Minitest (it ships with Ruby), so there's nothing to install.

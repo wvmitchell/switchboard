@@ -93,6 +93,8 @@ module Switchboard
           "SWITCHBOARD_FULL_HEADER_FILE"    => File.join(state_dir, "full_header"),
           "SWITCHBOARD_BRANCH_FOLD_FILE"    => File.join(state_dir, "branch_fold"),
           "SWITCHBOARD_WIDTH_FILE"          => File.join(state_dir, "width"),
+          "SWITCHBOARD_TANK_FILE"           => File.join(state_dir, "tank.json"),
+          "SWITCHBOARD_TANK_LOG"            => File.join(state_dir, "tank.log"),
           "SWITCHBOARD_CACHE_DIR"           => File.join(state_dir, "cache"),
           "SWITCHBOARD_NAMES_DIR"           => File.join(state_dir, "names"),
           "SWITCHBOARD_CLAUDE_SESSIONS_DIR" => File.join(state_dir, "claude-sessions"),
@@ -299,6 +301,7 @@ module Switchboard
         projects_root: #{File.join(state_dir, 'projects')}
         base: main
         auto_rename: false
+        home_tank: true
         projects:
           - name: #{PROJECT}
             path: #{File.join(state_dir, 'projects', PROJECT)}
@@ -307,7 +310,8 @@ module Switchboard
 
     # --- server lifecycle ----------------------------------------------------
 
-    # A detached home session: a work-pane shell + the sidebar split beside it (so
+    # A detached home session: a work pane (the tank, built by the production command
+    # builder) + the sidebar split beside it (so
     # it's never a lone pane — no #64). Source the CHECKOUT's fragment (hooks/keys
     # point at this checkout, sourced last), then spawn the sidebar. The interactive
     # client attaches LAST (run's `system attach` blocks the terminal), so the sidebar
@@ -315,7 +319,7 @@ module Switchboard
     def boot(sock_dir, checkout)
       home = Tmux::HOME
       system("tmux", "-u", "new-session", "-d", "-s", home, "-x", "220", "-y", "50", "-c", sock_dir,
-             out: File::NULL, err: File::NULL)
+             *HomeTank.command, out: File::NULL, err: File::NULL)
       IsolatedServer.record_server_pid(sock_dir) # so teardown can pid-kill a socketless daemon
       system("tmux", "-u", "set-option", "-t", home, "@sb_sidebar", "on", out: File::NULL, err: File::NULL)
       # run-shell execs its arg via `sh -c`, so a checkout path with a space would

@@ -32,6 +32,7 @@ module Switchboard
       doctor_install(config)
       doctor_sidebar_keys(config)
       doctor_sidebar_clicks(config)
+      doctor_home_tank(config)
       doctor_hooks(config, index)
       doctor_prs(config)
       doctor_sounds(config)
@@ -60,6 +61,19 @@ module Switchboard
             end
       differs = config.sidebar_mouse? ? overrides.map { |name, val| "#{val ? 'on' : 'off'} in #{name} by a session override" } : []
       puts "  #{Marks.note} sidebar clicks: #{[msg, *differs].join('; ')}"
+    end
+
+    # Home's work pane: the tank, a shell, or something else. Informational, never red;
+    # silent with no tmux server. A non-boolean home_tank is read as true, so it warns.
+    def doctor_home_tank(config)
+      raw = config.home_tank_raw
+      unless raw.nil? || raw == true || raw == false
+        puts row(false, "home_tank: expected true/false, got #{raw.inspect} (treated as true)")
+      end
+      line = HomeTank.status_line(config) or return
+      return if line == "no home session" && Tmux.query("list-sessions", "-F", "x").nil?
+
+      puts "  #{Marks.note} home tank: #{line}"
     end
 
     # Every workspace by its real path, built once per run, so a per-workspace line can lead

@@ -16,7 +16,22 @@ module Switchboard
       assert_includes events, [:run, "set-option", "-t", Tmux::HOME, Editor::EDITOR_PANE_OPT, "%9"]
       assert_includes events, [:pin, "%0"]
       assert_equal [:switch, Tmux::HOME], events.last
-      refute(events.any? { |e| e.first == :notify })
+      assert_equal [[:notify, "editing settings: #{Editor.quit_hint}"]], events.select { |e| e.first == :notify },
+                   "the only notice says how to get back"
+    end
+
+    def test_the_quit_hint_names_vi_only_for_a_vi_like_editor
+      assert_equal "quit the editor to come back (vi: :q)", Editor.quit_hint("nvim -u x")
+      assert_equal "quit the editor to come back", Editor.quit_hint("code --wait")
+    end
+
+    # Value: protects=a live tank keeping one row under the editor (a waterline) instead of 20%;
+    # fails_when=the size ignores the tank or kills it; why_new=new; seam=none; no_claim=a real resize
+    def test_e_over_a_live_tank_leaves_it_one_row
+      events = press(tank: true)
+      split = events.find { |e| e[0, 2] == [:query, "split-window"] }
+      assert_equal ["-l", "38"], split[split.index("-c") + 2, 2], "the editor gets the tank's height minus one row and the border"
+      refute(events.any? { |e| e[0, 2] == [:run, "respawn-pane"] || e[0, 2] == [:run, "kill-pane"] }, "the tank is never killed")
     end
 
     # Value: protects=a second `e` refocusing the open editor instead of stacking a split; fails_when=the
@@ -58,7 +73,7 @@ module Switchboard
     private
 
     # One `e` press with tmux faked, returning what it asked tmux to do, in order.
-    def press(stashed: "", panes: "%0 0\n%1 0\n", work: "%1", split: "%9\n", pin: nil)
+    def press(stashed: "", panes: "%0 0\n%1 0\n", work: "%1", split: "%9\n", pin: nil, tank: false)
       events = []
       fakes = {
         ensure_home: -> {},
@@ -69,9 +84,10 @@ module Switchboard
         switch: ->(name) { events << [:switch, name] },
         notify: ->(message) { events << [:notify, message] },
         run: ->(*args) { events << [:run, *args]; true },
+        live_tank?: ->(_pane) { tank },
         query: lambda do |*args|
           events << [:query, *args]
-          { "show-options" => stashed, "list-panes" => panes, "split-window" => split }.fetch(args.first)
+          { "show-options" => stashed, "list-panes" => panes, "split-window" => split, "display-message" => "40\n" }.fetch(args.first)
         end
       }
       with_stubs(fakes.to_a) { Editor.edit_in_home("vi x") }

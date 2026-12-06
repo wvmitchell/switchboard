@@ -62,6 +62,7 @@ locally without touching real state:
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
+| The home tank (aquarium): `TankSnapshot`, `Tank`, `HomeTank`, the launcher, restarts | [explanation-sidebar-views § The home tank](docs/explanation-sidebar-views.md#the-home-tank-aquarium) |
 | Bracketed paste (`PasteFrame`): a paste is never keys, in the tree, a search or a prompt | [reference-sidebar § Pasting](docs/reference-sidebar.md#pasting), [explanation-background-dispatch](docs/explanation-background-dispatch.md) |
 | Baked paths (`StablePath`), releases, the update line, `switchboard upgrade` | [explanation-distribution](docs/explanation-distribution.md), [reference-release](docs/reference-release.md) |
 | Config keys | [reference-config](docs/reference-config.md) |
@@ -105,7 +106,9 @@ The ones that broke something before. Each doc above explains why.
 - **Cross-version contracts**: a newer sidebar accepts every older resume payload;
   `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
   `.switchboard-project`/`.switchboard-session` markers never change meaning; `Creation`
-  records stay readable by older launchers. New `Keymap::ACTIONS` go LAST.
+  records stay readable by older launchers. New `Keymap::ACTIONS` go LAST. A tank shows
+  scenery for any `tank-*.json` version it doesn't know; `@sb_tank`, the `sb-tank` title and
+  the launcher's exit codes (0 regrow, 75 shell) never change meaning.
 
 ## Upstream contracts, last verified
 
@@ -149,8 +152,8 @@ tracks these lines; update them when you re-verify one.
 - Every file starts with `# frozen_string_literal: true`.
 - Stateless helpers are `module_function` modules (`ClaudeHook`, `CodexHook`,
   `MarkerBlock`, `Tmux`, `Installer`, …); only `Model`, `Config`, `Sidebar` (with its
-  `Edges`, `UpdateCue`, `Reloader`, `Search` and `PasteFrame` collaborators) and `AgentState` are classes (they
-  hold state).
+  `Edges`, `UpdateCue`, `Reloader`, `Search` and `PasteFrame` collaborators), `AgentState` and the
+  tank's `Tank::Model`, `Runner` and `Renderer` are classes (they hold state).
 - One stateful class may split across **concern files** when it outgrows a
   single one (`Sidebar` + `lib/switchboard/sidebar/*`): nested modules
   `include`d into the class, state ownership staying in the class; a cohesive

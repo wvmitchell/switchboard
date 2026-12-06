@@ -73,7 +73,7 @@ module Switchboard
       # nest-in-the-tree bug this method exists to avoid.
       target = Tmux.work_pane(Tmux::HOME, sidebar)
       pane = target && Tmux.query(
-        "split-window", "-b", "-t", target, "-c", Tmux.home_dir, "-p", "80", "-P", "-F", "#\{pane_id}", command
+        "split-window", "-b", "-t", target, "-c", Tmux.home_dir, *split_size(target), "-P", "-F", "#\{pane_id}", command
       ).to_s.strip
       if pane.nil? || pane.empty? # no work pane, or the split failed
         Tmux.notify("switchboard: couldn't open the editor pane") # not a silent dead key
@@ -81,10 +81,28 @@ module Switchboard
       end
 
       stash_editor_pane(pane) # remember it so the next `e` reuses this pane
+      Tmux.notify("editing settings: #{quit_hint}")
       Tmux.pin(sidebar) # the split reflows the right column; keep the sidebar fixed-width
       Tmux.switch(Tmux::HOME) # land on the new (active) editor pane, beside the tree
     rescue StandardError
       Tmux.switch(Tmux::HOME) # never crash the `e` keypress
+    end
+
+    # How to leave `e`'s editor, said where the tank's waterline and the status line show
+    # it. The vi tip only for a vi-like editor.
+    def quit_hint(editor = command)
+      vi = %w[vi vim nvim].include?(File.basename(editor.to_s.split.first.to_s))
+      "quit the editor to come back#{' (vi: :q)' if vi}"
+    end
+
+    # A live tank keeps one row, a thin waterline under the editor, and fills back out
+    # when the editor closes; anything else in the work pane keeps today's 80/20 split.
+    # Nothing is killed, so a shell or a dead pane under remain-on-exit behaves as before.
+    def split_size(target)
+      return ["-p", "80"] unless Tmux.live_tank?(target)
+
+      height = Tmux.query("display-message", "-p", "-t", target, "#\{pane_height}").to_i
+      height > 3 ? ["-l", (height - 2).to_s] : ["-p", "80"]
     end
 
     # Remember `e`'s editor pane on the home session (EDITOR_PANE_OPT), so the next

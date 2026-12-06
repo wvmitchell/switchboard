@@ -332,6 +332,7 @@ module Switchboard
         when :phone_link         then open_link_view # the row's /rc link as a QR
         when :move_row_down      then move_row(count)
         when :move_row_up        then move_row(-count)
+        when :go_home            then Tmux.go_home unless @home # home is where the tank is; a no-op there
         when :quit               then return quit # q: tear down ALL switchboard sessions
         end
         true

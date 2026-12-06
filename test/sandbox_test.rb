@@ -11,11 +11,14 @@ module Switchboard
       env = Sandbox.sandbox_env("/tmp/sbx9-x", "/tmp/sbx9-x/state", "/my/checkout")
       set = env[:set]
 
+      # Value (tank rows): protects=the sandbox's tank never writing the real tank snapshot or log;
+      # fails_when=either override leaves sandbox_env; why_new=the tank added two stores; seam=none;
+      # no_claim=a live sandbox run
       %w[SWITCHBOARD_CONFIG SWITCHBOARD_STATE_DIR SWITCHBOARD_ATTENTION_DIR
          SWITCHBOARD_MONITORING_DIR SWITCHBOARD_NOTIFY_DIR SWITCHBOARD_CREATION_DIR
          SWITCHBOARD_COLLAPSE_DIR SWITCHBOARD_FULL_HEADER_FILE SWITCHBOARD_BRANCH_FOLD_FILE
          SWITCHBOARD_WIDTH_FILE SWITCHBOARD_CACHE_DIR SWITCHBOARD_NAMES_DIR SWITCHBOARD_CLAUDE_SESSIONS_DIR
-         SWITCHBOARD_UPDATE_CACHE
+         SWITCHBOARD_UPDATE_CACHE SWITCHBOARD_TANK_FILE SWITCHBOARD_TANK_LOG
          XDG_STATE_HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
          GIT_CONFIG_GLOBAL GH_CONFIG_DIR].each do |k|
         assert set[k].start_with?("/tmp/sbx9-x/state"), "#{k} escaped the throwaway tree: #{set[k]}"

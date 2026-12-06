@@ -85,6 +85,8 @@ module Switchboard
       ENV["SWITCHBOARD_PROJECT_ORDER_FILE"] = path("project_order") # ProjectOrder (J/K-moved projects)
       ENV["SWITCHBOARD_FULL_HEADER_FILE"] = path("full_header") # FullHeader toggle (full header on every session)
       ENV["SWITCHBOARD_WIDTH_FILE"]    = path("width")     # Width (shared sidebar pane width, ←/→ resize)
+      ENV["SWITCHBOARD_TANK_FILE"]     = path("tank.json") # TankSnapshot (the home tank's one input)
+      ENV["SWITCHBOARD_TANK_LOG"]      = path("tank.log")  # the tank's error log
       ENV["SWITCHBOARD_CACHE_DIR"]     = path("cache")     # Pr cache (T3 seam)
       ENV["SWITCHBOARD_NAMES_DIR"]     = path("names")     # Names (what each workspace is called)
       ENV["SWITCHBOARD_CLAUDE_SESSIONS_DIR"] = path("claude-sessions") # RemoteLink (Claude's live session files, /rc links)
