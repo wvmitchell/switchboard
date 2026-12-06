@@ -122,6 +122,7 @@ module Switchboard
       ENV.delete("GIT_SSH_COMMAND") # the clone fetch and release lookup honor a user's ssh choice
       ENV.delete("GIT_SSH")
       ENV.delete("TMUX")
+      ENV.delete("TMUX_PANE") # the developer's own pane id would name some pane on a test server
       # Unsetting TMUX only stops a test from looking like it's INSIDE a server;
       # a fresh `tmux` shell-out still talks to the default socket. Point that
       # socket dir at the empty sandbox so even the deliberately-ungated server
