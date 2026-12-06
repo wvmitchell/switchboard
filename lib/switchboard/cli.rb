@@ -277,9 +277,9 @@ module Switchboard
 
     # One line per session the plan found something to say about.
     def restart_listing(plan, all:)
-      lines = plan.owed.map { |e| "  #{e.label} (pane #{e.pane}): #{e.running} → #{e.target}" }
-      lines += plan.rc.map do |e|
-        "  #{e.label} (pane #{e.pane}): #{e.running} → #{e.target}, Remote Control on — not restarted; #{Restart::BY_HAND_RC}"
+      lines = plan.owed.map do |e|
+        rc = e.rc ? " (Remote Control on: turned off for its restart, then back on)" : ""
+        "  #{e.label} (pane #{e.pane}): #{e.running} → #{e.target}#{rc}"
       end
       lines += plan.skipped.map do |e|
         what, fix = Restart::Outcome::KINDS.fetch(e.reason.to_s)
@@ -297,8 +297,6 @@ module Switchboard
 
     def restart_nothing(plan)
       on = plan.targets.empty? ? "" : " on #{plan.targets.join(', ')}"
-      return "restart-stale: nothing it can restart yet (#{plan.rc.size} with Remote Control on, listed above)" if plan.rc.any?
-
       "restart-stale: nothing to restart (#{plan.current} session(s)#{on})"
     end
 
@@ -316,7 +314,9 @@ module Switchboard
       end
       outcomes = Restart::Outcome.live
       outcomes.each { |o| puts "  #{Restart::Outcome.line(o)}" }
-      check && outcomes.any? ? 1 : 0
+      orphans = Restart::RemoteControl.orphans
+      orphans.each { |row| puts "  #{Restart::RemoteControl.orphan_line(row)}" }
+      check && (outcomes.any? || orphans.any?) ? 1 : 0
     end
 
     def restart_stop

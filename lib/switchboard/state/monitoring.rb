@@ -71,17 +71,24 @@ module Switchboard
       real = realpath(path) or return
       return KeyedMarkerStore.delete(owner_dir, key(real)) unless session && session[:pid] && !session[:proc_start].to_s.empty?
 
-      KeyedMarkerStore.write(owner_dir, key(real), [real, session[:pid], session[:proc_start]].join("\t"))
+      KeyedMarkerStore.write(owner_dir, key(real), [real, session[:pid], session[:proc_start], session[:session_id]].join("\t"))
     end
 
-    # Was the marker at `path` declared by this very process? Unknown on either side is no.
-    def owned_by?(path, session)
+    # Was the marker at `path` declared by this very process, still in the same conversation (an
+    # in-process `/resume` into another one leaves the old loop behind)? Unknown on either side
+    # is no; a session id only one side knows isn't compared.
+    def owned_by?(path, session, source: nil)
       real = realpath(path) or return false
       return false unless session && session[:pid]
 
       content = File.read(File.join(owner_dir, key(real))).chomp
-      _, pid, start = content.split("\t", 3)
-      pid.to_i == session[:pid] && !start.to_s.empty? && start == session[:proc_start].to_s &&
+      _, pid, start, sid = content.split("\t", 4)
+      # A row from before ids were kept can't tell a resume into another conversation: as then,
+      # only a `startup` from the same process keeps it.
+      same_talk = if sid.to_s.empty? then source.nil? || source == "startup"
+                  else session[:session_id].to_s.empty? || sid == session[:session_id]
+                  end
+      pid.to_i == session[:pid] && !start.to_s.empty? && start == session[:proc_start].to_s && same_talk &&
         ProcessIdentity.same?(session[:pid], start)
     rescue StandardError
       false

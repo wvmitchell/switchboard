@@ -600,9 +600,13 @@ A session whose own launcher switchboard won't ask, but that already runs the ne
 version a trusted launcher reports, is listed as unverified rather than counted as
 current: check its footer, and type `/restart` in it if it says an update is installed.
 
-Sessions with **Remote Control** on are listed but not restarted yet: Claude refuses
-`/restart` while a session is connected, so for now each needs `/remote-control` →
-Disconnect, then `/restart`, then `/remote-control` by hand.
+Sessions with **Remote Control** on are restarted too. Claude refuses `/restart` while a
+session is connected, so the worker turns Remote Control off (`/remote-control`, then
+Disconnect in its menu), restarts the session, and turns it back on. These go after every
+session without Remote Control, one at a time, and only once the session has been quiet
+for five minutes, so nobody using it from their phone is cut off mid-conversation. The
+phone app keeps the conversation, though a link you saved may change. A session whose
+Remote Control someone turned off themselves is never turned back on.
 
 ```sh
 switchboard restart-stale -n        # the plan, nothing typed
@@ -647,15 +651,21 @@ on the new version or has exited.
 | Code | Meaning |
 |------|---------|
 | `[skipped-not-in-tmux]` | The session is behind but not in a tmux pane switchboard can type into. |
+| `[skipped-ambiguous-launcher]` | It was started as plain `claude`, and more than one `claude` is installed on PATH, so which one it runs can't be told. Start Claude by its full path, or remove the extra install. |
 | `[skipped-no-binary]` | Its `claude` launcher isn't one switchboard trusts to ask for the installed version (an executable you own, in a known install location, outside every workspace). |
 | `[skipped-unknown-version]` | Claude's sessions file doesn't say which version the session runs. |
 | `[skipped-unknown-cwd]` | Which folder it runs in couldn't be read. |
-| `[restart-unconfirmed]` | `/restart` was sent twice, but the session's version never moved. |
+| `[restart-unconfirmed]` | `/restart` was sent twice, but the session never reached the installed version. |
 | `[failed-send]` | `/restart` couldn't be taken back out of the prompt after a gate closed; clear it. |
 | `[start-ceiling]` | No safe moment came within the hour. |
 | `[lost-after-restart]` | The session exited during its restart; the line names the `claude --resume` that reopens it, and stays for a day. |
-| `[canary-failed]` | The first restart didn't confirm (its version never moved, Remote Control came on, or its hour ran out after the first `/restart`), so the run stopped before touching any other session. A first restart whose session exited, or that left `/restart` in its prompt, stops the run the same way, under its own code. |
-| `[worker-error]` | The worker stopped on an unexpected error; the line names the log. |
+| `[canary-failed]` | The first restart for an install didn't confirm (its version never reached the installed one, Remote Control came on, or its hour ran out after the first `/restart`), so the run stopped before touching any other session. A first restart whose session exited, or that left `/restart` in its prompt, stops the run the same way, under its own code. |
+| `[worker-error]` | The worker stopped on an unexpected error, or couldn't read the sessions or tmux for an hour; the line names the log. |
+| `[menu-unrecognized]` | The Remote Control menu didn't look as expected, so nothing was pressed and Remote Control is still on; restart it by hand. |
+| `[restart-ceiling]` | Remote Control was turned off, but no quiet moment came for the restart within half an hour, so it was turned back on. |
+| `[rc-reconnect-failed]` | Remote Control didn't come back after the restart; the run kept trying and touched no other Remote Control session. |
+| `[rc-left-off]` | Remote Control was still off four hours after the restart; type `/remote-control` in that session. While Remote Control stays off this line stands for a day (after that, off is taken as your choice), and anything that went wrong later is added to it (`also: …`). |
+| `[rc-off-interrupted]` | A run stopped while this session's Remote Control was off; run `restart-stale` again, or type `/remote-control` there. |
 
 ### `switchboard sound [done|waiting|alert|failed]`
 Play a state's configured sound, for trying audio out or auditioning sounds.

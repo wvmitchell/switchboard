@@ -446,7 +446,8 @@ loaded in the *running* server. They go stale after a `git pull` until tmux relo
 
 **Leftovers from deleted workspaces.** Every store that keeps something per workspace (the
 bold, ∞ (and which process declared it), alert and ◷ markers, agent hook states, rename-sync
-outcomes and worker claims, `restart-stale` outcomes, hide markers, dispatch records) is a
+outcomes and worker claims, `restart-stale` outcomes and Remote Control progress, hide
+markers, dispatch records) is a
 row in one registry, `Leftovers`. An entry is a
 leftover when the folder it belongs to is gone. It is also one when that folder sits inside
 a registered project's folder under the worktree root but isn't a worktree git lists: a
@@ -456,10 +457,11 @@ workspace look deleted, and it never applies outside the worktree root, where th
 codex hook reports from folders switchboard doesn't own. Entries that carry a process id
 instead of a path (rename-sync worker claims and typing locks) are leftovers once that
 process is dead, and a crashed writer's temp file is one once it's an hour old and its
-writer is gone. `restart-stale`'s outcomes and worker state go only once their pid is
-provably another process (a failed `ps` keeps them), except that a session lost during its
-restart keeps its outcome for a day, and a request no worker took is a leftover after an
-hour.
+writer is gone. `restart-stale`'s outcomes, worker state and Remote Control progress go
+only once their pid is provably another process (a failed `ps` keeps them), except that a
+session lost during its restart keeps its outcome for a day, a request no worker took is a
+leftover after an hour, and a Remote Control menu it didn't recognize, kept to become a test
+fixture, is one after a week.
 
 Most of these heal on their own when a sidebar scans, so `doctor` counts only entries left
 over for more than an hour, by the file's modification time. A marker a sidebar is about to

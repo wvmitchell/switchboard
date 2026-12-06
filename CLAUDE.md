@@ -142,9 +142,14 @@ tracks these lines; update them when you re-verify one.
   cwd; both read it with `getcwd`, so a symlinked launch path keys by the target. Verified
   live on Claude Code 2.1.322 and the installed codex-cli (2026-11-10).
 - **`/restart`** (restart-stale): re-execs in place (same pid and `procStart`, `version`
-  moves within seconds, `SessionStart` source `startup`, no `SessionEnd`), refuses while
+  moves within seconds, `SessionStart` source `startup` or `resume`, no `SessionEnd`; a session with a
+  conversation reports `resume` and keeps its `session_id`, an empty one `startup` with a new id,
+  checked live on 2.1.337), refuses while
   Remote Control is connected, and the command list highlights the exact match first.
-  Verified live on Claude Code 2.1.335 → 2.1.337.
+  `/remote-control` on a connected session opens a menu (Disconnect this session / Show QR
+  code / Continue, the cursor on Continue, status `waiting` while open) and on a
+  disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
+  2.1.335 → 2.1.337.
 - **Folder trust** (folder projects): trusting a parent folder covers its new child
   folders, hooked or not, and hooks and `--continue` work there: verified live on Claude
   Code 2.1.337. codex-cli 0.173.0 shows no trust dialog in a non-git folder, its global

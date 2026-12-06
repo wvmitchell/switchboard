@@ -221,6 +221,28 @@ module Switchboard
       assert_equal 2, Leftovers.owned_by(@live)[:restart_outcome], "delete takes a workspace's rows"
     end
 
+    # Value: protects=an RC session's Pending row goes only for a verified stranger, and an
+    # unparsed-menu capture only after a week, and neither is a workspace's to delete;
+    # fails_when=prune takes a live session's Pending row or a fresh capture, or delete wipes
+    # captures; why_new=the restart_pending/restart_capture rows had no test; seam=identity
+    # stubbed; no_claim=Pending's content
+    def test_rc_pending_rows_and_kept_captures_follow_their_own_rules
+      e = Restart::Entry.new(pid: 4242, proc_start: "s", real: @live, label: "app/live", running: Gem::Version.new("1.0.0"),
+                             target: Gem::Version.new("1.0.1"), rc: true)
+      Restart::RemoteControl::Pending.write(e, "had_rc" => true)
+      capture_dir = File.join(Restart.dir, ".unrecognized")
+      fresh = File.join(capture_dir, "fresh.txt")
+      old = File.join(capture_dir, "old.txt")
+      [fresh, old].each { |f| MarkerBlock.atomic_write(f, "menu", follow: false) }
+      week = Time.now - Leftovers::TRACE_AGE - 5
+      File.utime(week, week, old)
+      stub_method(ProcessIdentity, :identity, ->(*) { :unknown }) { assert_empty found(:restart_pending) }
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) { assert_equal [@live], found(:restart_pending) }
+      assert_equal [old], Leftovers.scan(config)[:restart_capture].map(&:file)
+      assert_equal 1, Leftovers.owned_by(@live)[:restart_pending], "delete takes a workspace's Pending row"
+      refute Leftovers.owned_by(@live).key?(:restart_capture), "a capture belongs to no workspace"
+    end
+
     # Value: protects=prune never unlinks a typing lock a worker holds, even under a dead
     # pid; fails_when=Leftovers.remove plain-deletes session_locks instead of drop_lock;
     # why_new=session_name_test covers drop_lock and sweep, not prune's remove path;
