@@ -10,6 +10,14 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.88.1] — Tank creatures spread out when the pane grows (2026-12-06)
+
+### Fixed
+- When the home tank opened in a pane that hadn't reached its full size yet, every creature
+  started in the left part of the tank and only drifted across over the next minute. A
+  resize now keeps each creature at the same place across the width, so they fill the tank
+  from the first frame, and a shrink no longer piles them against the right edge.
+
 ## [0.88.0] — Restart Remote Control sessions too (2026-12-06)
 
 ### Added

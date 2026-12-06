@@ -52,9 +52,15 @@ module Switchboard
         @written_at = nil
       end
 
+      # Keeps each creature at the same fraction of the width: a pane born at tmux's
+      # 80-column default would otherwise strand them all on the left when it grows.
       def resize(w, h)
+        old = @layout.w
         @layout = Layout.new(w, h)
-        @creatures.each { |c| clamp(c) }
+        @creatures.each do |c|
+          c.x *= (w - width(c)).to_f / [old - width(c), 1].max if old != w && old > width(c)
+          clamp(c)
+        end
       end
 
       def apply(reading, now:)
