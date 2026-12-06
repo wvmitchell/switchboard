@@ -375,28 +375,17 @@ module Switchboard
         after_project_change(err)
       end
 
-      # A folder project (no git): its sessions are subfolders. Then the one-time trust step,
-      # offered, never done for you: `o` opens a pane in the folder running the project's
-      # agent, to answer Claude's folder-trust dialog once (its sessions inherit it). That
-      # pane is no workspace, so it shows no dot.
+      # A folder project (no git): its sessions are subfolders. Then, for a Claude project, its
+      # one-time trust question: the agent opens in the folder for you to answer it (never
+      # answered for you), and its sessions inherit the answer. Codex asks nothing. That pane
+      # is no workspace, so it shows no dot.
       def add_folder
         name = prompt_line("name for the folder project")
         return reload if blank_input?(name)
 
         entry, err = Registrar.create_folder(@config, name)
         after_project_change(err)
-        trust_step(entry) if entry
-      end
-
-      def trust_step(entry)
-        rows, cols = winsize
-        # The key first and the project's name, not its path: the sidebar is narrow.
-        print "\e[#{rows};1H\e[K\e[?25h#{trunc("[o] trust #{entry['name']}: answer Claude below · any key skips", cols)}"
-        $stdout.flush
-        choice = read_char(leaving_closes: true)
-        print "\e[?25l"
-        open_trust_pane(entry) if choice&.downcase == "o"
-        reload
+        open_trust_pane(entry) if entry && Creator.agent_program(@config.session_command_for(entry["name"]) || "claude") == "claude"
       end
 
       # Below the sidebar, in its own column (half its height): a side split would get half the

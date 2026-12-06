@@ -39,10 +39,10 @@ Trust /Users/you/switchboard/worktrees/ops once in Claude so its sessions start 
 cd /Users/you/switchboard/worktrees/ops && claude
 ```
 
-In the sidebar, the same step is offered right after you create the project: `o` opens
-the project's agent in the folder, in a pane below the sidebar, so you can answer the
-dialog there. Quit the agent once you have, and the pane closes. It belongs to no
-workspace, so it shows no dot. Codex doesn't ask, so a Codex project needs no trust step.
+In the sidebar, the step follows on its own: creating a Claude project opens Claude in
+the folder, in a pane below the sidebar, so you can answer the dialog there. Quit Claude
+once you have, and the pane closes. It belongs to no workspace, so it shows no dot. Codex
+doesn't ask, so a Codex project opens nothing.
 
 ## Start a session
 
