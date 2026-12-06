@@ -209,6 +209,17 @@ module Switchboard
       assert_operator spread.(fish_only.()), :>, 25, "after the squeeze they spread back out"
     end
 
+    def test_a_growing_pane_spreads_creatures_across_the_new_width
+      m = model(w: 80, h: 30) # tmux's default size, before the pane settles
+      m.apply(ok(*(0...12).map { |i| fish("c#{i}", :idle, look: i) }), now: NOW)
+      m.resize(200, 50)
+      assert_operator m.creatures.map(&:x).max, :>, 120, "creatures reach past the old 80 columns"
+
+      m.resize(80, 30)
+      xs = m.creatures.map(&:x)
+      assert_operator xs.uniq.size, :>, 6, "a shrink keeps them spread, not piled on the right edge"
+    end
+
     def test_draw_order_puts_what_needs_you_on_top
       m = model
       m.apply(ok(fish("tap", :waiting), fish("lap", :thinking), fish("rest", :done), fish("blank")), now: NOW)
