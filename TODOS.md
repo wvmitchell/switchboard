@@ -802,10 +802,6 @@ today (a refusal, or a misleading message), never by removing files.
   repair needs a generation check (inode or birth time in the record) so it can't mark a
   replaced folder. Deferred from plan: `thoughts/folder-projects-pr1-plan.md` (A33, A49).
   **Priority:** P1.
-- **A submodule makes a folder session undeletable.** *Why:* `WorkspaceList.scan` counts any
-  `.git` *file* as a worktree of an outside repo, so a `git clone --recursive` in a session is
-  refused `[linked-worktree]` even forced. *Start in:* read the `gitdir:` line and count it as
-  linked only when it resolves outside the session. **Priority:** P1.
 - **The trust step runs `session_command` raw.** *Why:* a `{task}` placeholder starts the
   agent on the literal prompt `{task}`. *Start in:* build the command with
   `Creator.agent_command(cmd, "")` in `Registrar.trust_hint` and `open_trust_pane`.
@@ -813,10 +809,22 @@ today (a refusal, or a misleading message), never by removing files.
 - **`Leftovers.files_left` tells folder receipts only by the project marker.** *Why:* with the
   marker lost and the project inside a repo, doctor could advise `rm -rf` on a session.
   *Start in:* also reject `r["kind"] == "folder"`. **Priority:** P1.
+- **A lost project marker has wide effects.** *Why:* every `switchboard delete` then refuses
+  `[listing-failed]` (fails safe, but for all projects), and `enable-hooks`/`disable-hooks` in
+  that folder fall through to the repo around it. *Start in:* `Deletion.listings` could leave
+  just that project out, as `Reconcile` does; `Model.hook_root` should consult registered
+  `kind: folder` paths before git. **Priority:** P1.
+- **A forced delete trusts the folder it checked.** *Why:* a session folder replaced while its
+  session closes would be removed as the old one; the record has no inode or birth time to
+  tell them apart (the repair-marker generation check needs the same). *Start in:*
+  `Deletion.remove_session_folder`. **Priority:** P2.
 - **Kill-path checks.** *Why:* the sidebar's project `d` kills sessions by name prefix without
   checking each session's path is the project's (new names can't collide, an old config can).
   *Start in:* `Tmux.kill_project_sessions`. **Priority:** P2.
 - **Smaller ones.** `Registrar.create` checks a clash outside `Config.with_lock` (register
   re-checks, so a lost race only leaves an orphan repo folder); a scan stopped by an I/O
   error says "over 20000 entries"; `reserve` doesn't skip a placeholder a renamed session
-  already holds in the names store. **Priority:** P2.
+  already holds in the names store; an unforced removal still has a sub-millisecond window
+  between reading and unlinking the hooks file; a forced removal that leaves files drops its
+  receipt without forgetting the name; the Stop hook's folder lookup has no rescue of its own.
+  **Priority:** P2.
