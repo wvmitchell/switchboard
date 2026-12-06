@@ -78,9 +78,9 @@ module Switchboard
         names = project.worktrees.map { |w| Tmux.session_name(w) }
         # A listing git failed, or a worktree in it we couldn't read (non-UTF-8 path), would
         # make a live session look orphaned: leave the whole project alone.
-        next if names.empty? || WorkspaceList.trees(project.path, strict: true).nil?
+        next if names.empty? || WorkspaceList.trees(project.path, strict: true, kind: project.kind).nil?
 
-        verified << [project.name, project.path]
+        verified << [project.name, project.path, project.kind]
         valid.concat(names)
         # Collect parent dirs of DEDICATED worktrees only. The primary checkout's
         # parent is the dir holding the main repo — switchboard doesn't own it and
@@ -90,7 +90,8 @@ module Switchboard
         project.worktrees.each do |w|
           wt = real(w.path)
           live_paths << wt
-          parents << File.dirname(wt) unless wt == repo
+          # A folder project's folder is the user's: a dangling link there isn't a rename bridge.
+          parents << File.dirname(wt) unless wt == repo || !project.git?
         end
       end
 
@@ -100,31 +101,42 @@ module Switchboard
       # Any configured project we couldn't verify (unreadable, empty, or a missing folder Model
       # drops) keeps its prefix out of reach too: another project's name may sanitize to it
       # (app.dev / app-dev).
-      skipped = config.projects.reject { |p| verified.include?([p["name"], p["path"]]) }
+      skipped = config.projects.reject { |p| verified.any? { |name, path| [name, path] == [p["name"], p["path"]] } }
                       .filter_map { |p| Tmux.session_prefix(p["name"]) if p["name"] }
 
       reap_bridges(parents) unless dry_run
 
       current = Tmux.session_of
-      orphaned = verified.flat_map do |name, path|
-        prune_project(name, path, valid, live_paths, skipped, current, now, dry_run)
+      orphaned = verified.flat_map do |name, path, kind|
+        prune_project(name, path, valid, live_paths, skipped, current, now, dry_run, kind: kind)
       end.uniq
       [Report.new(reachable: true, sb_count: first.size, orphans: orphaned), live_paths, verified]
     end
 
     # One project's orphans, decided and killed under its lock from fresh reads.
-    def prune_project(name, path, valid, live_paths, skipped, current, now, dry_run)
+    def prune_project(name, path, valid, live_paths, skipped, current, now, dry_run, kind: nil)
       Creation.with_project_lock(name) do
         live = Tmux.sessions or return []
-        fresh = WorkspaceList.trees(path, strict: true) or return []
+        fresh = WorkspaceList.trees(path, strict: true, kind: kind) or return []
 
         paths = live_paths | fresh.reject { |w| w[:bare] }.map { |w| real(w[:path]) }
         names = fresh.reject { |w| w[:bare] }.map { |w| Tmux.session_name(Worktree.new(project: name, path: w[:path])) }
         resolved = live.map { |s| s.merge(real: s[:path] && Paths.real_or_nil(s[:path])) }
+        paths |= folder_held(resolved, path) if kind == "folder"
         found = orphans(resolved, valid | names, [Tmux.session_prefix(name)] - skipped,
                         current: current, now: now, live_paths: paths)
         found.each { |n| Tmux.kill_session(n) } unless dry_run
         found
+      end
+    end
+
+    # A folder project's live sessions whose folder lost its marker (an agent's `git clean`)
+    # are still its own while the folder exists inside the project: doctor names the folder,
+    # prune never kills the agent in it. One whose folder is gone is an ordinary orphan.
+    def folder_held(resolved, path)
+      root = real(path)
+      resolved.filter_map do |s|
+        s[:real] if s[:real] && s[:real].start_with?("#{root.chomp('/')}/") && File.directory?(s[:real])
       end
     end
 

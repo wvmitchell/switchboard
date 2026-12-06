@@ -59,8 +59,7 @@ module Switchboard
       def inject_creations(records)
         real = @nodes.select { |n| n.kind == "ws" }.to_h { |n| [Creation.real_path(n.path), n.path] }
         pending = records.reject do |r|
-          r["state"] == "canceled" || real.key?(Creation.real_path(r["path"].to_s)) ||
-            FolderMarkers.project?(@config.project(r["project"])&.dig("path")) # a newer release's session
+          r["state"] == "canceled" || real.key?(Creation.real_path(r["path"].to_s))
         end
         pending.group_by { |r| r["project"] }.each do |project, recs|
           header = @nodes.index { |n| n.kind == "proj" && n.project == project }

@@ -70,13 +70,14 @@ module Switchboard
       status, map, err = Names.read_all
       return res[:names_unreadable, "#{map}: #{err}"] unless status == :ok
 
-      listing = WorkspaceList.trees(project["path"], strict: true)
+      folder = WorkspaceList.folder?(project["path"], project["kind"])
+      listing = WorkspaceList.trees(project["path"], strict: true, kind: project["kind"])
       return res[:listing_failed, project["path"]] unless listing
 
       clash = clash_for(project_name, project, real, name, map, listing, live, old_session)
       return res[:exists, clash, name] if clash
 
-      branch = sync_branch?(project["path"], path, current)
+      branch = !folder && sync_branch?(project["path"], path, current) # a folder session has no branch
       if branch
         new_branch = branch_for(config, name)
         return res[:invalid, nil, name] unless Git.valid_branch_name?(new_branch)
@@ -87,7 +88,7 @@ module Switchboard
       saved = if name == wt.folder_name
                 Names.delete(real) # back to the folder name: no entry needed
               else
-                Names.write(real, name, project: project_name, branch: branch ? new_branch : Git.current_branch(path))
+                Names.write(real, name, project: project_name, branch: folder ? nil : (branch ? new_branch : Git.current_branch(path)))
               end
       unless saved == :ok
         return res[:failed, saved.last] unless branch

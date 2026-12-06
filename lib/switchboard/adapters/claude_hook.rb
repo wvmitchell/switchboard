@@ -68,5 +68,6 @@ module Switchboard
     def unparseable?(worktree) = HookFile.unparseable?(worktree, SETTINGS_REL)
     def corrupt_reason(worktree) = HookFile.corrupt_reason(worktree, SETTINGS_REL)
     def unreadable?(worktree) = HookFile.unreadable?(worktree, SETTINGS_REL)
+    def only_ours?(worktree) = HookFile.only_ours?(worktree, SETTINGS_REL, EVENTS)
   end
 end

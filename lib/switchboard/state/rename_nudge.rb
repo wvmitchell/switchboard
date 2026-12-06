@@ -81,14 +81,16 @@ module Switchboard
     # under its own running shell and so DEFERS the rename to avoid stranding itself.
     # Nothing moves — a rename changes only the name, the branch and the session — but
     # that's invisible unless the nudge says so.
-    def message(leaf)
+    #
+    # A folder session has no branch, so its texts never mention one.
+    def message(leaf, folder: false)
       "#{leaf} is a placeholder name. This project opted into agent self-naming, so " \
         "choosing the name is your job here — don't ask the user what to call it. Once " \
         "you understand what this work is, run `switchboard rename <name>`, picking the " \
         "name yourself from what the work actually is — a descriptive, hyphenated name of " \
         "a few words (e.g. `oauth-token-refresh`) beats a single terse word, so don't " \
         "over-compress it (pick another if that name's taken). " \
-        "Renaming is safe while you're working here — it changes only the name, branch and " \
+        "Renaming is safe while you're working here — it changes only the #{folder ? 'name and' : 'name, branch and'} " \
         "session, never this folder, and you can rename again later if the " \
         "user wants something different. Don't end the session on a placeholder name — " \
         "if you don't know the right name yet, rename the moment you do."
@@ -98,11 +100,11 @@ module Switchboard
     # walking away: Claude keeps the turn alive and feeds this back to the model. The
     # "say why" escape keeps a genuinely-can't-name-yet turn from being stuck (the loop
     # guard lets that second stop through regardless).
-    def stop_message(leaf)
-      "This workspace and its branch are still on the placeholder name `#{leaf}`. " \
-        "Before you finish, name them: run `switchboard rename <name>` — a descriptive " \
+    def stop_message(leaf, folder: false)
+      "#{folder ? 'This workspace is' : 'This workspace and its branch are'} still on the placeholder name `#{leaf}`. " \
+        "Before you finish, name #{folder ? 'it' : 'them'}: run `switchboard rename <name>` — a descriptive " \
         "few-word hyphenated name beats a terse one-word slug (pick another if that " \
-        "name's taken). Renaming is safe right now — it changes only the name, branch " \
+        "name's taken). Renaming is safe right now — it changes only the #{folder ? 'name' : 'name, branch'} " \
         "and session, never this folder. If you truly can't name it " \
         "yet, say why — otherwise rename now."
     end
@@ -126,8 +128,8 @@ module Switchboard
 
     # The Stop stdout payload: `decision: block` keeps the turn alive and feeds `reason`
     # to the model. Same stdout-only / exit-0 contract as context_json.
-    def stop_json(leaf)
-      JSON.generate("decision" => "block", "reason" => stop_message(leaf))
+    def stop_json(leaf, folder: false)
+      JSON.generate("decision" => "block", "reason" => stop_message(leaf, folder: folder))
     end
   end
 end

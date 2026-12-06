@@ -23,7 +23,7 @@ module Switchboard
       model.projects.flat_map do |project|
         list = [Node.new(kind: "proj", project: project.name, path: project.path)]
         project.worktrees.reject(&:primary).each do |wt|
-          branches = lineage(wt, branch_cache, branch_limit: branch_limit)
+          branches = project.git? ? lineage(wt, branch_cache, branch_limit: branch_limit) : [] # a folder session has none
           expanded = branches.size > 1
           # When a workspace expands into per-branch rows, the PR badge belongs on the
           # branch row that owns it. The current branch's PR is wt.pr, so showing it on

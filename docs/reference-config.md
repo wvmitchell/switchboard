@@ -476,6 +476,10 @@ Resolution is three-state, unlike `session_command`: an **absent** per-project k
 inherits the global, a **value** overrides it, and **`false`** (or an empty value)
 turns setup off for that project without falling back to the global.
 
+A [folder project](howto-folder-projects.md) never inherits the global: it sets up
+checkouts, and a folder project's sessions aren't checkouts. Its own per-project value
+still runs, the same way.
+
 Two limits worth knowing:
 
 - It fires **at most once**, when the worktree is first built — not on a re-switch.
@@ -509,7 +513,8 @@ projects:
 | `base` | git ref | no | Per-project base ref. Falls back to the global `base`. |
 | `session_command` | string | no | Per-project session command. Empty/absent ⇒ inherit the global. |
 | `auto_rename`, `agent_dispatch`, `background_presence`, `sync_session_name` | bool | no | Per-project overrides of the global settings. Absent ⇒ inherit the global; a value wins in either direction. |
-| `worktree_creation_command` | string, list, or `false` | no | Per-project setup script. **Absent** ⇒ inherit the global; a value ⇒ override; **`false`** ⇒ off for this project (does *not* inherit). |
+| `worktree_creation_command` | string, list, or `false` | no | Per-project setup script. **Absent** ⇒ inherit the global; a value ⇒ override; **`false`** ⇒ off for this project (does *not* inherit). A folder project never inherits the global: it runs only its own. |
+| `kind` | `folder` | no | `folder` for a folder project (no git; its sessions are marked subfolders, see [Run agents with no repo](howto-folder-projects.md)). Written by `switchboard create --folder`; absent means a git project. |
 | `sounds` | map or `false` | no | Per-project sound overrides (same shape as the global). Per-state keys inherit the global when absent. |
 
 A project entry missing `name` or `path` is silently skipped. A project whose

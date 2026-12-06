@@ -58,6 +58,7 @@ locally without touching real state:
 | The rename nudge, the agent-dispatch instruction, completion sounds, bold until viewed, `KeyedMarkerStore` | [explanation-agent-presence § One edge, four consumers](docs/explanation-agent-presence.md#one-edge-four-consumers), [§ The self-naming nudge](docs/explanation-agent-presence.md#the-self-naming-nudge), [§ The agent-dispatch instruction](docs/explanation-agent-presence.md#the-agent-dispatch-instruction) |
 | ∞ monitoring + `monitoring notify`, ⇅ remote links + QR, ◷ background work | [explanation-agent-presence § Background monitors](docs/explanation-agent-presence.md#background-monitors-the-), [§ ◷](docs/explanation-agent-presence.md#waiting-on-background-work-the-), [§ ⇅](docs/explanation-agent-presence.md#remote-links-the-) |
 | `switchboard delete`, the `Leftovers` inventory, delete receipts | [explanation-architecture § Deleting leaves nothing behind](docs/explanation-architecture.md#deleting-leaves-nothing-behind), [reference-cli](docs/reference-cli.md) |
+| Folder projects (no git): markers, `WorkspaceList`, `create --folder`, `has-files` | [explanation-architecture § Folder projects](docs/explanation-architecture.md#folder-projects-the-filesystem-is-the-truth), [howto-folder-projects](docs/howto-folder-projects.md) |
 | Workspace names (`Names`), rename that never moves a folder, `switchboard path` / `name` | [explanation-architecture § A rename never moves the folder](docs/explanation-architecture.md#a-rename-never-moves-the-folder), [reference-cli](docs/reference-cli.md) |
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
@@ -100,12 +101,16 @@ The ones that broke something before. Each doc above explains why.
   and refuses (`[process-alive]`).
 - **A delete leaves nothing:** every per-workspace store is a row in `Leftovers`, which
   delete, doctor and prune all read (`test/leftovers_test.rb`, `test/no_trace_test.rb`).
+- **A folder project's sessions are its marked subfolders**: the marker, not the config,
+  says what's a session. List workspaces only through `WorkspaceList`
+  (`test/git_listing_guard_test.rb`), and never remove a folder session's files unasked.
 - **Session-name sync: at most one Enter per session per worker.** Don't add a retry.
 - **Hook commands print only JSON or nothing, and exit 0** (`rename-nudge`): a stray byte
   poisons Claude.
 - **Cross-version contracts**: a newer sidebar accepts every older resume payload;
   `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
-  `.switchboard-project`/`.switchboard-session` markers never change meaning; `Creation`
+  `.switchboard-project`/`.switchboard-session` markers (one JSON object each, `v: 1`;
+  new keys only) never change meaning; `Creation`
   records stay readable by older launchers. New `Keymap::ACTIONS` go LAST. A tank shows
   scenery for any `tank-*.json` version it doesn't know; `@sb_tank`, the `sb-tank` title and
   the launcher's exit codes (0 regrow, 75 shell) never change meaning.
@@ -145,6 +150,12 @@ tracks these lines; update them when you re-verify one.
   code / Continue, the cursor on Continue, status `waiting` while open) and on a
   disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
   2.1.335 → 2.1.337.
+- **Folder trust** (folder projects): trusting a parent folder covers its new child
+  folders, hooked or not, and hooks and `--continue` work there; trusting one child doesn't
+  cover its sibling; `claude /exit` exits once its trust question is answered; the answer
+  is `projects[<path>].hasTrustDialogAccepted` in `.claude.json`: verified live on Claude
+  Code 2.1.337. codex-cli 0.173.0 shows no trust dialog in a non-git folder, its global
+  hooks fire there, and `codex resume --last` filters by cwd (checked live, 2026-12-04).
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).

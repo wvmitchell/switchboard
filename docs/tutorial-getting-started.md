@@ -168,6 +168,7 @@ Where to go next:
 
 - [Reference: reading the sidebar](reference-sidebar.md) — every dot, badge, and mark you just saw.
 - [How-to: manage projects](howto-manage-projects.md) — add, clone, rename, remove.
+- [How-to: run agents with no repo](howto-folder-projects.md) — a folder project for a standing agent.
 - [How-to: agent state & sounds](howto-agent-state-and-sounds.md) — tune the dots and sounds.
 - [How-to: keybindings](howto-keybindings.md) — remap `prefix-s`, bind a home key.
 - [How-to: housekeeping](howto-housekeeping.md) — `prune`, `quit`, and `doctor`.
