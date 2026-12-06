@@ -163,7 +163,7 @@ module Switchboard
       tools = File.join(@ops, "tools")
       FileUtils.mkdir_p(tools)
       git(tools, "init", "-q")
-      git(tools, "commit", "-q", "--allow-empty", "-m", "x")
+      git(tools, "-c", "user.name=Switchboard Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "x")
       _, err = Registrar.register(config, tools, name: "tools")
       assert_nil err
       entry, err = Registrar.register(config, @ops)
@@ -382,7 +382,7 @@ module Switchboard
       repo = File.join(dir, "repo")
       FileUtils.mkdir_p(repo)
       git(repo, "init", "-q")
-      git(repo, "commit", "-q", "--allow-empty", "-m", "x")
+      git(repo, "-c", "user.name=Switchboard Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "x")
       outside = path("outside-wt")
       git(repo, "worktree", "add", "-q", "-b", "side", outside)
       code, _, err = delete("linked", "--force")
