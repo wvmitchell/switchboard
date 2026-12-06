@@ -788,3 +788,35 @@ safe today; each is narrow).
   writes (`lock-command`). The snapshot is only fresh while home is visible, so the
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
+
+## Folder projects (v0.89.0) follow-ups
+
+The plan's PR 1c, plus what the v0.89.0 ship reviews found and left for it. Each fails safe
+today (a refusal, or a misleading message), never by removing files.
+
+- **Exit codes and `[tokens]` for `create`/`add`/`clone` refusals.** *Why:* an agent can't
+  tell a name clash from a bad path without parsing text. Deferred from plan:
+  `thoughts/folder-projects-pr1-plan.md` (A30). **Priority:** P1.
+- **`switchboard repair-marker`, and doctor pointing at it.** *Why:* doctor prints a
+  `printf` to restore a lost project marker; a session marker has no repair at all, and a
+  repair needs a generation check (inode or birth time in the record) so it can't mark a
+  replaced folder. Deferred from plan: `thoughts/folder-projects-pr1-plan.md` (A33, A49).
+  **Priority:** P1.
+- **A submodule makes a folder session undeletable.** *Why:* `WorkspaceList.scan` counts any
+  `.git` *file* as a worktree of an outside repo, so a `git clone --recursive` in a session is
+  refused `[linked-worktree]` even forced. *Start in:* read the `gitdir:` line and count it as
+  linked only when it resolves outside the session. **Priority:** P1.
+- **The trust step runs `session_command` raw.** *Why:* a `{task}` placeholder starts the
+  agent on the literal prompt `{task}`. *Start in:* build the command with
+  `Creator.agent_command(cmd, "")` in `Registrar.trust_hint` and `open_trust_pane`.
+  **Priority:** P1.
+- **`Leftovers.files_left` tells folder receipts only by the project marker.** *Why:* with the
+  marker lost and the project inside a repo, doctor could advise `rm -rf` on a session.
+  *Start in:* also reject `r["kind"] == "folder"`. **Priority:** P1.
+- **Kill-path checks.** *Why:* the sidebar's project `d` kills sessions by name prefix without
+  checking each session's path is the project's (new names can't collide, an old config can).
+  *Start in:* `Tmux.kill_project_sessions`. **Priority:** P2.
+- **Smaller ones.** `Registrar.create` checks a clash outside `Config.with_lock` (register
+  re-checks, so a lost race only leaves an orphan repo folder); a scan stopped by an I/O
+  error says "over 20000 entries"; `reserve` doesn't skip a placeholder a renamed session
+  already holds in the names store. **Priority:** P2.
