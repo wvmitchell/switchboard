@@ -411,7 +411,8 @@ workspace it dispatched, so it refuses anything that could lose work.
   anything in the folder switchboard didn't put there (its marker, its Claude hooks file
   while that holds nothing else, `.DS_Store`) is the agent's work, and refuses
   [`[has-files]`](#delete-has-files). Without `--force` only switchboard's own files are
-  removed, one by one, so a file written after the check keeps the folder. A session whose
+  removed, one by one, so a file written after the check keeps the folder, with its marker
+  and hooks file put back. A session whose
   marker can't be read is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
   linked to a folder outside it is [`[linked-worktree]`](#delete-linked-worktree), forced
   or not. There are no branches to remove.
@@ -448,7 +449,9 @@ store), any ignored files, and Claude's history. Each line starts with one prefi
 Anything that failed isn't a line here: it's listed under `[partial]`.
 
 Every failure is one stderr line, `[token] <what>; changed: <none or what>; fix: <what to
-do> (reference-cli.md#delete-<token>)`, then up to 20 indented detail lines. Exit 5 is the
+do> (reference-cli.md#delete-<token>)`, then up to 20 indented detail lines. A control
+character in either (a tab or newline in a file name) prints escaped, as `\x09`, so every
+line stays one line. Exit 5 is the
 "a human's `--force` would proceed" class; its fix never tells an agent to add `--force`.
 
 | Token | Exit |
@@ -557,7 +560,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[process-alive]`, exit 8. A forced delete found a process still running in the folder outside its session; delete never signals one. Seen before anything changed, nothing changed. Seen once the session was closed (it outlived the session's SIGHUP), the session is closed and the folder wasn't touched. A process scan that fails refuses the same way. An agent session (an agent with a terminal) running there is left alone, as an unforced delete leaves it. Fix: stop the process (or close that terminal, or `cd` out of the folder), then retry.
 
 #### delete: changed-during-delete
-`[changed-during-delete]`, exit 8. The re-check after its session closed found new changes, commits or a busy signal, or git refused an unforced removal. The session is closed and the record acknowledged; the workspace still shows. Fix: open it to see what changed (`claude --continue` there resumes the agent), then retry or ask a human.
+`[changed-during-delete]`, exit 8. The re-check after its session closed found new changes, commits or a busy signal, or git refused an unforced removal (for a folder project's session: files appeared in it after the check). The session is closed and the record acknowledged; the workspace still shows. Fix: open it to see what changed (`claude --continue` there resumes the agent), then retry or ask a human.
 
 #### delete: usage
 `[usage]`, exit 64. No target, an unknown flag, or `--creation` without a valid id. Fix: see the synopsis above.
@@ -683,7 +686,9 @@ another project shares. It also reaps orphaned sidebar processes: a
 `switchboard sidebar` whose pane is gone.
 
 A session belongs to the workspace whose folder it was created in, whatever it's
-called, so a renamed workspace's session is never taken for an orphan.
+called, so a renamed workspace's session is never taken for an orphan. A folder
+project's sessions are its marked subfolders, and one whose folder lost its marker but
+still exists keeps its session (`doctor` names the folder).
 
 It also forgets stored names for workspaces that are gone: a name whose folder has been
 missing for 30 days is dropped, reported as `dropped N stored name(s) for workspaces gone
@@ -723,7 +728,7 @@ disagrees with the workspace's; an unreadable names store; sidebars that don't r
 names, or a tmux that can't list its panes), files deleted workspaces left in its stores
 (counted once they're an hour old, with `prune` as the fix) and folders under the worktree
 root that git no longer lists (one a delete left files in says so, with the `rm -rf` and
-then `prune`, and a process still running in one is named first: a detached one with the `kill`, one with a terminal as something to close), the remote links (`⇅`) it sees (or a warning
+then `prune`, and a process still running in one is named first: a detached one with the `kill`, one with a terminal as something to close), each folder project (its session count, a missing folder, or a missing `.switchboard-project` marker with the one-line `printf` that restores it) and any subfolder of one that has lost its `.switchboard-session` marker (named, never offered for `rm -rf`), the remote links (`⇅`) it sees (or a warning
 when Claude is running but its session files are missing, none are in the shape
 switchboard reads, or every live one fails the start-time check, i.e. a Claude update
 moved or reshaped them), a `CLAUDE_CONFIG_DIR` that differs between your shell and tmux
@@ -840,7 +845,7 @@ no-op outside the right tmux context.
 | `check-update` | a visible sidebar, at most every 4 hours (spawned detached) | Homebrew installs: reads the newest release tag and caches it for the update line under the wordmark. Does nothing under `SWITCHBOARD_NO_UPDATE_CHECK`. |
 | `create-workspace <id>` | the sidebar's `n` or `switchboard new` (spawned detached) | Background worker for a dispatched workspace: fetch, `git worktree add`, wire hooks, open the session. |
 | `launch <dest>` | the line the worker types into the new pane | Run the setup script, then start the agent with the task. |
-| `reap-worktree <repo> <path> <branch> …` | the sidebar's `d` (spawned detached) | Remove a workspace's worktree and branches in the background, so the input loop never waits on it. |
+| `reap-worktree <repo> <path> <branch> …` | the sidebar's `d` (spawned detached) | Remove a workspace's worktree and branches (a folder project's session: its folder) in the background, so the input loop never waits on it. |
 | `sync-session-name <dest> <name>` | a rename (spawned detached) | Type `/rename <name>` into the workspace's live Claude sessions when it's safe. |
 | `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe. One worker per tmux server. |
 | `rename-nudge [--stop]` | the Claude `SessionStart` and `Stop` hooks, and Codex's | Print the agent's naming and dispatch instructions; on `--stop`, report the turn's state too. |

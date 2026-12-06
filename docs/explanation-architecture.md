@@ -113,7 +113,8 @@ delete treats anything in the folder that switchboard didn't put there as unsave
 agent or a script is refused (`has-files`), and only a person removes it, with `--force`
 or the sidebar's confirm, which shows what goes. Without that approval, removal deletes
 switchboard's own files one by one and the folder with `rmdir`, never recursively, so a
-file written after the last check keeps the folder. A git checkout inside a session that's
+file written after the last check keeps the folder, and its marker and hooks file go back,
+so what stays is still a working session. A git checkout inside a session that's
 linked to a folder outside it stops even a forced delete.
 
 A folder project can sit inside some git repo (a home directory that's a dotfiles repo puts
