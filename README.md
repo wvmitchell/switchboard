@@ -95,7 +95,7 @@ The full set lives in [`docs/`](docs/README.md):
 
 - **New here?** [Tutorial: getting started](docs/tutorial-getting-started.md) —
   from install to your first switch in about ten minutes.
-- **How-to guides** — [install & upgrade](docs/howto-install-and-upgrade.md) ·
+- **How-to guides** — [install & upgrade](docs/howto-install-and-upgrade.md) (and [the home aquarium](docs/howto-install-and-upgrade.md#the-home-tank-after-an-upgrade)) ·
   [manage projects](docs/howto-manage-projects.md) ·
   [agents with no repo](docs/howto-folder-projects.md) ·
   [agent state & sounds](docs/howto-agent-state-and-sounds.md) ·

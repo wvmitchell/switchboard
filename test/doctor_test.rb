@@ -1419,11 +1419,23 @@ module Switchboard
       assert_includes capture { run_doctor }, "max_branch_history -3"
     end
 
-    private
-
-    def clicks_row(states, config = {})
-      File.write(Config.path, YAML.dump(config))
-      stub_method(Tmux, :mouse_states, -> { states }) { capture { Doctor.doctor_sidebar_clicks(Config.new) } }
+    # Value: protects=doctor flagging a non-boolean home_tank and staying quiet off-tmux;
+    # fails_when=the type row is dropped or the no-server guard prints "no home session";
+    # why_new=HomeTank.status covers the words, not this row; seam=none; no_claim=live facts (stubbed)
+    def test_doctor_home_tank_row
+      row = lambda do |config, line, server|
+        File.write(Config.path, YAML.dump(config))
+        stub_method(HomeTank, :status_line, ->(_c) { line }) do
+          stub_method(Tmux, :query, ->(*) { server ? "x\n" : nil }) { capture { Doctor.doctor_home_tank(Config.new) } }
+        end
+      end
+      out = row.({ "home_tank" => "off" }, "no home session", false)
+      assert_includes out, "home_tank: expected true/false, got \"off\" (treated as true)"
+      refute_includes out, "home tank:", "no tmux server: no status row"
+      assert_includes row.({}, "no home session", true), "home tank: no home session"
+      out = row.({ "home_tank" => false }, "off", false)
+      assert_includes out, "home tank: off"
+      refute_match(/✗/, out, "a boolean is no warning, and the status row is never red")
     end
 
     # Value: protects=doctor says which gate stops clicks and never claims they work when a
@@ -1437,6 +1449,13 @@ module Switchboard
       assert_match(/off \(sidebar_mouse: false in .*; tmux mouse is off too\)/, clicks_row([false, {}], "sidebar_mouse" => false))
       refute_match(/✗/, clicks_row([false, {}]), "an info row, never a failure")
       assert_empty clicks_row(nil), "no server: no row"
+    end
+
+    private
+
+    def clicks_row(states, config = {})
+      File.write(Config.path, YAML.dump(config))
+      stub_method(Tmux, :mouse_states, -> { states }) { capture { Doctor.doctor_sidebar_clicks(Config.new) } }
     end
 
     def capture

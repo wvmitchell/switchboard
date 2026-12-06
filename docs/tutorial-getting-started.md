@@ -65,6 +65,11 @@ left headed `◖═◗ Switchboard`. It's empty except for a hint to add a proje
 This is your anchor: a stable base you can always get back to. The footer at the
 bottom of the pane shows what to press next.
 
+The wide pane beside it is the **home tank**, an aquarium. It's empty for now; once
+you have workspaces, each one is a creature there that moves the way its dot reads
+(one tapping the glass is waiting on you). Press Enter in it if you ever want a plain
+shell instead. From anywhere else, `~` in the sidebar brings you back here.
+
 You've now seen the sidebar. Everything from here is keys inside it. The footer
 only has room for the most common ones, so whenever you forget a key, press
 **`?`** for the full map — on a short pane it splits into pages (`→`/`Space` next, `←` back), and any other key closes it.

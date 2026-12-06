@@ -34,7 +34,7 @@ module Switchboard
       worktree_root projects_root base branch_prefix session_command worktree_creation_command
       prune_on_launch auto_rename diff_counts prewarm background_presence
       remote_link_stale_after update_check sync_session_name count_indicator agent_dispatch
-      max_branch_history sidebar_mouse sounds tmux_keys sidebar_keys projects
+      max_branch_history sidebar_mouse home_tank sounds tmux_keys sidebar_keys projects
     ].freeze
 
     # Top-level keys switchboard once read and no longer does, with what replaced them. Still
@@ -92,6 +92,7 @@ module Switchboard
       # max_branch_history: 10                     # how many branch rows a workspace that has held several branches shows; older ones drop off the list, the branches stay
       # prewarm: true                              # keep off-screen sidebars warm so switching sessions doesn't flash a stale tree
       # sidebar_mouse: true                        # with tmux `mouse on`, a click selects a sidebar row and a click on the highlighted one does what ↵ does; false keeps the sidebar out of the mouse
+      # home_tank: true                            # home's work pane is an aquarium where each workspace is a creature; false gives a plain shell (then: switchboard reload-sidebars)
       # remote_link_stale_after: 120               # minutes a /remote-control-linked session can sit idle before its ⇅ turns grey; false turns it off
       # update_check: true                        # Homebrew installs: a line under the wordmark when a newer release is out (one git ls-remote every few hours); false never checks
       # sync_session_name: true                    # after a rename, type /rename <name> into the workspace's Claude pane, between turns and while nobody is at it (not focused, untouched for 2 s), so its session (and phone list) shows the workspace name
@@ -138,6 +139,7 @@ module Switchboard
         # phone_link: p           # show the row's phone link as a QR
         # move_row_down: J        # move the workspace / project down
         # move_row_up: K          # move the workspace / project up
+        # go_home: "~"            # go to the home session (quoted: a bare ~ is YAML's null)
 
       projects: []   # grown by `a` in the sidebar or `switchboard add <name> <path>`
     YAML
@@ -377,6 +379,17 @@ module Switchboard
     def sidebar_mouse?
       @data.fetch("sidebar_mouse", true) != false
     end
+
+    # Whether home's work pane runs the aquarium (`switchboard tank`) instead of a shell.
+    # On by default; `home_tank: false` gives today's shell the next time home's pane is
+    # born (reload-sidebars reverts a running tank). Global only.
+    def home_tank?
+      @data.fetch("home_tank", true) != false
+    end
+
+    # The raw value, for doctor's type warning: anything but true/false/absent is
+    # treated as true (the `!= false` rule above).
+    def home_tank_raw = @data["home_tank"]
 
     # Seconds a /remote-control-linked session may sit idle before its ⇅ turns grey
     # (a link you likely forgot), or nil when off. Configured in MINUTES (default
