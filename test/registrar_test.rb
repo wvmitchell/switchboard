@@ -123,6 +123,26 @@ module Switchboard
       assert_match(/already exists/, err)
     end
 
+    # Value: protects=a folder that appears between create's existence check and its mkdir (a
+    # racing create, a person's folder) is refused and left untouched, never git-inited or
+    # registered; fails_when=create makes dest with a non-exclusive mkdir (mkdir_p) or ignores
+    # its failure; why_new=only the pre-check was tested, never the exclusive mkdir behind it;
+    # seam=File.exist? (the pre-check, made to lose the race); no_claim=the clash check
+    def test_create_loses_a_race_for_the_folder_and_leaves_it_alone
+      dest = File.join(Config.new.projects_root, "contested")
+      FileUtils.mkdir_p(dest)
+      File.write(File.join(dest, "theirs.txt"), "x")
+      exist = File.method(:exist?)
+      entry = err = nil
+      stub_method(File, :exist?, ->(p) { p == dest ? false : exist.call(p) }) do
+        entry, err = Registrar.create(Config.new, "contested")
+      end
+      assert_nil entry
+      assert_equal "already exists: #{dest}", err
+      assert_equal %w[theirs.txt], Dir.children(dest), "never git-inited"
+      refute Config.new.project("contested")
+    end
+
     def test_create_registers_nothing_when_init_fails
       stub_method(Git, :init, ->(*) { false }) do
         entry, err = Registrar.create(Config.new, "flop")

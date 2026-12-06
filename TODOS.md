@@ -788,3 +788,49 @@ safe today; each is narrow).
   writes (`lock-command`). The snapshot is only fresh while home is visible, so the
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
+
+## Folder projects (v0.89.0) follow-ups
+
+The plan's PR 1c, plus what the v0.89.0 ship reviews found and left for it. Each fails safe
+today (a refusal, or a misleading message), never by removing files.
+
+- **Four small ones first** (the v0.89.0 ship's last review): doctor's `rm -rf` hint must
+  skip any receipt with `kind: folder` (`Leftovers.files_left`, as `resume` does); a bare
+  repository at a session's own root isn't checked for outside worktrees (`WorkspaceList.scan`
+  skips the root); `CodeReload.folder_blind_panes` should use `Tmux.sessions_strict`, so an
+  unreachable tmux refuses instead of passing; `Registrar.create_folder` should run
+  `folder_overlap` on its destination. **Priority:** P1.
+- **Exit codes and `[tokens]` for `create`/`add`/`clone` refusals.** *Why:* an agent can't
+  tell a name clash from a bad path without parsing text. Deferred from plan:
+  `thoughts/folder-projects-pr1-plan.md` (A30). **Priority:** P1.
+- **`switchboard repair-marker`, and doctor pointing at it.** *Why:* doctor prints a
+  `printf` to restore a lost project marker; a session marker has no repair at all, and a
+  repair needs a generation check (inode or birth time in the record) so it can't mark a
+  replaced folder. Deferred from plan: `thoughts/folder-projects-pr1-plan.md` (A33, A49).
+  **Priority:** P1.
+- **The trust step runs `session_command` raw.** *Why:* a `{task}` placeholder starts the
+  agent on the literal prompt `{task}`. *Start in:* build the command with
+  `Creator.agent_command(cmd, "")` in `Registrar.trust_hint` and `open_trust_pane`.
+  **Priority:** P1.
+- **A lost project marker has wide effects.** *Why:* every `switchboard delete` then refuses
+  `[listing-failed]` (fails safe, but for all projects), and `enable-hooks`/`disable-hooks` in
+  that folder fall through to the repo around it. *Start in:* `Deletion.listings` could leave
+  just that project out, as `Reconcile` does; `Model.hook_root` should consult registered
+  `kind: folder` paths before git. **Priority:** P1.
+- **A forced delete trusts the folder it checked.** *Why:* a session folder replaced while its
+  session closes would be removed as the old one; the record has no inode or birth time to
+  tell them apart (the repair-marker generation check needs the same). *Start in:*
+  `Deletion.remove_session_folder`. **Priority:** P2.
+- **Kill-path checks.** *Why:* the sidebar's project `d` kills sessions by name prefix without
+  checking each session's path is the project's (new names can't collide, an old config can).
+  *Start in:* `Tmux.kill_project_sessions`. **Priority:** P2.
+- **Smaller ones.** `Registrar.create` checks a clash outside `Config.with_lock` (register
+  re-checks, so a lost race only leaves an orphan repo folder); a scan stopped by an I/O
+  error says "over 20000 entries"; `reserve` doesn't skip a placeholder a renamed session
+  already holds in the names store; an unforced removal still has a sub-millisecond window
+  between reading and unlinking the hooks file; a forced removal that leaves files drops its
+  receipt without forgetting the name; the Stop hook's folder lookup has no rescue of its own; `Config.remove_project` doesn't take
+  `Config.with_lock`; a sidebar reap and a CLI delete of one session at once can overwrite each
+  other's receipt; a cloned repo with a committed `.switchboard-project` registers as a folder
+  project; a folder delete walks a big session twice.
+  **Priority:** P2.

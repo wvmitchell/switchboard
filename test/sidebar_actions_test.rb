@@ -159,6 +159,175 @@ module Switchboard
       ENV.delete("SWITCHBOARD_BIN")
     end
 
+    # A folder session's d: what it holds is shown before the confirm (count, size, the
+    # newest, a contained repo), and confirming approves its files to the reaper.
+    def folder_sidebar
+      ops = path("worktrees", "ops")
+      dir = File.join(ops, "quiet-fern")
+      FileUtils.mkdir_p(dir)
+      FolderMarkers.write_project(ops)
+      FolderMarkers.write_session(dir, id: "x", epoch: 1)
+      File.write(Config.path, YAML.dump("projects" => [{ "name" => "ops", "path" => ops, "kind" => "folder" }]))
+      sb = sidebar(nodes: [proj("ops"), ws("quiet-fern", path: dir).tap { |n| n[:project] = "ops" }], cursor: 1)
+      sb.instance_variable_set(:@config, Config.new)
+      [sb, ops, dir]
+    end
+
+    # Value: protects=deleting a folder session's files is an informed, explicit choice, and
+    # an empty one is a plain confirm; fails_when=the confirm hides what goes, or the reaper
+    # gets approval unasked; why_new=folder delete is new; seam=Process.spawn, Tmux.kill
+    def test_d_on_a_folder_session_shows_what_goes_and_approves_it
+      sb, ops, dir = folder_sidebar
+      File.write(File.join(dir, "notes.md"), "x" * 2048)
+      FileUtils.mkdir_p(File.join(dir, "repo"))
+      git(File.join(dir, "repo"), "init", "-q")
+      ENV["SWITCHBOARD_BIN"] = "/bin/switchboard"
+      shown = nil
+      asked = nil
+      spawned = nil
+      sb.define_singleton_method(:reload) { |**_kw| }
+      sb.define_singleton_method(:paint_above_prompt) { |lines| shown = lines }
+      sb.define_singleton_method(:drain_input) {}
+      sb.define_singleton_method(:confirm) { |msg| asked = msg }
+      stub_method(Tmux, :session_of, ->(*) { "sb/home" }) do
+        stub_method(Tmux, :kill, ->(*) {}) do
+          stub_method(Process, :spawn, ->(*a, **) { spawned = a; 4242 }) do
+            stub_method(Process, :detach, ->(_) {}) { sb.send(:delete) }
+          end
+        end
+      end
+      assert_equal "delete quiet-fern with its files?", asked
+      assert_match(/\Aholds \d+ file\(s\), [\d.]+ KB\z/, shown[0])
+      assert_match(/\Anewest: notes\.md \(\d+s ago\)\z/, shown[1])
+      assert_includes shown, "contains a git repository at repo"
+      assert_equal ["/bin/switchboard", "reap-worktree", ops, dir, "", Workspaces::FOLDER_REAP, Workspaces::FILES_APPROVED], spawned
+    ensure
+      ENV.delete("SWITCHBOARD_BIN")
+    end
+
+    def test_d_on_an_empty_folder_session_asks_plainly_and_approves_nothing
+      sb, ops, dir = folder_sidebar
+      ENV["SWITCHBOARD_BIN"] = "/bin/switchboard"
+      asked = nil
+      spawned = nil
+      sb.define_singleton_method(:reload) { |**_kw| }
+      sb.define_singleton_method(:confirm) { |msg| asked = msg }
+      stub_method(Tmux, :session_of, ->(*) { "sb/home" }) do
+        stub_method(Tmux, :kill, ->(*) {}) do
+          stub_method(Process, :spawn, ->(*a, **) { spawned = a; 4242 }) do
+            stub_method(Process, :detach, ->(_) {}) { sb.send(:delete) }
+          end
+        end
+      end
+      assert_equal "delete quiet-fern?", asked
+      assert_equal ["/bin/switchboard", "reap-worktree", ops, dir, "", Workspaces::FOLDER_REAP], spawned
+    ensure
+      ENV.delete("SWITCHBOARD_BIN")
+    end
+
+    # Value: protects=the sidebar never asks to delete files it couldn't show; fails_when=the
+    # confirm runs after a preview that didn't fit; why_new=a short pane approved unseen
+    # files; seam=paint_above_prompt (the pane's height)
+    def test_d_on_a_folder_session_too_big_to_show_asks_nothing
+      sb, _ops, dir = folder_sidebar
+      File.write(File.join(dir, "notes.md"), "x")
+      asked = nil
+      flashed = nil
+      sb.define_singleton_method(:paint_above_prompt) { |_lines| false }
+      sb.define_singleton_method(:confirm) { |msg| asked = msg }
+      sb.define_singleton_method(:flash) { |msg| flashed = msg }
+      stub_method(Tmux, :kill, ->(*) { flunk "killed a session it never asked about" }) { sb.send(:delete) }
+      assert_nil asked
+      assert_match(/too much to show here.*switchboard delete quiet-fern/, flashed)
+      assert Dir.exist?(dir)
+    end
+
+    # Value: protects=the trust step's key stays on screen in a narrow sidebar, whatever the
+    # folder's path; fails_when=the prompt leads with the path and truncation cuts the [o];
+    # why_new=a sandbox path cut it off; seam=winsize, read_char (the pane)
+    def test_the_trust_prompt_keeps_its_key_in_a_narrow_sidebar
+      sb = sidebar(nodes: [], cursor: 0)
+      sb.define_singleton_method(:winsize) { [24, 30] }
+      sb.define_singleton_method(:read_char) { |**_kw| "x" }
+      sb.define_singleton_method(:reload) { |**_kw| }
+      out, = capture_io { sb.send(:trust_step, { "name" => "ops", "path" => "/tmp/sandbox-#{'x' * 60}/worktrees/ops" }) }
+      assert_includes out, "[o] trust ops"
+    end
+
+    # Value: protects=the trust step never runs anything without a pane to show it in;
+    # fails_when=open_trust_pane splits with no pane; why_new=the trust step is new; seam=Tmux.run
+    def test_the_trust_step_prints_the_command_when_there_is_no_pane
+      sb, ops, = folder_sidebar
+      ENV.delete("TMUX_PANE")
+      flashed = nil
+      sb.define_singleton_method(:flash) { |msg| flashed = msg }
+      stub_method(Tmux, :run, ->(*) { flunk "nothing opens without a pane" }) do
+        sb.send(:open_trust_pane, "name" => "ops", "path" => ops)
+      end
+      assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
+    end
+
+    # Value: protects=`a` `f` makes a marked, registered folder project, and its trust step
+    # opens a pane in that folder running the project's agent only on `o`; fails_when=add
+    # doesn't route `f`, the trust pane opens elsewhere or runs a hardcoded command, or a
+    # skip key still opens it; why_new=the sidebar's add-folder flow was untested end to end;
+    # seam=Tmux.run, Tmux.broadcast_warm; no_claim=Claude's trust dialog itself
+    def test_a_then_f_makes_a_folder_project_and_only_o_opens_its_trust_pane
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => "codex --yolo", "projects" => []))
+      sb = sidebar(nodes: [])
+      sb.instance_variable_set(:@config, Config.new)
+      ENV["TMUX_PANE"] = "%7"
+      keys = %w[f o f x]
+      names = %w[notes jots]
+      sb.define_singleton_method(:winsize) { [24, 80] }
+      sb.define_singleton_method(:read_char) { |**| keys.shift }
+      sb.define_singleton_method(:prompt_line) { |*| names.shift }
+      sb.define_singleton_method(:reload) { |**| }
+      sb.define_singleton_method(:flash) { |msg| flunk "unexpected flash: #{msg}" }
+      splits = []
+      stub_method(Tmux, :broadcast_warm, ->(**) {}) do
+        stub_method(Tmux, :run, ->(*a) { splits << a; true }) do
+          capture_stdout { 2.times { sb.send(:add) } }
+        end
+      end
+      notes = File.join(path("worktrees"), "notes")
+      assert_equal %w[folder folder], %w[notes jots].map { |n| Config.new.project(n)&.dig("kind") }
+      assert FolderMarkers.project?(notes)
+      assert_equal [["split-window", "-h", "-t", "%7", "-c", notes, "codex --yolo"]], splits, "only o opens a pane"
+      assert_empty keys
+    ensure
+      ENV.delete("TMUX_PANE")
+    end
+
+    # Value: protects=canceling a folder session's build never removes what's in it, and an
+    # untouched one goes to the reaper without file approval; fails_when=discard_built hands a
+    # folder with files to the reaper, approves files, or takes the git path (Creator.untouched?);
+    # why_new=the folder branch of discard_built was untested; seam=Tmux.kill, Process.spawn
+    def test_discarding_a_canceled_folder_build_keeps_a_folder_with_files
+      sb, ops, dir = folder_sidebar
+      ENV["SWITCHBOARD_BIN"] = "/bin/switchboard"
+      File.write(File.join(dir, "draft.md"), "x")
+      flashed = nil
+      spawned = []
+      sb.define_singleton_method(:flash) { |msg| flashed = msg }
+      rec = { "project" => "ops", "path" => dir, "name" => "quiet-fern" }
+      stub_method(Tmux, :kill, ->(*) {}) do
+        stub_method(Process, :spawn, ->(*a, **) { spawned << a; 4242 }) do
+          stub_method(Process, :detach, ->(_) {}) do
+            sb.send(:discard_built, rec)
+            assert_match(/kept quiet-fern: it holds files/, flashed)
+            assert_empty spawned
+            File.delete(File.join(dir, "draft.md"))
+            sb.send(:discard_built, rec)
+          end
+        end
+      end
+      assert_equal [["/bin/switchboard", "reap-worktree", ops, dir, "", Workspaces::FOLDER_REAP]], spawned
+      assert FolderMarkers.session?(dir), "the reaper, not discard, removes it"
+    ensure
+      ENV.delete("SWITCHBOARD_BIN")
+    end
+
     # d on a real row whose build is still in flight cancels the build BEFORE the session
     # is killed, so its launcher can't start an agent in (or GC ring ✘ for) a workspace
     # you just deleted on purpose.

@@ -3,11 +3,10 @@
 require_relative "test_helper"
 
 module Switchboard
-  # This release only recognizes folder projects (projects with no git) and leaves them
-  # alone, so a newer release can create them while this code still runs somewhere. The
-  # hard case is a folder project nested in some git repo (a $HOME that is a dotfiles repo
-  # puts the default worktree root inside one): asking git about it lists that repo's
-  # worktrees as the project's own. Real repos and folders; only tmux is stubbed.
+  # Folder projects (projects with no git) beside git projects. The hard case is a folder
+  # project nested in some git repo (a $HOME that is a dotfiles repo puts the default
+  # worktree root inside one): asking git about it lists that repo's worktrees as the
+  # project's own. Real repos and folders; only tmux is stubbed.
   class FolderMarkersTest < SandboxTest
     NOW = 1_700_000_000
     OLD = NOW - 100
@@ -64,13 +63,18 @@ module Switchboard
 
     # --- the listings -------------------------------------------------------------------
 
-    # Value: protects=a nested folder project never lists its enclosing repo's worktrees;
-    # fails_when=Model asks git about a marked folder; why_new=folder projects are new;
-    # seam=none; no_claim=a newer release's own listing of folder sessions
-    def test_the_model_lists_nothing_for_a_folder_project_even_inside_a_repo
+    # Value: protects=a nested folder project lists its own sessions, never its enclosing
+    # repo's worktrees; fails_when=Model asks git about a marked folder; why_new=folder
+    # projects are new; seam=none; no_claim=none beyond protects
+    def test_the_model_lists_a_folder_projects_sessions_even_inside_a_repo
       refute_empty Git.worktrees(@ops), "the hazard: git answers for the enclosing repo"
       projects = Model.new(config, with_dirty: false).projects
-      assert_empty projects.find { |p| p.name == "ops" }.worktrees
+      ops = projects.find { |p| p.name == "ops" }
+      assert_equal [real(@session)], ops.worktrees.map(&:real_path)
+      refute ops.git?
+      session = ops.worktrees.first
+      assert_nil session.branch
+      refute session.primary, "a folder session is never the project's own checkout"
       assert_equal [real(@feat)], projects.find { |p| p.name == "app" }.worktrees.reject(&:primary).map(&:real_path)
     end
 
@@ -92,10 +96,11 @@ module Switchboard
       assert_equal ["sb/app/gone"], killed
     end
 
-    def test_delete_still_resolves_git_workspaces_beside_a_folder_project
+    def test_delete_lists_folder_sessions_beside_git_workspaces
       listed = Deletion.listings(config)
-      assert_kind_of Hash, listed, "a folder project is skipped, not a failed listing"
-      assert_equal ["app"], listed.keys
+      assert_kind_of Hash, listed
+      assert_equal %w[app ops], listed.keys
+      assert_equal [real(@session)], listed["ops"].map { |w| w[:real] }
     end
 
     def test_a_folder_projects_sessions_are_not_strays_and_their_state_is_kept
@@ -123,12 +128,13 @@ module Switchboard
       stray = File.join(@root, "app", "stray")
       FileUtils.mkdir_p(stray)
       assert_includes Leftovers.stray_folders(config).map { |d| Paths.real_or_self(d) }, real(stray)
-      assert_equal ["app"], Deletion.listings(config).keys, "delete skips it instead of failing every delete"
+      assert_equal %w[app ops plain-ops], Deletion.listings(config).keys, "listed by its markers, not by git"
     end
 
-    def test_hooks_are_refreshed_only_in_git_worktrees
+    def test_hooks_are_refreshed_in_worktrees_and_folder_sessions_only
       trees = Installer.configured_worktrees.map { |p| Paths.real_or_self(p) }
       assert_includes trees, real(@feat)
+      assert_includes trees, real(@session)
       refute_includes trees, real(@outer_wt), "the enclosing repo's worktrees are never touched"
     end
 
@@ -146,89 +152,105 @@ module Switchboard
     def test_a_folder_session_counts_as_a_tree_on_disk
       assert Creation.tree_on_disk?("path" => @session)
       refute Creation.tree_on_disk?("path" => @ops), "the project folder itself is no session"
+      # Value: protects=a folder record keeps its setup guard after its marker is lost;
+      # fails_when=tree_on_disk? reads only the marker; why_new=kind is new; seam=none
+      File.delete(File.join(@session, FolderMarkers::SESSION_MARKER))
+      assert Creation.tree_on_disk?("path" => @session, "kind" => "folder")
+      FileUtils.rm_rf(@session)
+      refute Creation.tree_on_disk?("path" => @session, "kind" => "folder")
     end
 
-    def test_a_folder_sessions_delete_receipt_is_left_for_newer_code
-      receipt = { "path" => @session, "real" => real(@session), "project" => "ops", "repo" => @ops, "name" => "quiet-fern" }
+    # Value: protects=an interrupted folder-session delete is finished from its receipt, and
+    # never with rm -rf advice; fails_when=resume asks git, or files_left offers a folder
+    # session; why_new=folder sessions are new; seam=none; no_claim=none beyond protects
+    def test_a_folder_sessions_delete_receipt_is_finished_without_git
+      receipt = { "path" => @session, "real" => real(@session), "project" => "ops", "repo" => @ops, "name" => "quiet-fern",
+                  "kind" => "folder", "branches" => [], "deleted" => [], "phase" => "removed" }
       DeleteReceipt.write(receipt)
-      result = Deletion.resume(receipt)
-      assert_equal "listing-failed", result.token
-      assert_match(/switchboard upgrade/, result.fix)
+      assert_equal "listing-failed", Deletion.resume(receipt).token, "still listed: not finished"
       assert Dir.exist?(@session), "nothing was touched"
-      # Value: protects=doctor never advises rm -rf for a folder session; fails_when=files_left
-      # stops rejecting folder receipts; why_new=folder sessions are new; seam=none;
-      # no_claim=a newer release's own cleanup of folder sessions
       File.write(File.join(@session, "notes.md"), "mine\n")
       left = Leftovers.files_left(config).map { |d| Paths.real_or_self(d) }
       refute_includes left, real(@session), "a folder session's files are never offered for rm -rf"
-      FileUtils.rm_rf(@session) # gone: git-era code would read this receipt as finishable
-      assert_empty Leftovers.scan(config)[:delete_receipt], "prune leaves it for newer code"
-      refute_empty DeleteReceipt.all, "the receipt survives"
+      FileUtils.rm_rf(@session)
+      result = Deletion.resume(receipt)
+      assert result.ok?, result.what
+      assert_empty DeleteReceipt.all
     end
 
     # --- creating workspaces ------------------------------------------------------------
 
-    # Value: protects=sidebar n / switchboard new never cut a branch or worktree in the repo a
-    # folder project sits in; fails_when=Creator.dispatch reserves for a marked project;
-    # why_new=folder projects are new; seam=none; no_claim=a newer release's own session creation
-    def test_creating_a_workspace_in_a_folder_project_is_refused
+    # Value: protects=sidebar n / switchboard new make a folder session, never a branch or
+    # worktree in the repo the folder project sits in; fails_when=the worker asks git;
+    # why_new=folder projects are new; seam=Tmux (stubbed session open); no_claim=the launch
+    def test_a_session_is_a_new_marked_subfolder_and_git_is_never_asked
       before = Git.worktrees(@outer).map { |w| w[:path] }.sort
-      assert_equal :folder_project, Creator.dispatch(config, "ops", "")
-      assert_empty Creation.all, "no record was written"
+      rec = Creator.dispatch(config, "ops", "")
+      assert_equal "folder", rec["kind"]
+      assert_equal real(@ops), real(File.dirname(rec["path"]))
+      stub_method(Git, :fetch_base, ->(*, **) { flunk "fetched for a folder project" }) do
+        stub_method(Creator, :open_session, ->(*) { false }) { Creator.work(config, rec["id"]) }
+      end
+      built = Creation.find(rec["id"])
+      marker = FolderMarkers.read_session(built["path"])
+      assert_equal rec["id"], marker["id"]
+      assert_equal built["token"], marker["token"], "the generation token lives in the marker"
       assert_equal before, Git.worktrees(@outer).map { |w| w[:path] }.sort
-      refute Git.branch_exists?(@outer, "quiet-fern"), "no branch cut in the enclosing repo"
+      refute Git.branch_exists?(@outer, rec["name"]), "no branch cut in the enclosing repo"
+      exclude = File.join(@outer, ".git", "info", "exclude")
+      refute_match(/settings\.local/, File.exist?(exclude) ? File.read(exclude) : "", "the enclosing repo's excludes are untouched")
     end
 
-    # Value: protects=a record already queued for a folder project never builds; fails_when=the
-    # worker trusts the record; why_new=folder projects are new; seam=none; no_claim=none beyond protects
-    def test_a_queued_record_for_a_folder_project_fails_without_touching_git
-      rec = Creation.create(project: "ops", name: "late-owl", path: File.join(@ops, "late-owl"), task: "")
-      before = Git.worktrees(@outer).map { |w| w[:path] }.sort
-      stub_method(Git, :fetch_base, ->(*, **) { flunk "fetched for a folder project" }) { Creator.work(config, rec["id"]) }
-      assert_equal "failed", Creation.find(rec["id"])["state"]
-      assert_equal before, Git.worktrees(@outer).map { |w| w[:path] }.sort
-      refute Dir.exist?(File.join(@ops, "late-owl"))
-    end
-
-    def test_switchboard_new_refuses_a_folder_project
+    def test_switchboard_new_dispatches_into_a_folder_project
       CLI.instance_variable_set(:@config, nil)
       ENV["TMUX"] = "/tmp/fake-tmux,1,0" # past the inside-tmux check; nothing reaches a server
-      status = nil
+      ENV.delete("SWITCHBOARD_BIN") # the worker can't start: the record fails at once
       _out, err = capture_io do
         CLI.run(%w[new ops])
-      rescue SystemExit => e
-        status = e.status
+      rescue SystemExit
+        nil
       end
-      refute_equal 0, status
-      assert_match(/ops: a folder project needs a newer switchboard/, err)
+      assert_match(/couldn't start the build worker/, err)
+      assert_equal "folder", Creation.all.first["kind"]
     end
 
-    # Value: protects=a newer release's folder session never becomes a row this sidebar's
-    # d/r would run git on; fails_when=inject_creations splices folder-project records;
-    # why_new=folder projects are new; seam=none; no_claim=the record itself stays on disk
-    def test_a_folder_projects_creation_records_get_no_sidebar_row
+    # Value: protects=a folder session being built shows its ◌ row; fails_when=inject_creations
+    # still drops folder-project records; why_new=folder projects are new; seam=none
+    def test_a_folder_projects_creation_records_get_a_sidebar_row
       Creation.create(project: "ops", name: "late-owl", path: File.join(@ops, "late-owl"), task: "")
       Creation.create(project: "app", name: "new-hawk", path: File.join(@root, "app", "new-hawk"), task: "")
       sb = Sidebar.allocate
       sb.instance_variable_set(:@config, config)
       sb.instance_variable_set(:@nodes, [Tree::Node.new(kind: "proj", project: "app"), Tree::Node.new(kind: "proj", project: "ops")])
       sb.send(:inject_creations, Creation.all)
-      assert_equal %w[new-hawk], sb.instance_variable_get(:@nodes).select { |n| n.kind == "ws" }.map(&:name)
-      assert_equal 2, Creation.all.size
+      assert_equal %w[new-hawk late-owl], sb.instance_variable_get(:@nodes).select { |n| n.kind == "ws" }.map(&:name)
     end
 
     # --- commands run from inside a folder project ---------------------------------------
 
-    # Value: protects=new ., rename, enable-hooks and the hook stamp never resolve the repo a
-    # folder project sits in; fails_when=Git.toplevel answers inside one; why_new=folder
-    # projects are new; seam=none; no_claim=a folder project that is itself a git repo
-    def test_git_never_answers_for_a_path_inside_a_folder_project
+    # Value: protects=new ., rename, enable-hooks and the hook stamp resolve a folder session,
+    # never the repo it sits in; fails_when=the resolver asks git first; why_new=folder
+    # projects are new; seam=none; no_claim=none beyond protects
+    def test_a_path_in_a_folder_project_resolves_to_its_session_never_the_repo
       outer_top = real(Git.toplevel(@outer))
-      [@ops, @session].each do |dir|
+      deep = File.join(@session, "notes", "drafts")
+      FileUtils.mkdir_p(deep)
+      [@session, deep].each do |dir|
         assert_nil Git.toplevel(dir), dir
-        assert_nil Model.workspace_at(config, dir), dir
+        assert_equal real(@session), Model.workspace_at(config, dir)&.real_path, dir
+        assert_equal real(@session), Model.hook_root(dir), dir
       end
+      assert_nil Model.workspace_at(config, @ops), "the project's own folder is no workspace"
+      assert_nil Model.hook_root(@ops)
       assert_equal outer_top, real(Git.toplevel(@root)), "the enclosing repo still answers outside it"
+      # An agent that makes its session a repo is still in its session.
+      git(@session, "init", "-q")
+      assert_equal real(@session), Model.workspace_at(config, deep)&.real_path
+      assert_nil Model.workspace_at(config, deep).branch
+      # A copy of the project folder is no project.
+      copy = File.join(@root, "ops-bak")
+      FileUtils.cp_r(@ops, copy)
+      assert_equal :outside, Model.resolve(config, File.join(copy, "quiet-fern")).first
     end
 
     # Value: protects=a git repo kept inside a folder project, or under a stray marker, keeps
@@ -277,24 +299,22 @@ module Switchboard
       refute FolderMarkers.inside?(@root)
     end
 
-    # --- refusing what only a newer release can do -------------------------------------
+    # --- creating and re-adding folder projects ---------------------------------------
 
-    # Value: protects=this release never registers a project named --folder or a git project
-    # for `create --folder`; fails_when=create reads argv[1] only; why_new=the flag is new;
-    # seam=none; no_claim=none beyond protects
-    def test_create_folder_is_refused_in_either_position
-      [%w[create --folder shiny], %w[create shiny --folder]].each do |argv|
+    # Value: protects=`create --folder` makes a folder project wherever the flag sits, never a
+    # git project named --folder; fails_when=create reads argv[1] only; why_new=the flag is
+    # new; seam=CodeReload.folder_blind_panes (no tmux here); no_claim=none beyond protects
+    def test_create_folder_works_in_either_position
+      [%w[create --folder shiny], %w[create glossy --folder]].each do |argv|
         CLI.instance_variable_set(:@config, nil)
-        status = nil
-        _out, err = capture_io do
-          CLI.run(argv)
-        rescue SystemExit => e
-          status = e.status
-        end
-        assert_equal 64, status, argv.join(" ")
-        assert_match(/\[unsupported\].*switchboard upgrade/, err)
+        out, err = capture_io { CLI.run(argv) }
+        assert_empty err, argv.join(" ")
+        assert_match(/created folder project/, out)
+        assert_match(/^cd .* && claude$/, out.lines.last, "the last line is the trust command to paste")
       end
-      assert_equal %w[app ops], Config.new.projects.map { |p| p["name"] }, "nothing was registered"
+      created = Config.new.projects.select { |p| %w[shiny glossy].include?(p["name"]) }
+      assert_equal %w[folder folder], created.map { |p| p["kind"] }
+      created.each { |p| assert FolderMarkers.project?(p["path"]) }
     end
 
     def test_a_name_that_looks_like_an_option_is_refused
@@ -309,15 +329,29 @@ module Switchboard
       assert_match(/can't start with -/, err)
     end
 
-    def test_adding_a_folder_project_is_refused_instead_of_registering_its_repo
+    def test_adding_a_folder_in_a_folder_project_never_registers_its_repo
       sub = File.join(@session, "notes")
       FileUtils.mkdir_p(sub)
-      [@ops, @session, sub].each do |dir|
+      _, err = Registrar.register(config, @ops, name: "ops2")
+      assert_match(/already registered as ops/, err)
+      [@session, sub].each do |dir|
         entry, err = Registrar.register(config, dir, name: "ops2")
         assert_nil entry, dir
-        assert_match(/folder project.*switchboard upgrade/, err)
+        assert_match(/inside folder project ops/, err)
       end
       assert_equal %w[app ops], Config.new.projects.map { |p| p["name"] }
+    end
+
+    # Value: protects=a removed folder project comes back as one, at its own folder, even
+    # inside a repo; fails_when=register asks git first; why_new=re-add is new; seam=none
+    def test_a_removed_folder_project_is_re_added_as_a_folder_project
+      Registrar.unregister(config, "ops")
+      CLI.instance_variable_set(:@config, nil)
+      out, err = capture_io { CLI.run(["add", @ops]) }
+      assert_empty err
+      assert_match(/added ops/, out)
+      ops = Config.new.project("ops")
+      assert_equal ["folder", real(@ops)], [ops["kind"], real(ops["path"])]
     end
 
     def test_cloning_under_an_option_like_name_clones_nothing

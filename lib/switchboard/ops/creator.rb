@@ -46,7 +46,9 @@ module Switchboard
     # Returns [name, dest] or nil.
     def reserve(config, project_name)
       project = config.project(project_name) or return nil
-      root = File.join(config.worktree_root, Placeholder.sanitize(project_name))
+      folder = folder?(project)
+      # A folder project's sessions are its own subfolders, wherever it was registered.
+      root = folder ? project["path"] : File.join(config.worktree_root, Placeholder.sanitize(project_name))
       pending = Creation.all.map { |r| r["path"] }
       PLACEHOLDER_TRIES.times do
         name = Placeholder.generate
@@ -54,7 +56,7 @@ module Switchboard
         # File.symlink? too: an older version's rename left a bridge at the old path, and
         # once its target is deleted the dangling link reads as !exist? yet still blocks git.
         next if File.exist?(dest) || File.symlink?(dest) || pending.include?(dest) ||
-                Git.branch_exists?(project["path"], branch_for(config, name)) ||
+                (!folder && Git.branch_exists?(project["path"], branch_for(config, name))) ||
                 stale_session?(project_name, dest) # a leftover sb/ session would swallow the launch line
 
         return [name, dest]
@@ -64,25 +66,25 @@ module Switchboard
 
     # Reserve a name and write the record that claims it as ONE step under the project's
     # reservation lock, so two panes can never hand out the same placeholder. The
-    # record, or :no_name / :no_record / :folder_project.
+    # record, or :no_name / :no_record.
     # `brief_from: "cli"` marks a brief another agent wrote (`switchboard new`), so the
     # launched agent is told its first message isn't the user asking.
     # `via: "cli"` keeps the record while its tree exists, so `delete --creation` finds it.
     def dispatch(config, project_name, task, brief_from: nil, via: nil)
-      # A folder project's sessions are a newer release's to make: git would add a worktree
-      # to whatever repo the folder sits in.
-      return :folder_project if FolderMarkers.project?(config.project(project_name)&.dig("path"))
-
+      project = config.project(project_name)
+      kind = "folder" if project && folder?(project)
       Creation.with_project_lock(project_name) do
         name, dest = reserve(config, project_name)
         next :no_name unless dest
 
-        Creation.create(project: project_name, name: name, path: dest, task: task, brief_from: brief_from, via: via) || :no_record
+        Creation.create(project: project_name, name: name, path: dest, task: task, brief_from: brief_from, via: via,
+                        kind: kind) || :no_record
       end
     end
 
+    def folder?(project) = WorkspaceList.folder?(project["path"], project["kind"])
+
     SPAWN_FAILED = "couldn't start the build worker"
-    FOLDER_PROJECT = "a folder project needs a newer switchboard; run `switchboard upgrade`"
 
     # Detach the worker for a dispatched record (the sidebar's `n` and `switchboard new`).
     # It daemonizes itself (setsid), so the caller closing mid-build can't take it down.
@@ -132,12 +134,15 @@ module Switchboard
 
       project = config.project(rec["project"])
       return Creation.mark_failed(id, "worktree_add", "unknown project") unless project
-      return Creation.mark_failed(id, "worktree_add", FOLDER_PROJECT) if FolderMarkers.project?(project["path"])
 
-      Git.fetch_base(project["path"], project["base_ref"], timeout: Git::FETCH_DEADLINE) # best-effort, so a stalled fetch never pins the row on ◌
-      return unless Creation.find(id)&.dig("state") == "building" # canceled during a slow fetch
+      if folder?(project)
+        name, dest, err, token = add_folder(config, rec)
+      else
+        Git.fetch_base(project["path"], project["base_ref"], timeout: Git::FETCH_DEADLINE) # best-effort, so a stalled fetch never pins the row on ◌
+        return unless Creation.find(id)&.dig("state") == "building" # canceled during a slow fetch
 
-      name, dest, err = add_reserved(config, project, rec)
+        name, dest, err = add_reserved(config, project, rec)
+      end
       unless dest
         # A tree the rollback couldn't remove is still an un-set-up tree on disk.
         cur = Creation.find(id)
@@ -145,7 +150,7 @@ module Switchboard
         return Creation.mark_failed(id, "worktree_add", err)
       end
 
-      stamp = stamp_generation(id, dest)
+      stamp = token ? { token: token } : stamp_generation(id, dest)
       unless Creation.update(id, unless_state: %w[canceled failed], name: name, path: dest, worktree_added: true, **stamp)
         # Canceled mid-add. A tree we can't prove untouched stays — then record that it
         # exists, so GC keeps the guard that re-enters it as a plain shell.
@@ -229,6 +234,47 @@ module Switchboard
       end
       # Racers took every name we tried: say the last thing git said, not that names ran out.
       [nil, nil, err ? "#{err}; gave up after #{PLACEHOLDER_TRIES} tries" : "no free workspace name"]
+    end
+
+    # A folder session: a new subfolder (made exclusively, so one already there, someone's or
+    # a racer's, moves the record to a fresh name) holding its session marker, which carries
+    # the record's id, the birth order and the generation token (no git admin dir to hold
+    # it). [name, dest, nil, token] or [nil, nil, msg].
+    def add_folder(config, rec)
+      name = rec["name"]
+      dest = rec["path"]
+      PLACEHOLDER_TRIES.times do
+        begin
+          Dir.mkdir(dest)
+        rescue Errno::EEXIST
+          taken = dest
+          name, dest = Creation.with_project_lock(rec["project"]) do
+            picked = reserve(config, rec["project"])
+            picked && Creation.update(rec["id"], name: picked[0], path: picked[1]) ? picked : nil
+          end
+          next if dest
+
+          park(rec["id"], taken)
+          return [nil, nil, "no free workspace name"]
+        rescue SystemCallError => e
+          return [nil, nil, "couldn't make #{dest}: #{e.message}"]
+        end
+
+        token = "#{rec['id']}-#{SecureRandom.hex(8)}"
+        begin
+          FolderMarkers.write_session(dest, id: rec["id"], epoch: (Time.now.to_f * 1000).to_i, token: token)
+        rescue StandardError => e
+          left = begin
+            Dir.rmdir(dest)
+            ""
+          rescue SystemCallError
+            "; left #{dest}"
+          end
+          return [nil, nil, "couldn't write #{File.join(dest, FolderMarkers::SESSION_MARKER)}: #{e.message}#{left}"]
+        end
+        return [name, dest, nil, token]
+      end
+      [nil, nil, "no free workspace name"]
     end
 
     # A failed build must never name a folder that's someone else's: their row would wear our
@@ -373,6 +419,7 @@ module Switchboard
     # already have written there. Anything else stays put — the canceled record keeps
     # re-entry on a plain shell until you delete it. True when it was removed.
     def discard(config, project, name, dest)
+      return WorkspaceList.remove_own(dest) if folder?(project) # only switchboard's own files, never recursively
       return false unless untouched?(dest, project["base_ref"])
 
       Git.remove_worktree(project["path"], dest, force: true)
@@ -555,7 +602,8 @@ module Switchboard
       # A config we can't read can't say what setup to run; treating that as "no setup"
       # would certify an un-set-up tree and let a later re-entry start the agent on it.
       # Same for a setup it reads but can't run.
-      if config.load_error || !config.project(rec["project"]) || config.setup_invalid?(rec["project"])
+      folder = rec["kind"] == "folder"
+      if config.load_error || !config.project(rec["project"]) || config.setup_invalid?(rec["project"], folder: folder)
         Creation.mark_failed(id, "config", from: "launching")
         notify_pane(out, Creation.long_reason("reason" => "config"))
         return 1
@@ -568,7 +616,7 @@ module Switchboard
       else
         ENV.delete("SWITCHBOARD_BRIEF_FROM")
       end
-      status = run_setup(config, rec["project"], dest)
+      status = run_setup(config, rec["project"], dest, folder: folder)
       unless status.nil? || status.zero?
         Creation.mark_failed(id, "setup", status, from: "launching")
         notify_pane(out, Creation.long_reason(Creation.find(id) || rec))
@@ -592,8 +640,9 @@ module Switchboard
       0
     end
 
-    def run_setup(config, project_name, dest)
-      script = config.worktree_creation_command_for(project_name) or return nil
+    # A folder project runs only its own setup: the global one is for checkouts.
+    def run_setup(config, project_name, dest, folder: false)
+      script = (folder ? config.folder_setup_for(project_name) : config.worktree_creation_command_for(project_name)) or return nil
       env = { "SWITCHBOARD_PROJECT_PATH" => config.project(project_name)&.fetch("path", nil),
               "SWITCHBOARD_WORKTREE_PATH" => dest }.compact
       system(env, "sh", "-ec", script, chdir: dest)

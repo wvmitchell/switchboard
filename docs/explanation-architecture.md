@@ -44,10 +44,10 @@ the territory *is* the map.
 
 Nothing outside one adapter asks git for that list directly, though. Every caller lists
 a project's workspaces through `WorkspaceList`, and asks which repo a path belongs to
-through `Model` (`hook_root`, `workspace_at`) or `Registrar`. Today those answer exactly
-as git does. The point is that a project with no git behind it will answer through the
-same few places once switchboard has one, instead of every caller asking git about
-whatever repo happens to enclose it. `test/git_listing_guard_test.rb` fails when a new direct call appears.
+through `Model` (`hook_root`, `workspace_at`) or `Registrar`. For a git project those
+answer exactly as git does; a [folder project](#folder-projects-the-filesystem-is-the-truth),
+which has no git behind it, answers through the same few places from its markers instead
+of every caller asking git about whatever repo happens to enclose it. `test/git_listing_guard_test.rb` fails when a new direct call appears.
 
 ### The PR cache keeps a badge as long as its branch
 
@@ -80,29 +80,55 @@ replacing it. Around that:
   write run under a lock on the cache file, and the branch lists are read inside it, so a
   refresh that fetched before a delete can't write the deleted branch's badge back.
 
-### Folder projects are left alone
+### Folder projects: the filesystem is the truth
 
-A coming release adds folder projects: projects with no git behind them, whose sessions
-are plain subfolders. A folder project's own folder holds a `.switchboard-project` marker
-file, and each of its sessions holds a `.switchboard-session` marker.
+Some agents have no repo to work in: a standing agent that watches the other workspaces,
+or a caretaker that keeps notes. A *folder project* gives them a workspace anyway. It's a
+project with no git behind it, and each of its sessions is a plain subfolder of the
+project's folder.
 
-This release can't create one, but it recognizes the marker and leaves the project alone:
-it lists no workspaces for it (not even one a newer release is still building), never
-prunes its sessions or calls their state orphaned, never treats its folders as strays,
-and leaves its delete receipts for newer code. That matters because a folder project can
-sit inside some git repo (a home directory that's a dotfiles repo puts the default
-worktree root inside one), and asking git about it would list that repo's worktrees as the
-project's own. So git's answer for "which repo is this path in" is no repo at all anywhere
-inside a folder project that sits in that repo, reached directly or through a symlink: a
-command run from a session there (`switchboard new .`, `rename`, `enable-hooks`) finds no
-workspace rather than the enclosing repo's. The check stops at the repo's own top, so a
-repo kept inside a folder project still answers for itself. `switchboard create --folder`,
-`switchboard add` on a marked folder (or any folder inside one) and a new workspace in one
-(`n`, `switchboard new`) refuse and point at `switchboard upgrade`: git would otherwise add
-a worktree and a branch to the enclosing repo.
+With no git to ask, the folders say what they are. The project's folder holds a
+`.switchboard-project` marker, and each session holds a `.switchboard-session` marker:
+one small JSON object carrying the record that built it, its birth time (which orders the
+rows) and the token that proves a folder is the one that record built. The config says
+`kind: folder` too, so a project whose marker went missing is never mistaken for
+something git should answer for, but the markers decide which subfolders are sessions.
+Keeping that on disk rather than in a session registry keeps the config what it always
+was, a list of projects, and means no two sidebars can disagree about a list they both
+write.
 
-The markers are a cross-version contract: their names and meaning never change, so code
-from any release can tell what it's looking at.
+A session is a subfolder, not the project's folder itself, because everything an agent
+keeps is keyed by the folder it starts in: Claude's history and `--continue`, Codex's
+resume, switchboard's own name, order and dot. One folder per session keeps those apart,
+exactly as worktrees do. Claude asks to trust a folder the first time it starts in one;
+trusting the project's folder once covers every session made under it, so that step is
+offered once, when the project is made, and never done for you (Claude's trust store is
+its own).
+
+Every caller lists a project's workspaces through one seam, so most of switchboard doesn't
+know the difference. The places that do are the places git would have answered: a
+session has no branch, no PR and no diff count; it runs no global setup; rename changes
+only its name and session; and delete can't ask git whether the agent's work is saved. So
+delete treats anything in the folder that switchboard didn't put there as unsaved work: an
+agent or a script is refused (`has-files`), and only a person removes it, with `--force`
+or the sidebar's confirm, which shows what goes. Without that approval, removal deletes
+switchboard's own files one by one and the folder with `rmdir`, never recursively, so a
+file written after the last check keeps the folder, and its marker and hooks file go back,
+so what stays is still a working session. A git checkout inside a session that's
+linked to a folder outside it stops even a forced delete.
+
+A folder project can sit inside some git repo (a home directory that's a dotfiles repo puts
+the default worktree root inside one), and asking git about it would list that repo's
+worktrees as the project's own. So "which workspace is this path in" asks the folder
+projects first, by realpath against each registered project's folder, and git only
+outside them. Git's own "which repo is this" answers no repo anywhere inside a folder
+project that sits in that repo, and the check stops at the repo's top, so a repo kept
+inside a session (an agent's `git init`) still answers for itself. Releases from before
+folder projects leave a marked project alone entirely, and a folder project can't be made
+while a sidebar running one is up.
+
+The markers are a cross-version contract: their names, format and meaning never change
+(new keys only), so code from any release can tell what it's looking at.
 
 ## One data model, one front-end
 

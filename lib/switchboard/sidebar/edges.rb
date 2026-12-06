@@ -248,7 +248,7 @@ module Switchboard
       # per project at once; the rest catch up on later reloads.
       def refresh_stale_prs(config)
         config.projects
-              .reject { |p| FolderMarkers.project?(p["path"]) } # no PRs, so never fresh: no slot
+              .reject { |p| WorkspaceList.folder?(p["path"], p["kind"]) } # no PRs, so never fresh: no slot
               .map { |p| p["name"] }
               .select { |name| Pr.stale?(name, BACKSTOP_TTL) }
               .first(MAX_SPAWN_PER_RELOAD)

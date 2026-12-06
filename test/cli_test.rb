@@ -99,7 +99,7 @@ module Switchboard
     # actually registers.
 
     def test_create_project_warns_without_a_name
-      assert_output("", /usage: switchboard create/) { CLI.send(:create_project, nil) }
+      assert_output("", /usage: switchboard create/) { CLI.send(:create_project, []) }
     end
 
     def test_create_project_creates_and_registers
@@ -107,7 +107,7 @@ module Switchboard
       git(nil, "config", "--global", "user.name", "Switchboard Test")
       Config.scaffold
       CLI.instance_variable_set(:@config, nil) # config memoizes; re-read this sandbox's file
-      assert_output(/created \+ added shiny/, "") { CLI.send(:create_project, "shiny") }
+      assert_output(/created \+ added shiny/, "") { CLI.send(:create_project, ["shiny"]) }
       assert Config.new.project("shiny"), "the new repo is registered"
     end
 

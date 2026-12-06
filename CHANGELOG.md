@@ -10,6 +10,34 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.89.0] — Projects with no git, for agents that don't work on code (2026-12-06)
+
+### Added
+- **Folder projects.** `switchboard create --folder ops` (or `a`, then `f`, in the sidebar)
+  makes a project with no repo behind it, for a standing agent that watches your other
+  workspaces or tidies notes. Each session is its own subfolder and gets everything a
+  workspace has: a dot, a sound when it finishes, a name it can choose, a tmux session and
+  a clean delete. There's no branch, PR badge or diff count, and the global setup command
+  doesn't run there. See `docs/howto-folder-projects.md`.
+- After making one, switchboard prints the command to trust its folder once in Claude, so
+  its sessions start without the trust dialog. In the sidebar, `o` opens a pane there to
+  answer it.
+- **A folder session's files are never deleted unasked.** If its agent left anything,
+  `switchboard delete` refuses with `[has-files]` (exit 5) and lists what's there, naming
+  any git repository inside first; `--force` is the override. The sidebar's `d` shows how
+  many files, how big, and the newest before it asks. A git checkout inside that's linked to
+  a folder outside it stops the delete even when forced (`[linked-worktree]`).
+- `switchboard add <path>` with just a path re-adds a folder project you removed, sessions
+  and all.
+- `switchboard doctor` lists each folder project with its session count, and names a lost
+  marker file with the one-line command that restores it. Prune never stops the agent in
+  a session whose marker went missing.
+
+### Changed
+- Project names that would share a folder or tmux sessions with one already registered
+  (`Ops` beside `ops`, `a.b` beside `a-b`) are refused when you add, clone or create.
+- Delete output escapes tabs and newlines in file names, so a name can't fake extra lines.
+
 ## [0.88.1] — Tank creatures spread out when the pane grows (2026-12-06)
 
 ### Fixed
