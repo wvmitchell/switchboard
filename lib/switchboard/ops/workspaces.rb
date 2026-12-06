@@ -10,6 +10,16 @@ module Switchboard
     FOLDER_REAP = "--folder"
     FILES_APPROVED = "--files-approved"
 
+    # Just before quit_all: note which workspaces are running so the next start brings them
+    # back (Restore), stop a restore that's still running, and say what will come back:
+    # [will resume, [[worktree, code]] that won't].
+    def prepare_quit(config)
+      wts = Model.new(config, with_dirty: false).projects.flat_map(&:worktrees).reject(&:primary)
+      Restore.before_quit(config, wts)
+    rescue StandardError
+      [0, []]
+    end
+
     # Tear down every sb/ session. Returns the sessions it killed. Cancels first: an in-flight
     # build must not open a session after the kill.
     def quit_all

@@ -276,6 +276,13 @@ module Switchboard
       end
     end
 
+    # Which tmux server this is: its pid and start time, or nil without one. A server
+    # started after another died on the same socket has a new pair.
+    def server_identity
+      out = query("display-message", "-p", "#\{pid}-#\{start_time}")&.strip
+      out&.match?(/\A\d+-\d+\z/) ? out : nil
+    end
+
     # The terminals of a session's panes, its sidebar aside, or nil when tmux couldn't say.
     def session_pane_ttys(name)
       out = query("list-panes", "-s", "-t", "=#{name}", "-F", "#\{pane_tty}\t#\{pane_title}")

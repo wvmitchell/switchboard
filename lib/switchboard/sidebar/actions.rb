@@ -60,8 +60,9 @@ module Switchboard
       # in the loop (returns true). Confirmed, we return false too, so a no-server
       # quit (nothing to kill) still drops out cleanly.
       def quit
-        return true unless confirm("quit all switchboard sessions?")
+        return true unless confirm("quit all switchboard sessions? (agents resume when switchboard starts again)")
 
+        Workspaces.prepare_quit(@config)
         Workspaces.quit_all
         false
       end
@@ -116,7 +117,7 @@ module Switchboard
         fresh = Tmux.session_for(wt).nil?
         start = entry_command(node, wt)
         Tmux.go(wt, start: start)
-        Resume.launched(node.path) if fresh && @resuming
+        Resume.launched(node.path) if fresh && @entry_resumes
         drop_queued_keys
       end
 
@@ -141,12 +142,12 @@ module Switchboard
       # A workspace whose agent's conversation was recorded resumes it (Resume.for_open). One
       # that can't, for a reason worth knowing, says why in the pane before the fresh start.
       def entry_command(node, wt)
-        @resuming = false
+        @entry_resumes = false
         rec = @creation_for[node.path]
         if Creation.certified?(rec)
           resume, reason = Resume.for_open(@config, wt)
           if resume
-            @resuming = true
+            @entry_resumes = true
             return resume
           end
 

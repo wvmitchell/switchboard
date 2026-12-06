@@ -1186,8 +1186,9 @@ reboot, a crash or a dead tmux server does the same without asking. Before, open
 workspace again started its agent from scratch: the conversation was still on disk, but
 getting back to it meant a `/resume` by hand, and a monitor also had to be re-armed.
 
-Now each workspace remembers which conversation its agent is in, and opening the workspace
-again resumes that conversation: `claude --resume <id>` or `codex resume <id>`, built on
+Now each workspace remembers which conversation its agent is in, and the workspaces that
+were running come back on their own the next time switchboard starts, each resuming that
+conversation: `claude --resume <id>` or `codex resume <id>`, built on
 the project's own `session_command` so its flags come along. A Claude session that had
 Remote Control gets it back, and one that was running a background monitor or loop (it had
 declared a [`∞`](#background-monitors-the-)) is told so in one line and picks it back up:
@@ -1218,6 +1219,30 @@ that was resumed and never prompted sends no hook when you `/quit` it, so the si
 forgets that one when it sees the pane back at a shell. Deleting a workspace removes its
 record like every other per-workspace store.
 
+### Coming back on its own
+
+Every visible sidebar notes which workspaces have a session, in a small file per tmux
+server: the "live set". `q` writes it one last time before it closes anything, and prints how
+many agents will come back. After a crash or a reboot, the last scan's set is the one that
+counts.
+
+Each set belongs to a generation: the tmux server's pid and start time, plus a counter `q`
+bumps. When a sidebar starts and finds a set from another generation, the previous run of
+switchboard went down, so it spawns `switchboard resume-all`. That run takes a lock (many
+sidebars start at once after a restart, but one run restores), recreates each workspace's
+session detached with its sidebar, and types the resume command, monitors first and a couple
+of seconds apart. The sidebar's footer reads "resuming 2 of 5" meanwhile. The set is deleted
+when the run finishes, so a second start restores nothing.
+
+The counter is what makes `q` count even when the tmux server stays up (another tmux
+session can keep it alive): the next start sees the set as the previous generation's. A
+`q` during a restore stops it before the next workspace, and so does a tmux server that
+dies mid-run.
+
+Only workspaces in the set come back: one whose session you closed by hand dropped out of
+the set, and comes back when you open it. A workspace not seen running for two weeks
+doesn't come back on its own either.
+
 ### When it starts fresh instead
 
 A resume needs the conversation to be safely the same one. Opening a workspace starts a
@@ -1231,6 +1256,12 @@ fresh agent, today's behavior, when:
 | `worktree-changed` | The worktree was removed and recreated at the same path | Nothing; it's a different checkout |
 | `resume-failed` | The last two resumes didn't come up (about ten seconds after launch, the agent wasn't running) | Start the agent by hand; its next conversation is recorded |
 | `command-not-plain` | `session_command` can't be extended safely (shell syntax, or flags like `claude -p`, `--continue`, `codex exec`) | Put the extra setup in a wrapper script on your `PATH` and make `session_command` call it plainly |
+
+Restoring on start adds a few of its own: `session-exists` (the workspace already has a
+session), `stale-record` (not seen running for two weeks), `worktree-gone`, `deleting` (a
+delete is in progress), `not-set-up` (a dispatched build whose setup hasn't succeeded) and
+`canceled` (a `q` or a new tmux server stopped the run). `switchboard resume-all --dry-run`
+shows the code for each workspace.
 
 The new pane prints the code before the fresh agent starts, and `doctor` lists every
 workspace that won't resume. A workspace with no recorded conversation, or with
@@ -1258,8 +1289,9 @@ It doesn't affect `switchboard restart-stale`, which restarts running sessions i
 ### Try it
 
 Start an agent in a workspace and send it a message you'll recognize. Press `q` in the
-sidebar (or run `switchboard quit`), then run `switchboard` and open the workspace again:
-the agent comes back in the same conversation, with your message above the prompt. For
+sidebar (or run `switchboard quit`), then run `switchboard`: within a few seconds the
+workspace is back in the tree, and opening it shows the agent in the same conversation, with
+your message above the prompt. For
 Codex, trust the hook block in Codex's `/hooks` first: until then Codex runs none of
 switchboard's hooks, so there is nothing recorded to resume.
 

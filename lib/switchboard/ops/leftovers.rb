@@ -26,8 +26,10 @@ module Switchboard
     # `reserve-*.lock` files in the creation dir outlive every record by design.
     # delete-traces holds `delete`'s crash reports, dropped after TRACE_AGE. The home tank's
     # snapshot (one `tank-*.json` per tmux server) and its log hold ids, not paths.
+    # resume-server holds per-server sets of many workspaces: delete edits its workspace out
+    # (Restore.forget) instead of removing a file.
     GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces
-                tank-*.json tank.log resume-canary].freeze
+                tank-*.json tank.log resume-canary resume-server].freeze
     TRACE_AGE = 7 * 86_400
 
     # file: the entry's file; path: the folder it belongs to (nil for pid-keyed rows);
@@ -95,6 +97,7 @@ module Switchboard
     # Returns [{ row => removed count }, files it couldn't remove].
     def clear_workspace(real, except: [], pids: [])
       removed = Hash.new(0)
+      Restore.forget(real)
       stuck = (dirs.keys - except - %i[session_locks names restart_worker restart_request restart_capture]).flat_map do |row|
         mine = owned(row, real)
         mine.each { |i| File.delete(i.file) rescue nil }

@@ -32,6 +32,7 @@ module Switchboard
       "ops/registrar" => 2,            # a repo's or a re-added folder project's default project name
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
       "ops/restart" => 2,              # the argv word named claude, and a store file's key
+      "ops/restore" => 1,              # a store file's own name
       "ops/resume" => 6,               # argv words naming claude/codex, and terminal names
       "ops/sandbox" => 1,              # a sandbox file named after its checkout
       "ops/session_name" => 1,         # display_name's own fallback

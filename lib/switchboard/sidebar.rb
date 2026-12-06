@@ -210,6 +210,7 @@ module Switchboard
         cursor_to_current # a freshly summoned sidebar starts on the workspace it's in
       end
       reconcile_on_launch if @home && @config.prune_on_launch? && !@reloader.resume # a reload isn't a launch
+      Restore.spawn if !@reloader.resume && Restore.due? # bring back what was running before the restart
       @last_scan = monotonic
       loop do
         maybe_reexec # returns only when no reload is due (or it failed safe)
@@ -535,6 +536,8 @@ module Switchboard
         Worktree.new(project: n.project, path: n.path, branch: n.branch, dirty: false, pr: nil, base: nil, primary: false)
       end
       Resume.clear_ended_resumes(wts)
+      Restore.note_live(wts)
+      @restore_progress = Restore.in_progress
     rescue StandardError
       nil
     end

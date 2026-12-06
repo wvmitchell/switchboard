@@ -707,6 +707,35 @@ clears every agent-state file (so a torn-down agent doesn't read as still
 working), and first cancels any workspace still being built in the background, so
 no agent starts after it. Works outside tmux. The sidebar's `q` does the same (with a confirm).
 
+Before closing anything it notes which workspaces are running, so the next start brings them
+back (see [`resume-all`](#switchboard-resume-all---dry-run)), and prints what will come back:
+
+```
+2 agents will resume the next time switchboard starts (resume_on_restart)
+  api/retry-backoff won't: [command-not-plain] session_command can't be extended to resume
+```
+
+A running workspace with no recorded conversation isn't listed. A restore still running is
+stopped before its next workspace.
+
+### `switchboard resume-all [--dry-run]`
+Bring back the workspaces whose sessions were running when switchboard last went down (`q`, a
+crash, a reboot, a dead tmux server), each resuming its agent's conversation. It runs on its own:
+the first sidebar to start after a restart spawns it, and a lock keeps it to one run per tmux
+server. Monitors come back first, a couple of seconds apart (ten after one that's told to pick
+its loop back up). One line per workspace:
+
+```
+api/new-auth-flow  resumed claude
+web/dark-mode  skip: agent-alive
+```
+
+`--dry-run` says what would come back and changes nothing; with no restart pending it shows
+what the next one would bring back. Exits 0 (ran, or nothing to do), 75 (another run holds
+the lock), or 1 (no tmux server, or an unexpected error, which is kept for `doctor`). The
+skip codes are explained in
+[Coming back after a restart](explanation-agent-presence.md#when-it-starts-fresh-instead).
+
 ### `switchboard doctor`
 Check the install and report anything off: `tmux`/`git`/`gh` on PATH, config
 present + parseable, unrecognized top-level config keys (the misindented-nested-key
