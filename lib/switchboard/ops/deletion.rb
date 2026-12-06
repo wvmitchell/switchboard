@@ -959,7 +959,7 @@ module Switchboard
       [escape(head), *details]
     end
 
-    def escape(text) = text.to_s.scrub.gsub(/[\x00-\x08\x0b-\x1f\x7f]/) { |c| format("\\x%02x", c.ord) }
+    def escape(text) = text.to_s.scrub.gsub(/[\x00-\x1f\x7f]/) { |c| format("\\x%02x", c.ord) }
 
     def traces_dir = Paths.state("SWITCHBOARD_DELETE_TRACES_DIR", "delete-traces")
 

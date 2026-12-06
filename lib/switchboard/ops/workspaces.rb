@@ -76,6 +76,7 @@ module Switchboard
     def remove_folder_files(repo, path, files_approved)
       return nil unless Dir.exist?(path)
       return "it's no longer a folder in its project" unless Paths.real_or_nil(File.dirname(path)) == Paths.real_or_nil(repo) && FolderMarkers.real_dir?(path)
+      return "its session marker can't be read" unless FolderMarkers.read_session(path).is_a?(Hash) # as delete's [not-yours]
 
       if files_approved
         linked = Deletion.linked_worktrees(path, WorkspaceList.scan(path))

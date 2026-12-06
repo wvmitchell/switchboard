@@ -154,6 +154,24 @@ module Switchboard
       refute config.project("tools")
     end
 
+    # Value: protects=a folder project is never re-added around a registered git project (its
+    # sessions are its subfolders, and git would answer for that one); fails_when=
+    # folder_overlap checks only the folder-inside-a-project direction; why_new=re-add's
+    # holds-a-project refusal was untested; seam=none
+    def test_a_folder_project_holding_a_registered_repo_is_not_re_added
+      Registrar.unregister(config, "ops")
+      tools = File.join(@ops, "tools")
+      FileUtils.mkdir_p(tools)
+      git(tools, "init", "-q")
+      git(tools, "commit", "-q", "--allow-empty", "-m", "x")
+      _, err = Registrar.register(config, tools, name: "tools")
+      assert_nil err
+      entry, err = Registrar.register(config, @ops)
+      assert_nil entry
+      assert_match(/holds project tools/, err)
+      assert_equal %w[tools], Config.new.projects.map { |p| p["name"] }
+    end
+
     def test_projects_marks_a_folder_project
       CLI.instance_variable_set(:@config, nil)
       out, = capture_io { CLI.run(%w[projects]) }
@@ -199,11 +217,14 @@ module Switchboard
       assert FolderMarkers.session?(notes)
     end
 
-    # Value: protects=a file written between the check and the removal keeps the folder and
-    # its marker; fails_when=remove_own deletes recursively or loses the marker; why_new=the
-    # rmdir removal is new; seam=WorkspaceList.user_entries (the check that went stale)
+    # Value: protects=a file written between the check and the removal keeps the folder, its
+    # marker and its hooks; fails_when=remove_own deletes recursively or restores only the
+    # marker; why_new=the rmdir removal is new; seam=WorkspaceList.user_entries (the check
+    # that went stale)
     def test_a_file_written_after_the_check_keeps_the_folder_and_its_marker
       dir = session("late")
+      AgentHooks.enable(dir)
+      hooks = File.read(File.join(dir, WorkspaceList::SETTINGS))
       stub_method(WorkspaceList, :user_entries, lambda { |_|
         File.write(File.join(dir, "late.txt"), "x")
         []
@@ -212,6 +233,7 @@ module Switchboard
       end
       assert File.exist?(File.join(dir, "late.txt"))
       assert_equal "id-late", FolderMarkers.read_session(dir)["id"], "the marker is back"
+      assert_equal hooks, File.read(File.join(dir, WorkspaceList::SETTINGS)), "its hooks are back"
     end
 
     # Value: protects=a folder project's sessions run only its own setup; fails_when=the
@@ -229,6 +251,74 @@ module Switchboard
                                         "projects" => [{ "name" => "ops", "path" => @ops, "kind" => "folder" }]))
       refute config.setup_invalid?("ops", folder: true), "a global it never runs can't stop it"
       assert config.setup_invalid?("ops")
+    end
+
+    # Value: protects=two `n` on one folder project build two folders, and a folder that
+    # appears at a reserved name (a racer's, a person's) is never marked or claimed;
+    # fails_when=add_folder reuses an existing folder or both records share one; why_new=the
+    # exclusive mkdir and re-reserve were untested; seam=Creator.open_session (no tmux)
+    def test_two_creations_get_their_own_folders_and_a_taken_one_is_left_alone
+      first = Creator.dispatch(config, "ops", "")
+      second = Creator.dispatch(config, "ops", "")
+      refute_equal first["path"], second["path"]
+      FileUtils.mkdir_p(first["path"])
+      File.write(File.join(first["path"], "theirs.md"), "x")
+      stub_method(Creator, :open_session, ->(*) { false }) do
+        [first, second].each { |r| Creator.work(config, r["id"]) }
+      end
+      built = [first, second].map { |r| Creation.find(r["id"]) }
+      assert_equal 2, built.map { |r| r["path"] }.uniq.size
+      refute_includes built.map { |r| r["path"] }, first["path"], "the taken folder moved the record"
+      assert_equal %w[theirs.md], Dir.children(first["path"]), "never marked as ours"
+      built.each { |r| assert_equal r["id"], FolderMarkers.read_session(r["path"])["id"] }
+    end
+
+    # Value: protects=a path reached through a symlink (macOS /var vs /private/var, a hook's
+    # getcwd realpath) resolves to the same session either way round; fails_when=resolve
+    # compares raw paths on either side; why_new=the realpath match was only exercised in one
+    # form; seam=none
+    def test_a_session_resolves_through_a_symlinked_path_either_way
+      dir = session("quiet-fern")
+      deep = File.join(dir, "notes")
+      FileUtils.mkdir_p(deep)
+      alias_root = path("alias")
+      File.symlink(path("worktrees"), alias_root)
+      via_link = File.join(alias_root, "ops", "quiet-fern", "notes")
+      [deep, real(deep), via_link].each do |p|
+        assert_equal real(dir), real(Model.resolve(config, p)[2]), p
+        assert_equal real(dir), real(Model.hook_root(p)), p
+        assert_equal real(dir), Model.workspace_at(config, p)&.real_path, p
+      end
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"),
+                                        "projects" => [{ "name" => "ops", "path" => File.join(alias_root, "ops"), "kind" => "folder" }]))
+      assert_equal real(dir), Model.workspace_at(config, deep)&.real_path, "registered through the link"
+      assert_equal :inside, Model.resolve(config, real(@ops)).first
+    end
+
+    # Value: protects=a folder session's agent is told at SessionStart and Stop that renaming
+    # changes no branch (it has none), resolved from the hook's realpath cwd; fails_when=the
+    # hook commands pass folder: false or resolve the wrong path; why_new=only RenameNudge's
+    # texts were tested, not the hook wiring; seam=HookCommands.report_stop_state (spawns sh)
+    def test_a_folder_sessions_rename_nudges_never_mention_a_branch
+      File.write(Config.path, YAML.dump(YAML.load_file(Config.path).merge("auto_rename" => true, "agent_dispatch" => false)))
+      leaf = Placeholder.generate
+      dir = session(leaf)
+      run = lambda do |args, payload|
+        out = nil
+        stub_method(HookCommands, :report_stop_state, ->(*) {}) do
+          with_stdin(StringIO.new(JSON.generate(payload.merge("cwd" => real(dir))))) do
+            out, = capture_io { HookCommands.rename_nudge(args) }
+          end
+        end
+        out
+      end
+      stop = JSON.parse(run.call(["--stop"], "stop_hook_active" => false))
+      assert_equal "block", stop["decision"]
+      assert_includes stop["reason"], leaf
+      refute_match(/branch/, stop["reason"])
+      start = JSON.parse(run.call([], "source" => "startup"))["hookSpecificOutput"]["additionalContext"]
+      assert_includes start, leaf
+      refute_match(/branch/, start)
     end
 
     # --- delete -----------------------------------------------------------------------------
@@ -318,6 +408,22 @@ module Switchboard
       refute Dir.exist?(dir)
     end
 
+    # Value: protects=the sidebar's approved reap never removes a checkout that is a worktree
+    # of a repo outside the session; fails_when=remove_folder! rm -rf's once files are
+    # approved, or the scan misses a `.git` file; why_new=only the CLI's forced delete (a
+    # contained repo) was tested; seam=Tmux.sessions_strict
+    def test_the_approved_reap_keeps_a_worktree_of_an_outside_repo
+      dir = session("reap-linked")
+      repo = temp_git_repo("elsewhere")
+      wt = File.join(dir, "wt")
+      git(repo, "worktree", "add", "-q", "-b", "side", wt)
+      why = quiet { Workspaces.remove_folder!(@ops, dir, files_approved: true) }
+      assert_match(/linked to another folder/, why)
+      assert File.exist?(File.join(wt, ".git"))
+      assert FolderMarkers.session?(dir)
+      assert_empty DeleteReceipt.all, "a kept folder leaves no receipt"
+    end
+
     # --- prune and doctor -----------------------------------------------------------------
 
     # Value: protects=prune never kills the agent in a session that lost its marker, and
@@ -349,7 +455,44 @@ module Switchboard
       refute_match(/rm -rf/, out)
       File.delete(File.join(@ops, FolderMarkers::PROJECT_MARKER))
       out, = capture_io { Doctor.doctor_folder_projects(config) }
-      assert_match(/its marker .* is missing.*printf/, out)
+      line = out.lines.find { |l| l.include?("is missing") }
+      assert_match(/printf '\{"v":1\}\\n' > \S+`$/, line.chomp, "the repair is one pasteable line")
+    end
+
+    # Value: protects=a file name can't fake extra lines in a delete refusal or the preview;
+    # fails_when=escape passes a newline or tab through; why_new=folder delete lists the
+    # agent's file names; seam=none
+    def test_a_file_name_with_a_newline_stays_on_one_line
+      dir = session("odd-names")
+      File.write(File.join(dir, "a\nfake line\tb"), "x")
+      _, _, err = delete("odd-names")
+      assert_includes err, '  a\x0afake line\x09b'
+      refute_match(/^fake line/, err)
+    end
+
+    # Value: protects=a forced delete still never removes a session whose marker can't be
+    # read; fails_when=--force skips the not-yours check; why_new=untested state cell; seam=none
+    def test_force_never_deletes_a_session_with_an_unreadable_marker
+      dir = session("odd-forced")
+      File.write(File.join(dir, FolderMarkers::SESSION_MARKER), "garbage")
+      code, _, err = delete("odd-forced", "--force")
+      assert_equal 4, code
+      assert_match(/\[not-yours\]/, err)
+      assert Dir.exist?(dir)
+    end
+
+    # Value: protects=the sidebar's reap keeps a session whose marker can't be read, as the
+    # CLI's [not-yours] does, approved or not; fails_when=remove_folder! skips the marker
+    # check; why_new=the reap trusted a marker it never read; seam=Tmux.sessions_strict
+    def test_the_reap_keeps_a_session_with_an_unreadable_marker
+      dir = session("odd-reap")
+      File.write(File.join(dir, FolderMarkers::SESSION_MARKER), "garbage")
+      [false, true].each do |approved|
+        why = quiet { Workspaces.remove_folder!(@ops, dir, files_approved: approved) }
+        assert_equal "its session marker can't be read", why
+        assert Dir.exist?(dir)
+      end
+      assert_empty DeleteReceipt.all
     end
 
     # --- rename -------------------------------------------------------------------------------

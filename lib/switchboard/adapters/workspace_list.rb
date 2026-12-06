@@ -62,25 +62,34 @@ module Switchboard
 
     # Remove a folder session that holds only OWN_FILES: each one by name (the marker last)
     # and then the folder with rmdir, never recursively, so anything written in the
-    # meantime makes the rmdir fail and the folder stays, marker restored. True when gone.
+    # meantime makes an rmdir fail and the folder stays, its marker and hooks restored.
+    # True when gone.
     def remove_own(dir)
       return false unless user_entries(dir)&.empty?
 
       marker = File.join(dir, FolderMarkers::SESSION_MARKER)
+      settings = File.join(dir, SETTINGS)
       kept = File.binread(marker, FolderMarkers::MAX_BYTES) if FolderMarkers.session?(dir)
+      hooks = File.binread(settings) if own_settings?(dir)
       unlink_file(File.join(dir, ".DS_Store"))
-      unlink_file(File.join(dir, SETTINGS))
-      Dir.rmdir(File.join(dir, ".claude")) if FolderMarkers.real_dir?(File.join(dir, ".claude"))
+      unlink_file(settings)
+      Dir.rmdir(File.dirname(settings)) if FolderMarkers.real_dir?(File.dirname(settings))
       unlink_file(marker)
-      begin
-        Dir.rmdir(dir)
-      rescue SystemCallError
-        File.binwrite(marker, kept) if kept && !File.exist?(marker)
-        return false
-      end
+      Dir.rmdir(dir)
       true
     rescue SystemCallError
+      restore_own(marker, kept, settings, hooks)
       false
+    end
+
+    def restore_own(marker, kept, settings, hooks)
+      File.binwrite(marker, kept) if kept && !File.exist?(marker)
+      return unless hooks && !File.exist?(settings)
+
+      Dir.mkdir(File.dirname(settings)) unless File.directory?(File.dirname(settings))
+      File.binwrite(settings, hooks)
+    rescue SystemCallError
+      nil
     end
 
     SCAN_CAP = 20_000

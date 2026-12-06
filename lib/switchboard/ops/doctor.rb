@@ -361,7 +361,7 @@ module Switchboard
         elsif !FolderMarkers.project?(p["path"])
           marker = File.join(p["path"], FolderMarkers::PROJECT_MARKER)
           puts row(false, "folder project #{p['name']}: its marker #{marker} is missing, so its sessions can't be listed — " \
-                          "restore it: `printf '{\"v\":1}\n' > #{Shellwords.escape(marker)}`")
+                          "restore it: `printf '{\"v\":1}\\n' > #{Shellwords.escape(marker)}`")
         else
           sessions = WorkspaceList.trees(p["path"], kind: "folder").size
           puts row(true, "folder project #{p['name']}: #{sessions} session(s)")
