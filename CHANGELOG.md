@@ -10,6 +10,13 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.92.1] — The dry run previews your next quit (2026-12-06)
+
+### Fixed
+- `switchboard resume-all --dry-run` with no restart pending said `skip: session-exists` for
+  every open workspace. It now shows what a `q` would bring back on the next start, and which
+  monitors would be told to pick their loop back up.
+
 ## [0.92.0] — Workspaces come back on their own after a restart (2026-12-06)
 
 ### Added

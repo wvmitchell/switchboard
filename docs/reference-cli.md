@@ -730,8 +730,9 @@ api/new-auth-flow  resumed claude
 web/dark-mode  skip: agent-alive
 ```
 
-`--dry-run` says what would come back and changes nothing; with no restart pending it shows
-what the next one would bring back. Exits 0 (ran, or nothing to do), 75 (another run holds
+`--dry-run` says what would come back and changes nothing. With no restart pending, it answers
+"what would a `q` now bring back?" for every workspace that's open, and notes the monitors
+that would be told to pick their loop back up. Exits 0 (ran, or nothing to do), 75 (another run holds
 the lock), or 1 (no tmux server, or an unexpected error, which is kept for `doctor`). The
 skip codes are explained in
 [Coming back after a restart](explanation-agent-presence.md#when-it-starts-fresh-instead).
