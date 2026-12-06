@@ -174,16 +174,9 @@ module Switchboard
       entry
     end
 
-    # Drop a project from the on-disk config by name, preserving the rest of the
-    # raw structure (other projects' unexpanded paths and per-project keys). The
-    # inverse of add_project, and the single config-write path behind the
-    # sidebar's `d`-on-a-project and the CLI `remove`, so the two never drift.
-    # Reads the file fresh (never a cached @data), so it's correct even when a
-    # long-lived sidebar's config is stale. Returns the removed raw entry, or nil
-    # when no project by that name is registered (or there's no config yet).
     # One registry change at a time across every process: a create re-reads the config
     # and re-checks for a clash under it, so two can't both take a name or a folder.
-    # Not re-entrant.
+    # Not re-entrant. Nothing shells out to git or the network while holding it.
     def self.with_lock
       dir = KeyedMarkerStore.dir("SWITCHBOARD_CREATION_DIR", "creation")
       FileUtils.mkdir_p(dir)
@@ -193,7 +186,18 @@ module Switchboard
       end
     end
 
+    # Drop a project from the on-disk config by name, preserving the rest of the
+    # raw structure (other projects' unexpanded paths and per-project keys). The
+    # inverse of add_project, and the single config-write path behind the
+    # sidebar's `d`-on-a-project and the CLI `remove`, so the two never drift.
+    # Reads the file fresh under the registry lock, so a create racing it can't write
+    # back a config that still holds the removed project. Returns the removed raw entry,
+    # or nil when no project by that name is registered (or there's no config yet).
     def self.remove_project(name)
+      with_lock { remove_project_locked(name) }
+    end
+
+    def self.remove_project_locked(name)
       file = path
       return nil unless File.exist?(file)
 

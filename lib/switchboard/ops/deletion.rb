@@ -141,6 +141,8 @@ module Switchboard
         return refuse("not-yours", "no record #{creation} (already deleted, or never yours)", fix: "don't fall back to deleting by name; ask a human") unless rec
       end
       hits = name.to_s.empty? ? by_record(config, listed, rec) : by_name(config, listed, name)
+      lost = name.to_s.empty? ? [] : unmarked_matches(config, listed, name)
+      return lost_marker(name, hits, lost) unless lost.empty?
       return refuse("not-found", "no workspace called #{name || creation}", fix: "check `switchboard path <project>/<name>`") if hits.empty?
       if hits.size > 1
         return refuse("ambiguous", "#{name} is in several projects", fix: "name it as <project>/<name>",
@@ -165,6 +167,33 @@ module Switchboard
       end
       target.rec = rec
       target
+    end
+
+    # A folder session that lost its marker drops out of the listing, so without these a
+    # same-named workspace in another project would be the only match. Folders an
+    # interrupted delete left (its receipt finishes them) aren't lost sessions.
+    def unmarked_matches(config, listed, arg)
+      project, leaf = arg.include?("/") ? arg.split("/", 2) : [nil, arg]
+      config.projects.flat_map do |p|
+        next [] unless listed.key?(p["name"]) && (project.nil? || p["name"] == project)
+        next [] unless WorkspaceList.folder?(p["path"].to_s, p["kind"])
+
+        WorkspaceList.unmarked(p["path"]).filter_map do |dir|
+          real = Paths.real_or_self(dir)
+          next unless [File.basename(dir), Names.name_for(real)].include?(leaf) && !DeleteReceipt.read(real)
+
+          "#{p['name']}/#{File.basename(dir)}"
+        end
+      end
+    end
+
+    def lost_marker(name, hits, lost)
+      if hits.size + lost.size > 1
+        details = hits.map { |t| "#{t.project}/#{t.name}" } + lost.map { |l| "#{l} (no session marker)" }
+        return refuse("ambiguous", "#{name} is in several projects (one has lost its session marker)",
+                      fix: "name it as <project>/<name>", details: details)
+      end
+      refuse("not-yours", "#{lost.first} has no session marker, so switchboard can't tell it's a session it made", fix: "ask a human")
     end
 
     def by_name(config, listed, arg)

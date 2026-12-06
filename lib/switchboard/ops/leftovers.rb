@@ -150,7 +150,9 @@ module Switchboard
       ctx = context(config, Time.now)
       return [] unless ctx.listed
 
-      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || FolderMarkers.receipt?(r) || ctx.listed.include?(r["real"]) }.filter_map do |r|
+      # A receipt's own kind first: the marker test alone misses one whose project lost its.
+      folder = ->(r) { r["kind"] == "folder" || FolderMarkers.receipt?(r) }
+      DeleteReceipt.all.reject { |r| DeleteReceipt.owner_alive?(r) || folder.(r) || ctx.listed.include?(r["real"]) }.filter_map do |r|
         path = r["path"].to_s
         next unless File.exist?(path) && !holds_a_checkout?(path)
 

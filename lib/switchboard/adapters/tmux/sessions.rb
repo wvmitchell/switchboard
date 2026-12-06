@@ -248,9 +248,10 @@ module Switchboard
     # no server is running, nil when tmux is up but couldn't be asked.
     def sessions_strict
       out, err, status = Open3.capture3("tmux", "-u", "list-sessions", "-F", "#\{session_id}\t#\{session_name}\t#\{session_path}")
-      # No server: nothing listening, or no socket at all. Anything else (a sandbox that
-      # can't reach the socket) is "couldn't ask", never "nobody's there".
-      return [] if !status.success? && err.match?(/no server running|error connecting to .*\(no such file or directory\)/i)
+      # No server: nothing listening, no socket at all, or a socket path too long for any
+      # server to have bound. Anything else (a sandbox that can't reach the socket) is
+      # "couldn't ask", never "nobody's there".
+      return [] if !status.success? && err.match?(/no server running|error connecting to .*\((no such file or directory|file name too long)\)/i)
       return nil unless status.success?
 
       out.lines(chomp: true).filter_map do |line|

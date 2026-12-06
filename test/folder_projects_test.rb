@@ -123,10 +123,9 @@ module Switchboard
     # folder can't be adopted by a git project; fails_when=clash compares names exactly;
     # why_new=the checks are new; seam=none
     def test_a_name_that_would_share_a_folder_or_sessions_is_refused
-      ["Ops", "ops"].each do |name|
-        _, err = Registrar.create_folder(config, name)
-        assert_match(/name taken/, err, name)
-      end
+      _, err = Registrar.create_folder(config, "Ops")
+      assert_equal "name-collision", err.token
+      assert_match(/name taken/, err)
       _, err = Registrar.create(config, "OPS")
       assert_match(/share a folder or sessions with project ops/, err)
       Registrar.create_folder(config, "a.b")
@@ -134,9 +133,54 @@ module Switchboard
       assert_match(/a\.b/, err, "a.b and a-b share the tmux prefix sb/a-b/")
       Registrar.unregister(config, "ops")
       _, err = Registrar.create(config, "ops")
-      assert_match(/unregistered folder project; re-add it with `switchboard add ops /, err)
+      assert_equal "marked-folder", err.token
+      assert_match(/is an unregistered folder project/, err)
+      assert_match(/re-add it with `switchboard add ops /, err.fix)
       _, err = Registrar.create_folder(config, "ops")
-      assert_match(/is a folder project; re-add it/, err)
+      assert_equal "marked-folder", err.token
+      assert_match(/is already a folder project, not registered/, err)
+      assert_match(/re-add it with `switchboard add ops /, err.fix)
+    end
+
+    # Value: protects=enable-hooks in a folder project whose markers are all gone never
+    # wires the repo around it; fails_when=the CLI stops passing its config to hook_root;
+    # why_new=hook_root resolved by marker only from the CLI; seam=none
+    def test_enable_hooks_never_wires_the_repo_around_a_markerless_folder_project
+      outer = temp_git_repo("outer")
+      File.write(Config.path, YAML.dump("worktree_root" => outer, "projects" => [{ "name" => "ops", "path" => File.join(outer, "ops"), "kind" => "folder" }]))
+      dir = File.join(outer, "ops", "lost")
+      FileUtils.mkdir_p(dir)
+      CLI.instance_variable_set(:@config, nil)
+      _, err = capture_io { refute CLI.enable_hooks(dir) }
+      assert_match(/not inside a git worktree or a folder session/, err)
+      refute File.exist?(File.join(outer, ".claude", "settings.local.json"))
+    end
+
+    # Value: protects=create --folder never nests a project inside a folder project, even
+    # through a symlinked worktree_root; fails_when=create_folder skips folder_overlap or
+    # compares the unresolved spelling; why_new=final-review finding; seam=CodeReload
+    def test_create_folder_never_nests_inside_a_folder_project
+      link = path("wt-link")
+      File.symlink(@ops, link)
+      File.write(Config.path, YAML.dump(YAML.load_file(Config.path).merge("worktree_root" => link)))
+      stub_method(CodeReload, :folder_blind_panes, -> { [] }) do
+        _, err = Registrar.create_folder(Config.new, "nested")
+        assert_equal "inside-folder-project", err&.token
+      end
+      refute Dir.exist?(File.join(@ops, "nested"))
+    end
+
+    # Value: protects=the older-sidebar gate passes only when no tmux server runs at all;
+    # fails_when=a server that couldn't be asked reads as "no sidebars"; why_new=the gate
+    # read Tmux.sessions, which can't tell the two apart; seam=sidebar_reload_targets
+    def test_the_older_sidebar_gate_passes_only_with_no_server
+      stub_method(CodeReload, :sidebar_reload_targets, -> {}) do
+        { [] => [], nil => nil, [{ id: "$1", name: "x", path: "/" }] => nil }.each do |sessions, want|
+          stub_method(Tmux, :sessions_strict, -> { sessions }) do
+            want.nil? ? assert_nil(CodeReload.folder_blind_panes, sessions.inspect) : assert_equal(want, CodeReload.folder_blind_panes)
+          end
+        end
+      end
     end
 
     # Value: protects=no folder project exists while a sidebar from before them runs (it
@@ -145,11 +189,14 @@ module Switchboard
     def test_no_folder_project_is_made_while_an_older_sidebar_runs
       stub_method(CodeReload, :folder_blind_panes, -> { ["%3"] }) do
         _, err = Registrar.create_folder(config, "tools")
-        assert_match(/1 sidebar\(s\) run an older switchboard.*reload-sidebars/, err)
+        assert_equal "old-sidebars", err.token
+        assert_match(/1 sidebar\(s\) run an older switchboard/, err)
+        assert_match(/reload-sidebars/, err.fix)
       end
       stub_method(CodeReload, :folder_blind_panes, -> {}) do
         _, err = Registrar.create_folder(config, "tools")
         assert_match(/couldn't check the running sidebars/, err)
+        assert_equal "tmux-unknown", err.token
       end
       refute config.project("tools")
     end
@@ -401,6 +448,10 @@ module Switchboard
       start = JSON.parse(run.call([], "source" => "startup"))["hookSpecificOutput"]["additionalContext"]
       assert_includes start, leaf
       refute_match(/branch/, start)
+      assert HookCommands.folder_session?(real(dir))
+      stub_method(Model, :resolve, ->(*) { raise "boom" }) do
+        refute HookCommands.folder_session?(real(dir)), "a failed lookup only changes the wording; the block still prints"
+      end
     end
 
     # --- delete -----------------------------------------------------------------------------
@@ -553,6 +604,34 @@ module Switchboard
       assert Dir.exist?(store)
     end
 
+    # Value: protects=a session folder that is itself a bare repository backing a worktree
+    # elsewhere is never deleted from under it; fails_when=scan only looks below the root;
+    # why_new=final-review finding; seam=none
+    def test_a_session_that_is_itself_a_bare_repo_stops_a_forced_delete
+      dir = File.join(@ops, "rootbare")
+      git(nil, "clone", "-q", "--bare", temp_git_repo("rootbare-src"), dir)
+      FolderMarkers.write_session(dir, id: "id-rootbare", epoch: 3_000)
+      git(nil, "--git-dir=#{dir}", "worktree", "add", "-q", path("rootbare-wt"))
+      code, _, err = delete("rootbare", "--force")
+      assert_equal 4, code
+      assert_match(/\[linked-worktree\].*\. has a worktree outside it/m, err)
+      assert Dir.exist?(dir)
+    end
+
+    # Value: protects=doctor never offers rm -rf for a folder session's files, even when its
+    # project lost its marker and sits in a git repo; fails_when=files_left judges folder
+    # receipts by the marker alone; why_new=final-review finding; seam=none
+    def test_a_folder_receipt_is_never_offered_for_rm_rf_once_its_project_marker_is_gone
+      repo = temp_git_repo("host")
+      proj = File.join(repo, "notes")
+      dir = File.join(proj, "sess")
+      FileUtils.mkdir_p(dir)
+      File.write(File.join(dir, "work.md"), "mine")
+      DeleteReceipt.write("path" => dir, "real" => real(dir), "project" => "notes", "repo" => proj, "name" => "sess",
+                          "kind" => "folder", "branches" => [], "deleted" => [], "phase" => "removed")
+      refute_includes Leftovers.files_left(config).map { |d| Paths.real_or_self(d) }, real(dir)
+    end
+
     # Value: protects=the reap removes nothing while the session is still open or a process
     # outlived it; fails_when=it proceeds after its wait or skips the process check;
     # why_new=final-review finding; seam=Tmux.sessions_strict, Processes (the live system)
@@ -617,6 +696,33 @@ module Switchboard
       refute_match(/^fake line/, err)
     end
 
+    # Value: protects=a session that lost its marker never makes a same-named workspace in
+    # another project the only match; fails_when=resolution sees only marked sessions;
+    # why_new=the listing drops an unmarked folder; seam=Tmux/process scans
+    def test_a_lost_session_marker_never_redirects_a_delete
+      dev = Registrar.create_folder(Config.new, "dev").first["path"]
+      lost = session("quiet-otter")
+      theirs = File.join(dev, "quiet-otter")
+      FileUtils.mkdir_p(theirs)
+      FolderMarkers.write_session(theirs, id: "id-dev", epoch: 2_000)
+      File.delete(File.join(lost, FolderMarkers::SESSION_MARKER))
+      code, _, err = delete("quiet-otter", "--force")
+      assert_equal 2, code
+      assert_match(/\A\[ambiguous\]/, err)
+      assert_match(%r{^  ops/quiet-otter \(no session marker\)$}, err)
+      code, _, err = delete("ops/quiet-otter", "--force")
+      assert_equal 4, code
+      assert_match(/\A\[not-yours\] ops\/quiet-otter has no session marker/, err)
+      Names.write(real(lost), "notes-bot", project: "ops", branch: nil)
+      code, _, err = delete("notes-bot")
+      assert_equal 4, code, "its stored name finds it too"
+      assert_match(/\[not-yours\]/, err)
+      assert [lost, theirs].all? { |d| Dir.exist?(d) }
+      code, = delete("dev/quiet-otter", "--force")
+      assert_equal 0, code, "naming the other one still deletes it"
+      refute Dir.exist?(theirs)
+    end
+
     # Value: protects=a forced delete still never removes a session whose marker can't be
     # read; fails_when=--force skips the not-yours check; why_new=untested state cell; seam=none
     def test_force_never_deletes_a_session_with_an_unreadable_marker
@@ -640,6 +746,35 @@ module Switchboard
         assert Dir.exist?(dir)
       end
       assert_empty DeleteReceipt.all
+    end
+
+    # Value: protects=the reap never overwrites a running delete's receipt; fails_when=it
+    # writes its claim unconditionally again; why_new=the reap didn't read the slot;
+    # seam=DeleteReceipt.owner_alive?
+    def test_the_reap_leaves_a_running_deletes_receipt_alone
+      dir = session("busy-reap")
+      theirs = { "path" => dir, "real" => real(dir), "project" => "ops", "repo" => @ops, "owner_pid" => 1, "phase" => "claimed" }
+      DeleteReceipt.write(theirs)
+      stub_method(DeleteReceipt, :owner_alive?, ->(_) { true }) do
+        assert_equal "another delete of it is running", quiet { Workspaces.remove_folder!(@ops, dir, files_approved: true) }
+      end
+      assert Dir.exist?(dir)
+      assert_equal 1, DeleteReceipt.read(real(dir))["owner_pid"]
+    end
+
+    # Value: protects=a forced reap that couldn't remove everything keeps its receipt, so
+    # `delete` or prune can finish it; fails_when=the receipt is dropped with files left;
+    # why_new=the reap dropped it on every failure; seam=FileUtils.rm_rf
+    def test_a_reap_that_leaves_files_keeps_its_receipt
+      dir = session("stuck")
+      File.write(File.join(dir, "notes.md"), "mine")
+      stub_method(FileUtils, :rm_rf, ->(*, **) {}) do
+        assert_equal "couldn't remove all of it", quiet { Workspaces.remove_folder!(@ops, dir, files_approved: true) }
+      end
+      assert DeleteReceipt.read(real(dir)), "kept for delete or prune to finish"
+      calm = real(session("calm"))
+      assert_nil quiet { Workspaces.remove_folder!(@ops, calm) }
+      assert_nil DeleteReceipt.read(calm), "an ordinary reap still drops its receipt"
     end
 
     # --- rename -------------------------------------------------------------------------------

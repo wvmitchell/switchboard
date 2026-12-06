@@ -45,12 +45,22 @@ module Switchboard
       assert_match(/not a git repo/, err)
     end
 
-    def test_register_rejects_a_taken_name
+    # Value: protects=a retried add converges instead of failing; fails_when=the exact-repeat
+    # check is dropped (name taken again) or loosened to another path; why_new=repeats were
+    # refusals before; seam=none; no_claim=none beyond protects
+    def test_registering_the_same_repo_again_is_a_repeat_not_a_refusal
       repo = temp_git_repo("dup", origin: true)
       Registrar.register(Config.new, repo)
-      entry, err = Registrar.register(Config.new, repo) # fresh Config re-reads the now-populated file
-      assert_nil entry
+      entry, err, already = Registrar.register(Config.new, repo) # fresh Config re-reads the now-populated file
+      assert_nil err
+      assert_equal [:already, "dup"], [already, entry["name"]]
+      _, err = Registrar.register(Config.new, repo, base: "origin/other")
+      assert_equal "exists", err.token, "a different base ref isn't a silent update"
+      other = temp_git_repo("elsewhere")
+      _, err = Registrar.register(Config.new, other, name: "dup")
+      assert_equal "exists", err.token
       assert_match(/name taken/, err)
+      assert_equal 1, Config.new.projects.size
     end
 
     # --- unregister: the inverse of register ---------------------------------
@@ -109,11 +119,12 @@ module Switchboard
       end
     end
 
-    def test_create_rejects_a_taken_name
+    def test_creating_the_same_repo_again_is_a_repeat
       Registrar.create(Config.new, "dup")
-      entry, err = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file
-      assert_nil entry
-      assert_match(/name taken/, err)
+      entry, err, already = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file
+      assert_nil err
+      assert_equal [:already, "dup"], [already, entry["name"]]
+      assert_equal 1, Config.new.projects.size
     end
 
     def test_create_rejects_an_existing_dir

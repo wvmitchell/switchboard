@@ -32,6 +32,17 @@ module Switchboard
 
     def folder?(path, kind = nil) = kind == "folder" || FolderMarkers.project?(path)
 
+    # A folder project's subfolders that `trees` leaves out: real directories (never a link
+    # or a dot-folder) with no session marker, such as a session whose marker was lost.
+    def unmarked(path)
+      Dir.children(path).sort.filter_map do |child|
+        dir = File.join(path, child)
+        dir unless child.start_with?(".") || !FolderMarkers.real_dir?(dir) || FolderMarkers.session?(dir)
+      end
+    rescue SystemCallError, ArgumentError
+      []
+    end
+
     # What switchboard itself puts in a folder session, and so may remove without asking:
     # its marker, its Claude hooks file (only while it holds nothing but switchboard's
     # hooks), the `.claude` folder left empty around it, and Finder's `.DS_Store`.
@@ -110,6 +121,7 @@ module Switchboard
       seen = 0
       root = Paths.real_or_self(dir)
       own = [FolderMarkers::SESSION_MARKER, ".DS_Store", (SETTINGS if own_settings?(dir))].compact
+      out.repos << "." if checkout_kind(dir, File.lstat(dir), root) == :bare # the session folder is itself a bare repo
       Find.find(dir, ignore_error: false) do |path|
         next if path == dir
 

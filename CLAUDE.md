@@ -111,7 +111,9 @@ The ones that broke something before. Each doc above explains why.
   `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
   `.switchboard-project`/`.switchboard-session` markers (one JSON object each, `v: 1`;
   new keys only) never change meaning; `Creation`
-  records stay readable by older launchers. New `Keymap::ACTIONS` go LAST. A tank shows
+  records stay readable by older launchers. The refusal tokens of `delete`, `add`/`clone`/
+  `create` and `remove`, and their exit codes, never change meaning; new ones are only
+  added (`test/docs_test.rb`). New `Keymap::ACTIONS` go LAST. A tank shows
   scenery for any `tank-*.json` version it doesn't know; `@sb_tank`, the `sb-tank` title and
   the launcher's exit codes (0 regrow, 75 shell) never change meaning.
 

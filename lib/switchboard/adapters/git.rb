@@ -117,10 +117,14 @@ module Switchboard
       ref.empty? ? nil : ref.sub(%r{\Arefs/remotes/}, "")
     end
 
-    # Clone a repo to dest (quiet; output swallowed so it never corrupts the
-    # sidebar TUI). `--` guards against a URL that looks like a flag.
+    # Clone a repo to dest (quiet; output captured so it never corrupts the sidebar TUI).
+    # `--` guards against a URL that looks like a flag. Returns [ok, git's first stderr
+    # line]: the line says why (auth, network, a bad URL); the caller redacts it.
     def clone(url, dest)
-      system("git", "clone", "--quiet", "--", url.to_s, dest.to_s, out: File::NULL, err: File::NULL)
+      _out, err, status = Open3.capture3("git", "clone", "--quiet", "--", url.to_s, dest.to_s, stdin_data: "")
+      [status.success?, err.to_s.lines.map(&:strip).reject(&:empty?).first]
+    rescue SystemCallError => e
+      [false, e.message]
     end
 
     # Create a fresh repo at dest with an initial (empty) commit, so it's
