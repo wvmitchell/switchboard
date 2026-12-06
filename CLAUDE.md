@@ -152,8 +152,9 @@ tracks these lines; update them when you re-verify one.
   reason is `other` for a killed pane, tmux server or SIGTERM, and `prompt_input_exit` for
   `/exit`, Ctrl-D, Ctrl-C twice; Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
   none on a kill or SIGTERM, and none for `/quit` of a resumed, never-prompted session. Codex's
-  SessionStart fires at the first prompt. Verified live on Claude Code 2.1.337 and codex-cli
-  0.174.0 (2026-12-06).
+  SessionStart fires at the first prompt. A session resumed with `--remote-control` is reachable
+  from the phone (same bridge id). Verified live on Claude Code 2.1.337 and codex-cli 0.174.0
+  (2026-12-06).
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).
