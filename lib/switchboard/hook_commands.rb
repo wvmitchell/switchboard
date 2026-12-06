@@ -66,10 +66,13 @@ module Switchboard
       end
 
       source = payload["source"]
-      # New/resumed/forked process only. An in-place `/restart` reports `startup` from the same
-      # process, whose loop survived, so the marker stays when that process declared it.
-      if MonitoringNudge.clears_on?(source) &&
-         !(source == "startup" && Monitoring.owned_by?(wt.path, ClaudeSessions.ancestor))
+      # New/resumed/forked process only. An in-place `/restart` reports `startup` or `resume`
+      # (both seen live) from the same process, whose loop survived: the marker stays when that
+      # very process (pid and start time) declared it. A real resume or fork is a new process.
+      # The conversation id is the hook's own; the sessions file's copy may lag a switch.
+      me = ClaudeSessions.ancestor
+      me = me.merge(session_id: payload["session_id"]) if me && payload["session_id"].is_a?(String)
+      if MonitoringNudge.clears_on?(source) && !Monitoring.owned_by?(wt.path, me, source: source)
         Monitoring.clear(wt.path)
       end
       puts MonitoringNudge.context_json if MonitoringNudge.nudges_on?(source) # + clear/compact: re-teach

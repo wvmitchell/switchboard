@@ -36,14 +36,16 @@ module Switchboard
       def key = Restart.key(pid, proc_start)
     end
 
-    # stale: sessions to restart (rc ones included, flagged); skipped: stale-or-unknown
+    # stale: sessions to restart (rc ones included, flagged, and any we turned RC off in until
+    # it's back); current_keys: the sessions already on their target; skipped: stale-or-unknown
     # sessions a run can't reach, each with a reason (an Outcome kind); current: how many are
     # already on their target; outside: live sessions outside every workspace (--all adds
     # them); elsewhere: stale sessions in another tmux server's panes (that server's run restarts
     # them); unverified: sessions whose own launcher can't be asked, already on the newest version
     # a trusted one reports (listed, never counted current or flagged); error: :sessions_unreadable or :tmux_unreadable, when nothing could be planned.
-    Plan = Struct.new(:stale, :skipped, :current, :outside, :elsewhere, :unverified, :targets, :error, keyword_init: true) do
-      def owed = stale.reject(&:rc)
+    Plan = Struct.new(:stale, :skipped, :current, :current_keys, :outside, :elsewhere, :unverified, :targets, :error,
+                      keyword_init: true) do
+      def owed = stale
       def rc = stale.select(&:rc)
     end
 
@@ -67,32 +69,33 @@ module Switchboard
     end
 
     # Every live interactive Claude session in scope, sorted into the plan. `workspaces` is
-    # { realpath => Worktree }; `all` adds sessions outside them.
-    def plan(workspaces, all: false)
+    # { realpath => Worktree }; `all` adds sessions outside them. `probes` caches each
+    # launcher's `--version` by path and mtime (a worker passes one for its whole run).
+    def plan(workspaces, all: false, probes: {})
       dir = ClaudeSessions.sessions_dir
       return Plan.new(error: :sessions_unreadable) if File.exist?(dir) && !(File.directory?(dir) && File.readable?(dir))
 
       live = ClaudeSessions.records.select do |r|
         r[:kind] == ClaudeSessions::INTERACTIVE && ProcessIdentity.alive?(r[:pid]) && ProcessIdentity.same?(r[:pid], r[:proc_start])
       end
-      out = Plan.new(stale: [], skipped: [], current: 0, outside: 0, elsewhere: 0, unverified: [], targets: [])
+      out = Plan.new(stale: [], skipped: [], current: 0, current_keys: [], outside: 0, elsewhere: 0, unverified: [], targets: [])
       return out if live.empty?
 
       panes = Tmux.panes_by_tty or return Plan.new(error: :tmux_unreadable)
       cwds = Agents.cwds_of(live.map { |r| r[:pid] })
       roots = workspaces.keys.to_h { |k| [k.b, k] }
-      probes = {}
-      live.each { |r| sort_into(out, r, cwds[r[:pid]], roots, workspaces, panes, probes, all) }
-      out.targets = probes.values.compact.uniq.sort
+      seen = {}
+      live.each { |r| sort_into(out, r, cwds[r[:pid]], roots, workspaces, panes, probes, all, seen) }
+      out.targets = seen.values.compact.uniq.sort
       # A launcher we won't run can't say what's installed. A session already on the newest
       # version any trusted launcher reports is listed as unverified: a skip would flag it
       # forever, and calling it current could hide an update installed only for its launcher.
       newest = out.targets.max
-      out.unverified, out.skipped = out.skipped.partition { |e| e.reason == :skipped_no_binary && newest && e.running >= newest }
+      out.unverified, out.skipped = out.skipped.partition { |e| %i[skipped_no_binary skipped_ambiguous_launcher].include?(e.reason) && newest && e.running >= newest }
       out
     end
 
-    def sort_into(out, rec, cwd, roots, workspaces, panes, probes, all)
+    def sort_into(out, rec, cwd, roots, workspaces, panes, probes, all, seen = {})
       real = cwd && ClaudeSessions.owner(Paths.real_or_self(cwd).b, roots)
       entry = Entry.new(pid: rec[:pid], proc_start: rec[:proc_start], session_id: rec[:session_id],
                         rc: !rec[:bridge_id].to_s.empty?)
@@ -109,17 +112,32 @@ module Switchboard
           return skip(out, entry, :skipped_unknown_cwd)
         end
         out.outside += 1
-        return unless all && cwd
+        # A session whose RC we turned off is finished whatever the scope: recovery must reach it.
+        return unless (all || RemoteControl::Pending.rc_off?(entry.key)) && cwd
 
         entry.real = Paths.real_or_self(cwd)
         entry.label = Paths.home_relative(cwd)
       end
 
-      entry.running = parse_version(rec[:version]) or return skip(out, entry, :skipped_unknown_version)
-      entry.binary = binary_of(rec[:pid], workspaces.keys)
-      entry.target = entry.binary && (probes.key?(entry.binary) ? probes[entry.binary] : probes[entry.binary] = installed(entry.binary))
-      return skip(out, entry, :skipped_no_binary) unless entry.target
-      return out.current += 1 if entry.running >= entry.target
+      rc_off = RemoteControl::Pending.rc_off?(entry.key)
+      entry.running = parse_version(rec[:version])
+      entry.binary = entry.running && binary_of(rec[:pid], workspaces.keys)
+      ambiguous = entry.binary == :ambiguous
+      entry.binary = nil if ambiguous
+      entry.target = entry.binary && (seen[entry.binary] = probe(entry.binary, probes))
+      # Our RC-off session is owed whatever discovery says, against the target it was owed when
+      # RC went off (never its own version: that would read a reconnect as a confirmed restart).
+      if rc_off
+        entry.target ||= parse_version(RemoteControl::Pending.read(entry.key)&.[]("target"))
+        entry.running ||= Gem::Version.new("0")
+      end
+      return skip(out, entry, :skipped_unknown_version) unless entry.running
+      return skip(out, entry, ambiguous ? :skipped_ambiguous_launcher : :skipped_no_binary) unless entry.target
+      # On target, unless we turned its RC off: then it's owed until RC is back.
+      if entry.running >= entry.target && !rc_off
+        out.current_keys << entry.key
+        return out.current += 1
+      end
 
       tty = Tmux.normalize_tty(PaneKeys.tty_of(rec[:pid]).to_s)
       entry.pane = tty && panes[tty]&.[](:pane)
@@ -158,14 +176,30 @@ module Switchboard
       argv = IO.popen(["ps", "-o", "command=", "-p", pid.to_s], err: File::NULL, &:read).to_s.split
       word = argv.first(2).find { |w| File.basename(w) == "claude" } or return nil
       path = word.include?("/") ? File.expand_path(word) : search_path(word)
+      return path if path == :ambiguous
+
       path && trusted?(path, workspace_roots) ? path : nil
     rescue StandardError
       nil
     end
 
+    # A bare `claude` resolves through our PATH, not the session's. With more than one install
+    # on it (different files), which one the session ran can't be told: nil, never a guess.
     def search_path(word)
       dirs = ENV["PATH"].to_s.split(File::PATH_SEPARATOR) + [File.expand_path("~/.local/bin")]
-      dirs.map { |d| File.join(File.expand_path(d), word) }.find { |p| File.file?(p) && File.executable?(p) }
+      found = dirs.map { |d| File.join(File.expand_path(d), word) }.select { |p| File.file?(p) && File.executable?(p) }
+      return nil if found.empty?
+
+      found.map { |p| Paths.real_or_self(p) }.uniq.size == 1 ? found.first : :ambiguous
+    end
+
+    # `installed`, cached by path and mtime: an update moves the mtime. A failed probe isn't
+    # kept, so one timeout doesn't last the run.
+    def probe(binary, probes)
+      stamp = [binary, (File.mtime(binary).to_f rescue nil)]
+      return probes[stamp] if probes[stamp]
+
+      (v = installed(binary)) ? probes[stamp] = v : nil
     end
 
     # An executable file you (or root) own, nobody else can write, in a known install
@@ -225,6 +259,9 @@ module Switchboard
       KINDS = {
         "skipped_not_in_tmux" => ["stale, and not in a tmux pane switchboard can reach", BY_HAND],
         "skipped_no_binary" => ["couldn't find a trusted claude launcher to ask for the installed version", BY_HAND],
+        "skipped_ambiguous_launcher" => ["it was started as plain `claude` and more than one claude is installed on PATH, " \
+                                         "so which one it runs can't be told",
+                                         "start Claude by its full path, or remove the extra install; or type /restart in it"],
         "skipped_unknown_version" => ["Claude's sessions file has no version, so switchboard can't tell if it's stale",
                                       "type /restart in it if its footer says an update is installed"],
         "skipped_unknown_cwd" => ["couldn't tell which folder it runs in", BY_HAND],
@@ -235,9 +272,17 @@ module Switchboard
         "lost_after_restart" => ["the session exited during its restart", "reopen it with `claude --resume <id>` in its folder"],
         "canary_failed" => ["the first restart didn't confirm, so the run stopped before touching other sessions",
                             "type /restart there, then rerun `switchboard restart-stale`"],
-        "worker_error" => ["the restart worker stopped on an unexpected error", "rerun `switchboard restart-stale`"]
+        "worker_error" => ["the restart worker stopped on an unexpected error", "rerun `switchboard restart-stale`"],
+        "menu_unrecognized" => ["the Remote Control menu didn't look as expected, so nothing was pressed", BY_HAND_RC],
+        "restart_ceiling" => ["Remote Control was turned off but no quiet moment came to restart within half an hour, " \
+                              "so it was turned back on", "rerun `switchboard restart-stale`"],
+        "rc_reconnect_failed" => ["Remote Control didn't come back after the restart, so other Remote Control sessions " \
+                                  "were left alone", "type /remote-control in it"],
+        "rc_left_off" => ["Remote Control is still off after its restart", "type /remote-control in it"]
       }.freeze
       LOST_FOR = 86_400 # a lost session's row outlives its pid, for a day
+      RC_OFF_FOR = 86_400
+      RC_OFF = %w[rc_left_off rc_reconnect_failed].freeze # hold while RC is off, whatever the version
 
       module_function
 
@@ -251,6 +296,11 @@ module Switchboard
                 "kind" => kind.to_s, "running" => entry.running&.to_s, "target" => entry.target&.to_s,
                 "session_id" => entry.session_id, "pane" => entry.pane, "detail" => detail, "at" => Time.now.to_i }
         old = read(entry.key)
+        # Remote Control still off outranks whatever comes later (a give-up, a failed send): the
+        # row keeps saying so, and names the later kind as well.
+        if old && RC_OFF.include?(old["kind"]) && !RC_OFF.include?(row["kind"]) && holds?(old)
+          row = old.merge("detail" => ["also: #{row['kind']}", detail].compact.join(" — ")) # its day runs from RC going off
+        end
         return if old && old.reject { |k, _| k == "at" } == row.reject { |k, _| k == "at" } # once, not every check
 
         KeyedMarkerStore.write(dir, entry.key, JSON.generate(row))
@@ -288,6 +338,14 @@ module Switchboard
 
       def holds?(row, now = Time.now)
         return now.to_i - row["at"].to_i < LOST_FOR if row["kind"] == "lost_after_restart"
+        if RC_OFF.include?(row["kind"])
+          return false if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different
+
+          return false if now.to_i - row["at"].to_i >= RC_OFF_FOR # reported a day; then it's the owner's choice
+
+          live = PaneKeys.current(row["pid"]) or return true # unreadable but alive: still off, as far as we know (the day bounds it)
+          return live[:bridge_id].to_s.empty?
+        end
         return false if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different
 
         running = Restart.parse_version(PaneKeys.current(row["pid"])&.[](:version))
@@ -317,4 +375,5 @@ module Switchboard
 end
 
 require_relative "restart/claude"
+require_relative "restart/remote_control"
 require_relative "restart/worker"
