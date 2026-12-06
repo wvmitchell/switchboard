@@ -794,6 +794,12 @@ safe today; each is narrow).
 The plan's PR 1c, plus what the v0.89.0 ship reviews found and left for it. Each fails safe
 today (a refusal, or a misleading message), never by removing files.
 
+- **Four small ones first** (the v0.89.0 ship's last review): doctor's `rm -rf` hint must
+  skip any receipt with `kind: folder` (`Leftovers.files_left`, as `resume` does); a bare
+  repository at a session's own root isn't checked for outside worktrees (`WorkspaceList.scan`
+  skips the root); `CodeReload.folder_blind_panes` should use `Tmux.sessions_strict`, so an
+  unreachable tmux refuses instead of passing; `Registrar.create_folder` should run
+  `folder_overlap` on its destination. **Priority:** P1.
 - **Exit codes and `[tokens]` for `create`/`add`/`clone` refusals.** *Why:* an agent can't
   tell a name clash from a bad path without parsing text. Deferred from plan:
   `thoughts/folder-projects-pr1-plan.md` (A30). **Priority:** P1.
@@ -806,9 +812,6 @@ today (a refusal, or a misleading message), never by removing files.
   agent on the literal prompt `{task}`. *Start in:* build the command with
   `Creator.agent_command(cmd, "")` in `Registrar.trust_hint` and `open_trust_pane`.
   **Priority:** P1.
-- **`Leftovers.files_left` tells folder receipts only by the project marker.** *Why:* with the
-  marker lost and the project inside a repo, doctor could advise `rm -rf` on a session.
-  *Start in:* also reject `r["kind"] == "folder"`. **Priority:** P1.
 - **A lost project marker has wide effects.** *Why:* every `switchboard delete` then refuses
   `[listing-failed]` (fails safe, but for all projects), and `enable-hooks`/`disable-hooks` in
   that folder fall through to the repo around it. *Start in:* `Deletion.listings` could leave
@@ -826,5 +829,8 @@ today (a refusal, or a misleading message), never by removing files.
   error says "over 20000 entries"; `reserve` doesn't skip a placeholder a renamed session
   already holds in the names store; an unforced removal still has a sub-millisecond window
   between reading and unlinking the hooks file; a forced removal that leaves files drops its
-  receipt without forgetting the name; the Stop hook's folder lookup has no rescue of its own.
+  receipt without forgetting the name; the Stop hook's folder lookup has no rescue of its own; `Config.remove_project` doesn't take
+  `Config.with_lock`; a sidebar reap and a CLI delete of one session at once can overwrite each
+  other's receipt; a cloned repo with a committed `.switchboard-project` registers as a folder
+  project; a folder delete walks a big session twice.
   **Priority:** P2.
