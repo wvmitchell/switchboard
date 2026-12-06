@@ -131,6 +131,14 @@ module Switchboard
       states
     end
 
+
+    # The freshest hook report at or under one worktree (:thinking, :done, :waiting), or nil:
+    # what an agent there was doing when it last reported.
+    def last_report(worktree_path)
+      root = real(worktree_path)
+      read_hooks([worktree_path]).select { |cwd, _| under?(cwd, root) }.min_by { |_, (_, age)| age }&.dig(1, 0)
+    end
+
     private
 
     # Per-scan access to the resolved state dir — delegates to ::state_dir so the

@@ -10,6 +10,16 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.93.0] — A resumed agent knows what the restart cut short (2026-12-06)
+
+### Added
+- An agent that was mid-turn when switchboard went down is told, when it comes back, that
+  its turn was cut off, and to check where it got to and carry on, instead of sitting idle
+  at its prompt. One that was waiting for an approval is told to ask again rather than go
+  ahead, and one that had a background agent or shell running is told that work was stopped.
+  `q` notes this before it closes anything; after a crash or a reboot, the dots' last reports
+  and the ◷ hold say the same.
+
 ## [0.92.1] — The dry run previews your next quit (2026-12-06)
 
 ### Fixed

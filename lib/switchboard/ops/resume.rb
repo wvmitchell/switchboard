@@ -21,6 +21,20 @@ module Switchboard
                "monitor or recurring loop here before the restart. If it isn't still scheduled, " \
                "pick it back up where you left off."
 
+    # What else a resumed agent is told, by what the restart cut short. Each is one sentence
+    # after RESUMED, so a monitor that was also mid-turn gets one message.
+    RESUMED = "Switchboard restarted and resumed this session."
+    INTERRUPTED = {
+      "turn" => "It restarted while you were in the middle of a turn, so that turn was cut off. " \
+                "Check where you got to and carry on.",
+      "waiting" => "It restarted while you were waiting for the user to approve something, so that " \
+                   "request was lost. Ask again; don't go ahead without the approval.",
+      "background" => "Background work you had started (a background agent or shell) was still running " \
+                      "and was stopped by the restart. Check what it was doing and restart it if it's still needed."
+    }.freeze
+    LOOP = "You were running a background monitor or recurring loop here before the restart. " \
+           "If it isn't still scheduled, pick it back up where you left off."
+
     # Claude SessionEnd reasons that mean the session was killed, not ended by the user:
     # only these keep the record. `other` is a killed pane, tmux server or SIGTERM (checked
     # live on 2.1.337). Anything unrecognized deletes, so a new reason can only fail toward a
@@ -172,7 +186,7 @@ module Switchboard
 
         extra = nil
       end
-      prompt = rec["monitoring"] ? [CARRY_ON] : []
+      prompt = [prompt_for(rec)].compact
       line = if want == "claude"
                words[:prefix] + [words[:program_word]] + args + extra + prompt
              else
@@ -187,8 +201,16 @@ module Switchboard
       words.map { |w| w.match?(%r{\A[\w@%+=:,./-]+\z}) ? w : Shellwords.escape(w) }.join(" ")
     end
 
+    # The one message a resumed agent gets, or nil when there's nothing to tell it.
+    def prompt_for(rec)
+      cut = Array(rec["interrupted"]) & INTERRUPTED.keys
+      return rec["monitoring"] ? CARRY_ON : nil if cut.empty?
+
+      [RESUMED, *cut.map { |k| INTERRUPTED[k] }, (LOOP if rec["monitoring"])].compact.join(" ")
+    end
+
     def bare(rec)
-      prompt = rec["monitoring"] ? [CARRY_ON] : []
+      prompt = [prompt_for(rec)].compact
       argv = rec["agent"] == "claude" ? ["claude", *("--remote-control" if rec["rc"]), "--resume", rec["session_id"]] : ["codex", "resume", rec["session_id"]]
       join(argv + prompt)
     end
@@ -243,6 +265,8 @@ module Switchboard
       when :same then return [nil, :agent_alive]
       when :unknown then return [nil, :agent_unknown]
       end
+      # `q` notes what it cut short; after a crash, the dots' files are still on disk to say.
+      rec = rec.merge("interrupted" => cut_short(wt)) unless rec.key?("interrupted")
       cmd, reason = command(rec, config.session_command_for(wt.project))
       [cmd && in_cwd(cmd, rec, wt), reason]
     rescue StandardError
@@ -351,6 +375,29 @@ module Switchboard
       end
     rescue StandardError
       nil
+    end
+
+    # What a restart cut short in the workspace, from its agent's last hook report (mid-turn,
+    # or waiting on an approval) and its background work: the Claude sessions' status when
+    # `sessions` (a ClaudeSessions.scan) is given, else a held ◷ chime, which only `q` clears.
+    def cut_short(wt, sessions: nil)
+      cut = { thinking: "turn", waiting: "waiting" }.fetch(AgentState.new.last_report(wt.path), nil)
+      background = if sessions
+                     Array(sessions.fetch(wt.path, nil)).any? { |r| ClaudeSessions::OFFSTAGE_STATUSES.include?(r[:status]) }
+                   else
+                     OffstageHold.held([wt.path]).any?
+                   end
+      [cut, ("background" if background)].compact
+    rescue StandardError
+      []
+    end
+
+    # Before `q` kills the sessions: note on each record what it's about to cut short.
+    def note_cut_short(running, sessions)
+      running.each do |wt|
+        cut = cut_short(wt, sessions: sessions || {})
+        ResumeRecord.update(wt.path) { |cur| cur ? cur.merge("interrupted" => cut) : :keep }
+      end
     end
 
     # ---- process evidence ----

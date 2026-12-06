@@ -17,7 +17,7 @@ module Switchboard
   # hand is gone from the set, so only what was running comes back.
   module Restore
     STAGGER = 2         # seconds between restored sessions
-    PROMPTED_STAGGER = 10 # ...after one carrying the carry-on prompt (it starts a turn)
+    PROMPTED_STAGGER = 10 # ...after one that's told something (it starts a turn)
     STALE_AFTER = 14 * 86_400 # a workspace not seen alive for this long doesn't come back
     RESEEN = 3600       # a scan refreshes a workspace's "seen" at most this often
     QUIT_WAIT = 2       # how long `q` waits for a running restore to stop
@@ -155,12 +155,14 @@ module Switchboard
       results.each { |r| say(out, r, dry_run) }
       todo.each_with_index do |r, i|
         progress(i, todo.size) unless dry_run
+        rec = ResumeRecord.read(r.wt.path)
+        prompted = rec && Resume.prompt_for(rec) # read before the launch: the resumed agent's SessionStart rewrites it
         r = dry_run ? r : launch(config, r.wt, gen)
         say(out, r, dry_run)
         results << r
         break if r.code == :canceled
 
-        sleeper.call(ResumeRecord.read(r.wt.path)&.dig("monitoring") ? PROMPTED_STAGGER : STAGGER) if !dry_run && r.code == :resumed && i < todo.size - 1
+        sleeper.call(prompted ? PROMPTED_STAGGER : STAGGER) if !dry_run && r.code == :resumed && i < todo.size - 1
       end
       results
     end
@@ -258,7 +260,9 @@ module Switchboard
       live = Tmux.sessions || []
       note_live(worktrees, live)
       running = worktrees.select { |wt| Tmux.session_for(wt, live) }
-      Resume.refresh_rc(ClaudeSessions.scan(running.map(&:path)))
+      sessions = ClaudeSessions.scan(running.map(&:path))
+      Resume.refresh_rc(sessions)
+      Resume.note_cut_short(running, sessions)
       FileUtils.mkdir_p(dir)
       File.write(epoch_file, (epoch + 1).to_s)
       wait_for_lock(QUIT_WAIT)
