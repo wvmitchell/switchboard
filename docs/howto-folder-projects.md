@@ -40,9 +40,9 @@ cd /Users/you/switchboard/worktrees/ops && claude
 ```
 
 In the sidebar, the same step is offered right after you create the project: `o` opens
-a pane in the folder running the project's agent, so you can answer the dialog there.
-That pane belongs to no workspace, so it shows no dot. Codex doesn't ask, so a Codex
-project needs no trust step.
+the project's agent in the folder, in a pane below the sidebar, so you can answer the
+dialog there. Quit the agent once you have, and the pane closes. It belongs to no
+workspace, so it shows no dot. Codex doesn't ask, so a Codex project needs no trust step.
 
 ## Start a session
 

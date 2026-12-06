@@ -391,7 +391,7 @@ module Switchboard
       def trust_step(entry)
         rows, cols = winsize
         # The key first and the project's name, not its path: the sidebar is narrow.
-        print "\e[#{rows};1H\e[K\e[?25h#{trunc("[o] trust #{entry['name']} in Claude · any key skips", cols)}"
+        print "\e[#{rows};1H\e[K\e[?25h#{trunc("[o] trust #{entry['name']}: answer Claude below · any key skips", cols)}"
         $stdout.flush
         choice = read_char(leaving_closes: true)
         print "\e[?25l"
@@ -399,12 +399,16 @@ module Switchboard
         reload
       end
 
+      # Below the sidebar, in its own column (half its height): a side split would get half the
+      # sidebar's width. The pane closes when the agent exits.
       def open_trust_pane(entry)
         hint = Registrar.trust_hint(@config, entry["name"], entry["path"])
         pane = ENV["TMUX_PANE"]
         command = @config.session_command_for(entry["name"]) || "claude"
-        opened = pane && Tmux.run("split-window", "-h", "-t", pane, "-c", entry["path"], command)
-        flash(hint.last) unless opened # no client to open it in: the command to run yourself
+        opened = pane && Tmux.run("split-window", "-v", "-p", "50", "-t", pane, "-c", entry["path"], command)
+        return flash(hint.last) unless opened # no client to open it in: the command to run yourself
+
+        Tmux.notify("switchboard: answer the trust question below, then quit Claude; new sessions in #{entry['name']} won't ask")
       end
 
       # Shared tail of the add verbs: surface any error, re-read the now-grown

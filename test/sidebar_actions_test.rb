@@ -251,7 +251,7 @@ module Switchboard
       sb.define_singleton_method(:read_char) { |**_kw| "x" }
       sb.define_singleton_method(:reload) { |**_kw| }
       out, = capture_io { sb.send(:trust_step, { "name" => "ops", "path" => "/tmp/sandbox-#{'x' * 60}/worktrees/ops" }) }
-      assert_includes out, "[o] trust ops"
+      assert_includes out, "[o] trust ops: answer Claude"
     end
 
     # Value: protects=the trust step never runs anything without a pane to show it in;
@@ -287,13 +287,13 @@ module Switchboard
       splits = []
       stub_method(Tmux, :broadcast_warm, ->(**) {}) do
         stub_method(Tmux, :run, ->(*a) { splits << a; true }) do
-          capture_stdout { 2.times { sb.send(:add) } }
+          stub_method(Tmux, :notify, ->(*, **) {}) { capture_stdout { 2.times { sb.send(:add) } } }
         end
       end
       notes = File.join(path("worktrees"), "notes")
       assert_equal %w[folder folder], %w[notes jots].map { |n| Config.new.project(n)&.dig("kind") }
       assert FolderMarkers.project?(notes)
-      assert_equal [["split-window", "-h", "-t", "%7", "-c", notes, "codex --yolo"]], splits, "only o opens a pane"
+      assert_equal [["split-window", "-v", "-p", "50", "-t", "%7", "-c", notes, "codex --yolo"]], splits, "only o opens a pane, below the sidebar"
       assert_empty keys
     ensure
       ENV.delete("TMUX_PANE")
