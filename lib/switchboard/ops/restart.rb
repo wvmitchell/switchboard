@@ -290,7 +290,7 @@ module Switchboard
         # Remote Control still off outranks whatever comes later (a give-up, a failed send): the
         # row keeps saying so, and names the later kind as well.
         if old && RC_OFF.include?(old["kind"]) && !RC_OFF.include?(row["kind"]) && holds?(old)
-          row = old.merge("detail" => ["also: #{row['kind']}", detail].compact.join(" — "), "at" => row["at"])
+          row = old.merge("detail" => ["also: #{row['kind']}", detail].compact.join(" — ")) # its day runs from RC going off
         end
         return if old && old.reject { |k, _| k == "at" } == row.reject { |k, _| k == "at" } # once, not every check
 
@@ -334,7 +334,7 @@ module Switchboard
 
           return false if now.to_i - row["at"].to_i >= RC_OFF_FOR # reported a day; then it's the owner's choice
 
-          live = PaneKeys.current(row["pid"]) or return false # unreadable: no signal
+          live = PaneKeys.current(row["pid"]) or return true # unreadable but alive: still off, as far as we know (the day bounds it)
           return live[:bridge_id].to_s.empty?
         end
         return false if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different

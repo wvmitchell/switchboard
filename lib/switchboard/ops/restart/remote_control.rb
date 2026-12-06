@@ -110,6 +110,10 @@ module Switchboard
         return back_on(entry, now, :restart_ceiling) if now - off_at.to_i >= setting("RESTART_CEILING", 1800)
         return back_on(entry, now, :restart_unconfirmed) if pending["restart_tries"].to_i >= 2
 
+        talk = same_talk?(entry, pending) # restart only the conversation whose RC we turned off
+        return :rc_left_off if talk == false
+        return :waiting if talk.nil?
+
         result = Claude.restart(entry, on_send: on_send)
         return rc_on(entry, restarted(entry), now) if result == :confirmed
         return result unless result == :unconfirmed

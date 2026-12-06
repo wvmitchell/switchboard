@@ -304,12 +304,18 @@ module Switchboard
           trying[p[:group]] ||= p[:entry]
         end
         trying = trying.to_h { |g, e| [g, entries.find { |x| x.key == e.key } || e] }
-        visit = entries.select { |e| confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)].key == e.key }
+        # A session whose RC we turned off is always finished, canary or not; while it's off, no
+        # other session's RC is touched.
+        held = Array(@owed).find { |e| RemoteControl.rc_off?(e) }
+        visit = entries.select do |e|
+          confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)].key == e.key || held&.key == e.key
+        end
         rc_visited = false
         visit.each do |e|
           return :stopped if stopping?
           next if rc_visited && rc_work?(e, progress)
-          next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)].key != e.key
+          next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)].key != e.key && held&.key != e.key
+          next if held && held.key != e.key && rc_work?(e, progress)
 
           prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) }
           canary = confirmed?(progress, e)
@@ -377,7 +383,9 @@ module Switchboard
           RemoteControl::Pending.delete(entry.key) if result == :rc_left_off
           @left_off << entry.label if result == :rc_left_off
           prog[:retryable] = result == :restart_ceiling
-          return :canary_failed if !canary && prog[:tries].positive? && result != :rc_left_off
+          # RC left off after a restart that reached its target is no failed update; any other is.
+          reached = result == :rc_left_off && Claude.reached?(Claude.current(entry.pid), entry)
+          return :canary_failed if !canary && prog[:tries].positive? && !reached
         when :rc_reconnect_failed # keep trying this one; touch no other RC session
           Outcome.record(entry, :rc_reconnect_failed)
           prog[:rc_failed] = true

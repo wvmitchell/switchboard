@@ -907,16 +907,16 @@ module Switchboard
       refute File.exist?(File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt"))
     end
 
-    # Value: protects=a left-off row neither outlives its day nor holds on an unreadable file;
-    # fails_when=--check fails for the session's life, or no signal reads as RC off; why_new=holds?
-    def test_a_left_off_row_holds_a_day_and_never_on_an_unreadable_file
+    # Value: protects=a left-off row lasts its day, and a failed read doesn't erase it; fails_when=
+    # --check fails for the session's life, or one unreadable read deletes the notice; why_new=holds?
+    def test_a_left_off_row_holds_a_day_and_through_an_unreadable_read
       row = { "kind" => "rc_left_off", "pid" => 1, "proc_start" => "s", "at" => Time.now.to_i }
       stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
         stub_method(PaneKeys, :current, ->(_) { { bridge_id: nil } }) do
           assert Restart::Outcome.holds?(row)
           refute Restart::Outcome.holds?(row.merge("at" => Time.now.to_i - 90_000)), "a day on, the owner's choice"
         end
-        stub_method(PaneKeys, :current, ->(_) {}) { refute Restart::Outcome.holds?(row) }
+        stub_method(PaneKeys, :current, ->(_) {}) { assert Restart::Outcome.holds?(row), "alive, file unreadable: kept" }
       end
     end
 
@@ -977,6 +977,83 @@ module Switchboard
         end
       end
       assert_equal [1, 1, 2], visited, "b waits for a, which gained RC, to confirm"
+    end
+
+    # Value: protects=RC is never turned on for a conversation /resume'd into while RC was off;
+    # fails_when=the restart adopts the other conversation's id and reconnects it; why_new=the
+    # conversation check before /restart; seam=FakeRCPane; no_claim=Claude's ids
+    def test_a_resume_while_rc_is_off_is_left_off_not_restarted
+      fake = FakeRCPane.new
+      fake.bridge = nil
+      with_pane(fake) { Pending.write(entry, ours("rc_off_at" => Time.now.to_i, "session_id" => "talk-1")) }
+      fake.talk = "talk-other"
+      assert_equal :rc_left_off, with_pane(fake) { Restart::RemoteControl.visit(entry) }
+      assert_nil fake.bridge
+      refute(fake.keys.any? { |k| k.first == :literal })
+    end
+
+    def test_a_left_off_merge_keeps_its_day
+      e = rc(3, "app/monitor")
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        Restart::Outcome.record(e, :rc_left_off)
+        first = Restart::Outcome.read(e.key)["at"]
+        sleep 1.1 # gstack-timing-ok: the merged row must keep the first "at", one second apart
+        Restart::Outcome.record(e, :worker_error)
+        assert_equal first, Restart::Outcome.read(e.key)["at"]
+      end
+    end
+
+    # Value: protects=an install's canary left with RC off after its restart failed still stops the
+    # run; fails_when=rc_left_off is exempt from the canary stop and the update spreads;
+    # why_new=settle's rc_left_off case; seam=stubbed visits
+    def test_a_canary_left_rc_off_short_of_its_target_stops_the_run
+      a = rc(1, "app/a")
+      b = rc(2, "app/b")
+      stub_method(Restart::Claude, :reached?, ->(*) { false }) do
+        result, visited = run_rc_worker([a, b], lambda { |e, v|
+          next :unconfirmed if v.count(e.pid) == 1
+          :rc_left_off
+        })
+        assert_equal :canary_failed, result
+        refute_includes visited, 2
+      end
+    end
+
+    # Value: protects=while one session's RC is off by our hand no other RC is touched, even a
+    # canary that gained RC; fails_when=two sessions are left without RC at once; why_new=held
+    def test_no_other_rc_is_touched_while_one_is_off
+      off = rc(1, "app/off")
+      canary = plain(2, "app/canary")
+      with_pane(FakeRCPane.new) { Pending.write(off, ours("rc_off_at" => Time.now.to_i)) }
+      visited = []
+      visit = lambda do |e, on_send: nil, **|
+        visited << e.pid
+        on_send&.call if e.pid == 2 # the canary in flight is the other session
+        if e.pid == 2 && visited.count(2) == 1
+          canary.rc = true # RC came on while its restart is still in flight
+          next :waiting
+        end
+        Pending.delete(e.key) if e.pid == 1 && visited.count(1) >= 2
+        e.pid == 1 && visited.count(1) < 2 ? :waiting : :confirmed
+      end
+      left = [off, canary]
+      Restart::Requests.write("sock", all: false)
+      t = 0.0
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, lambda { |*, **|
+          Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]).tap { left.reject! { |e| visited.count(e.pid) >= 2 } }
+        }) do
+          stub_method(Restart::Claude, :restart, visit) do
+            stub_method(Restart::RemoteControl, :visit, visit) do
+              @run_result = Timeout.timeout(20) { Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {}) }
+            end
+          end
+        end
+      end
+      assert_equal :done, @run_result
+      first_rc_canary = visited.each_index.find { |i| visited[i] == 2 && i.positive? && visited[0...i].count(2) >= 1 }
+      off_done = visited.each_index.select { |i| visited[i] == 1 }.last
+      assert first_rc_canary.nil? || first_rc_canary > off_done, "the canary's RC waits for the RC-off session: #{visited.inspect}"
     end
   end
 end
