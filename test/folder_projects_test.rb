@@ -236,6 +236,24 @@ module Switchboard
       assert_equal hooks, File.read(File.join(dir, WorkspaceList::SETTINGS)), "its hooks are back"
     end
 
+    # Value: protects=a hooks file the agent changed after the check (a grant added) is never
+    # deleted, and the folder stays with its marker; fails_when=remove_own unlinks settings
+    # it re-read as not ours; why_new=a race in the rollback fix; seam=WorkspaceList.user_entries
+    def test_a_hooks_file_changed_after_the_check_is_kept
+      dir = session("granted")
+      AgentHooks.enable(dir)
+      settings = File.join(dir, WorkspaceList::SETTINGS)
+      stub_method(WorkspaceList, :user_entries, lambda { |_|
+        data = JSON.parse(File.read(settings))
+        File.write(settings, JSON.generate(data.merge("permissions" => { "allow" => ["Bash(ls)"] })))
+        []
+      }) do
+        refute WorkspaceList.remove_own(dir)
+      end
+      assert_match(/Bash\(ls\)/, File.read(settings), "the grant survives")
+      assert FolderMarkers.session?(dir)
+    end
+
     # Value: protects=a folder project's sessions run only its own setup; fails_when=the
     # global worktree_creation_command runs in a folder session; why_new=folder setup is new;
     # seam=none

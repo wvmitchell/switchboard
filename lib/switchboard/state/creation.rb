@@ -326,7 +326,7 @@ module Switchboard
     def sweep_orphans(now)
       Dir.glob(File.join(state_dir, "*.{lock,sb-tmp}")).each do |f|
         base = File.basename(f)
-        next if base.start_with?("reserve-")
+        next if base.start_with?("reserve-") || base == "registry.lock" # Config.with_lock's, never an orphan
         next if File.exist?(file(base.split(".").first))
         next if now - File.mtime(f) <= ORPHAN_AGE
 

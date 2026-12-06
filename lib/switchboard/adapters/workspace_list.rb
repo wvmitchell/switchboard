@@ -72,7 +72,7 @@ module Switchboard
       kept = File.binread(marker, FolderMarkers::MAX_BYTES) if FolderMarkers.session?(dir)
       hooks = File.binread(settings) if own_settings?(dir)
       unlink_file(File.join(dir, ".DS_Store"))
-      unlink_file(settings)
+      unlink_file(settings) if hooks # one that changed since the check stays, and keeps the folder
       Dir.rmdir(File.dirname(settings)) if FolderMarkers.real_dir?(File.dirname(settings))
       unlink_file(marker)
       Dir.rmdir(dir)
