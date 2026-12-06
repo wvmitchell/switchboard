@@ -118,7 +118,9 @@ goes stale when the old version is cleaned up. See
 Home's work pane is now an aquarium
 ([The home tank](explanation-sidebar-views.md#the-home-tank-aquarium)). An upgrade never
 replaces the shell your home already has, because it can't tell whether that shell holds
-a half-typed command. It prints a line instead; when you're ready:
+a half-typed command. When home holds just the sidebar and that shell, it prints a line
+instead (otherwise, `switchboard doctor` says what to fix first).
+When you're ready:
 
 1. Switch to home and type `exit` in its shell. That ends the shell, and the sidebar
    grows a tank in its place.

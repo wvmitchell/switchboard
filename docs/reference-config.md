@@ -578,6 +578,7 @@ A few more files and behaviors can be redirected the same way:
 | How long an off-screen sidebar may wait before a code reload | up to 30 seconds | `$SWITCHBOARD_RELOAD_SPREAD` (seconds; the reload smoke test sets 0) |
 | How long `restart-stale` waits for a restarted session to report its new version | 30 seconds | `$SWITCHBOARD_RESTART_CONFIRM` (seconds) |
 | How long `restart-stale` waits for a safe moment in each session before reporting it | 1 hour | `$SWITCHBOARD_RESTART_CEILING` (seconds) |
+| The hour the home tank draws (its scenery dims from 19:00 to 07:00) | the clock's | `$SWITCHBOARD_TANK_HOUR` (a whole hour, 0 to 23, read by the tank; to see the night tank by day) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.
