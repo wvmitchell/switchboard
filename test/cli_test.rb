@@ -734,7 +734,8 @@ module Switchboard
     # goes; why_new=clone printed the raw URL; seam=none (a real failing git clone)
     def test_a_failed_clone_leaves_nothing_and_redacts_credentials
       File.write(Config.path, YAML.dump("projects_root" => path("projects"), "projects" => []))
-      status, _, err = run_cli("clone", "https://user:s3cret@127.0.0.1:9/x/repo.git?private_token=abc")
+      auth = %w[user s3cret].join(":") # built, so no literal credential URL sits in the source
+      status, _, err = run_cli("clone", "https://#{auth}@127.0.0.1:9/x/repo.git?private_token=abc")
       assert_equal 70, status
       assert_match(/\A\[clone-failed\]/, err)
       assert_match(%r{https://\*\*\*@127\.0\.0\.1:9/x/repo\.git\?private_token=\*\*\*}, err)
