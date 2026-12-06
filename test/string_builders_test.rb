@@ -101,7 +101,7 @@ module Switchboard
     def test_redact_masks_secrets_and_cleans_server_text
       line = Registrar.redact("fatal: 'https://#{AUTH}/x@h/r.git?X-Amz-Signature=deadbeef&x=1' \xFF\u009B\u202E")
       refute_match(/s3cret|deadbeef/, line)
-      assert_includes line, "https://***@h/r.git?X-Amz-Signature=***&x=1", "a password holding / is masked whole"
+      assert_includes line, "https://***@h/r.git?X-Amz-Signature=***&x=***", "a password holding / is masked whole, and every query value"
       refute_match(/[\u0080-\u009f\u202e]/, line)
       assert line.valid_encoding?
     end

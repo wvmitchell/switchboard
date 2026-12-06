@@ -721,13 +721,12 @@ module Switchboard
       File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => "/repos/app" }]))
       [%w[remove app --dry-run], %w[remove app extra], %w[add app /repos/app --force], %w[add a b c d],
        %w[clone url name extra], %w[clone --depth 1 url], %w[create a b], %w[create --folder],
-       ["add", "app", ""], ["remove", " "]].each do |args|
+       ["add", "app", ""], ["remove", " "], ["remove", "\xFF".b], ["clone", "https://h/\xFF".b]].each do |args|
         status, _, err = run_cli(*args)
         assert_equal 64, status, args.join(" ")
         assert_match(/\A\[usage\]/, err, args.join(" "))
       end
       assert Config.new.project("app"), "nothing was removed"
-      assert_equal 1, run_cli("remove", "\xFF".b).first, "a name that isn't UTF-8 is just not found"
     end
 
     # Value: protects=a clone can't write outside projects_root and a failure leaves nothing

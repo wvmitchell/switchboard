@@ -196,7 +196,7 @@ URL's basename (`git@host:org/repo.git` → `repo`), and must be letters, digits
 and `-` (not starting with `.` or `-`), so the clone always lands directly in
 `projects_root`. Refuses if the name is taken or the destination exists. If the clone
 fails, the folder it started is removed, and the refusal quotes git's reason with any
-password or token in a URL masked as `***`. A repository that commits a
+password and every query value in a URL masked as `***`. A repository that commits a
 `.switchboard-project` marker is refused rather than registered as a folder project; the
 clone stays on disk, and the refusal says so.
 

@@ -10,7 +10,7 @@ module Switchboard
     def setup
       super
       File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "base" => "main", "projects" => []))
-      entry, err = Registrar.create_folder(Config.new, "ops")
+      entry, err = stub_method(CodeReload, :folder_blind_panes, -> { [] }) { Registrar.create_folder(Config.new, "ops") } # offline: no tmux needed
       assert_nil err
       @ops = entry["path"]
     end

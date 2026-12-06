@@ -688,10 +688,16 @@ module Switchboard
 
     # Every argument checked before anything is touched: an option this release doesn't
     # know, or one too many, is usage (64), never a name or a base ref.
+    # "" would mean "here"; bytes that aren't UTF-8 can't be a name or a URL.
+    def unusable_arg?(arg)
+      utf8 = arg.dup.force_encoding(Encoding::UTF_8)
+      !utf8.valid_encoding? || utf8.strip.empty? || utf8.start_with?("-")
+    end
+
     def project_args(args, max:, flags: [])
       rest = args.dup
       found = flags.select { |f| rest.delete(f) }
-      return nil if rest.empty? || rest.size > max || rest.any? { |a| a.b.strip.empty? || a.start_with?("-") } # "" would mean "here"
+      return nil if rest.empty? || rest.size > max || rest.any? { |a| unusable_arg?(a) }
 
       [rest, found]
     end

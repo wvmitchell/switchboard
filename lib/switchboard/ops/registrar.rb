@@ -123,7 +123,7 @@ module Switchboard
       blind = sidebars_blind
       return [nil, blind] if blind
 
-      Config.with_lock do
+      locked do
         fresh = Config.new
         dest = File.join(fresh.worktree_root, Placeholder.sanitize(name))
         if (same = fresh.project(name)) && same["kind"] == "folder" && real(same["path"]) == real(dest)
@@ -369,7 +369,7 @@ module Switchboard
     def redact(text)
       text.to_s.dup.force_encoding(Encoding::UTF_8).scrub("?").gsub(/[\p{Cc}\p{Cf}&&[^\t]]/, "")
           .gsub(%r{(\w[\w+.-]*://)\S*@}, '\1***@') # to the last @: a password may hold / or @
-          .gsub(/([?&](?:private_token|access_token|token|key|sig|signature|x-amz-[a-z-]+|x-goog-[a-z-]+)=)[^&\s]+/i, '\1***')
+          .gsub(/([?&][^=&\s]+=)[^&#\s]+/, '\1***') # every query value: any key may carry a token
     end
 
     # Project name from a git URL: the last path segment, minus any query or fragment, a

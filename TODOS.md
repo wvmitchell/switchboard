@@ -846,6 +846,31 @@ it sits in a repo). The reviewed designs are in the gitignored
 - **A keyed `switchboard new`.** *Why:* `create` is safe to re-run, but every `new` starts
   another workspace, so a retried setup script makes two. A caller-supplied key would let a
   retry find the first. **Priority:** P3.
+- **Review residuals from 1c.** Each needs an unlikely race or setup, and each fails
+  safe or was already true before 1c. *Delete:*
+  - An interrupted delete whose folder is already gone isn't counted as a candidate.
+  - A marker restored between delete's two scans hides that session from both.
+  - A registered project whose folder can't be traversed drops out of the ambiguity check.
+  - A second reaper racing a partial one can drop its recovery receipt.
+  - A bare repo whose folder also holds a project marker is listed as a folder project.
+    This one belongs with 1c-c.
+
+  *Registering:*
+  - Rollback of `create` or `clone` removes a folder another process registered in the
+    meantime (an `add` of a case-variant name).
+  - The `create` repeat check doesn't ask git: a `.git` file reads as `[exists]`, and an
+    empty `.git` directory reads as a repeat.
+  - The folder-overlap check misses a folder project whose config entry has no `kind`.
+  - A failed `git init` cleanup is reported as `changed: none`.
+
+  *Clone and tmux:*
+  - A post-checkout hook's background child keeps the clone's stderr open.
+  - ssh prompts can still reach the sidebar's terminal, and a stalled clone can't be
+    cancelled.
+  - A tmux socket path that is too long counts as no server.
+  - A sidebar left on its remove confirm can unregister a same-named replacement project.
+
+  **Priority:** P3.
 - **Smaller ones.** `reserve` doesn't skip a placeholder a renamed session already holds in
   the names store; an unforced removal still has a sub-millisecond window between reading
   and unlinking the hooks file; a folder delete walks a big session twice. **Priority:** P3.

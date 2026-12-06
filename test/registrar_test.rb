@@ -164,6 +164,8 @@ module Switchboard
       stub_method(Config, :with_lock, ->(&) { raise Errno::ENOSPC, "lock" }) do
         _, err = Registrar.register(Config.new, temp_git_repo("full"))
         assert_equal "create-failed", err.token, "a lock that can't be opened refuses too"
+        _, err = stub_method(CodeReload, :folder_blind_panes, -> { [] }) { Registrar.create_folder(Config.new, "dev") }
+        assert_equal "create-failed", err.token, "and for a folder project"
       end
     end
 
