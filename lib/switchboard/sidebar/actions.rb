@@ -390,7 +390,8 @@ module Switchboard
 
       def trust_step(entry)
         rows, cols = winsize
-        print "\e[#{rows};1H\e[K\e[?25h#{trunc("trust #{entry['path']} once in Claude: [o] open a pane there · any other key skips", cols)}"
+        # The key first and the project's name, not its path: the sidebar is narrow.
+        print "\e[#{rows};1H\e[K\e[?25h#{trunc("[o] trust #{entry['name']} in Claude · any key skips", cols)}"
         $stdout.flush
         choice = read_char(leaving_closes: true)
         print "\e[?25l"

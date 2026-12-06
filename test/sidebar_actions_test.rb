@@ -242,6 +242,18 @@ module Switchboard
       assert Dir.exist?(dir)
     end
 
+    # Value: protects=the trust step's key stays on screen in a narrow sidebar, whatever the
+    # folder's path; fails_when=the prompt leads with the path and truncation cuts the [o];
+    # why_new=a sandbox path cut it off; seam=winsize, read_char (the pane)
+    def test_the_trust_prompt_keeps_its_key_in_a_narrow_sidebar
+      sb = sidebar(nodes: [], cursor: 0)
+      sb.define_singleton_method(:winsize) { [24, 30] }
+      sb.define_singleton_method(:read_char) { |**_kw| "x" }
+      sb.define_singleton_method(:reload) { |**_kw| }
+      out, = capture_io { sb.send(:trust_step, { "name" => "ops", "path" => "/tmp/sandbox-#{'x' * 60}/worktrees/ops" }) }
+      assert_includes out, "[o] trust ops"
+    end
+
     # Value: protects=the trust step never runs anything without a pane to show it in;
     # fails_when=open_trust_pane splits with no pane; why_new=the trust step is new; seam=Tmux.run
     def test_the_trust_step_prints_the_command_when_there_is_no_pane
