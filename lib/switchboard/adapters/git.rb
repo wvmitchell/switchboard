@@ -120,9 +120,19 @@ module Switchboard
     # Clone a repo to dest (quiet; output captured so it never corrupts the sidebar TUI).
     # `--` guards against a URL that looks like a flag. Returns [ok, git's first stderr
     # line]: the line says why (auth, network, a bad URL); the caller redacts it.
+    # No terminal prompt (a credential helper still answers), so a private repo can't stall
+    # the sidebar; stderr is read only up to CLONE_ERR_BYTES and the rest drained.
+    CLONE_ERR_BYTES = 4096
+
     def clone(url, dest)
-      _out, err, status = Open3.capture3("git", "clone", "--quiet", "--", url.to_s, dest.to_s, stdin_data: "")
-      [status.success?, err.to_s.lines.map(&:strip).reject(&:empty?).first]
+      reader, writer = IO.pipe
+      pid = Process.spawn({ "GIT_TERMINAL_PROMPT" => "0", "GCM_INTERACTIVE" => "never" },
+                          "git", "clone", "--quiet", "--", url.to_s, dest.to_s, in: File::NULL, out: File::NULL, err: writer)
+      writer.close
+      head = reader.read(CLONE_ERR_BYTES).to_s
+      nil while reader.read(65_536)
+      reader.close
+      [Process.wait2(pid).last.success?, head.lines.map(&:strip).reject(&:empty?).first]
     rescue SystemCallError => e
       [false, e.message]
     end

@@ -746,6 +746,30 @@ module Switchboard
       assert_match(/\A\[partial\] .*ops\/quiet-otter is gone, but/, err)
     end
 
+    # Value: protects=a lost marker can't hide behind an unreadable project, and an
+    # interrupted delete is found by the name its receipt recorded; fails_when=a scan error
+    # reads as no candidates, or the receipt name is ignored; why_new=outside-voice review
+    # finding; seam=WorkspaceList.unmarked
+    def test_a_lost_marker_check_fails_closed_and_knows_the_receipts_name
+      dev = Registrar.create_folder(Config.new, "dev").first["path"]
+      theirs = File.join(dev, "notes-bot")
+      FileUtils.mkdir_p(theirs)
+      FolderMarkers.write_session(theirs, id: "id-dev", epoch: 2_000)
+      left = session("quiet-otter")
+      File.delete(File.join(left, FolderMarkers::SESSION_MARKER))
+      DeleteReceipt.write("path" => left, "real" => real(left), "project" => "ops", "repo" => @ops, "name" => "notes-bot",
+                          "kind" => "folder", "branches" => [], "deleted" => [], "phase" => "removed")
+      code, _, err = delete("notes-bot", "--force")
+      assert_equal 2, code, "the receipt's name matches the interrupted delete too"
+      assert_match(%r{^  ops/quiet-otter \(an interrupted delete\)$}, err)
+      stub_method(WorkspaceList, :unmarked, ->(_) {}) do
+        code, _, err = delete("notes-bot", "--force")
+        assert_equal 4, code
+        assert_match(/\A\[listing-failed\]/, err)
+      end
+      assert Dir.exist?(theirs)
+    end
+
     # Value: protects=a forced delete still never removes a session whose marker can't be
     # read; fails_when=--force skips the not-yours check; why_new=untested state cell; seam=none
     def test_force_never_deletes_a_session_with_an_unreadable_marker
@@ -794,7 +818,10 @@ module Switchboard
       stub_method(FileUtils, :rm_rf, ->(*, **) {}) do
         assert_equal "couldn't remove all of it", quiet { Workspaces.remove_folder!(@ops, dir, files_approved: true) }
       end
-      assert DeleteReceipt.read(real(dir)), "kept for delete or prune to finish"
+      kept = DeleteReceipt.read(real(dir))
+      assert kept, "kept for delete or prune to finish"
+      refute DeleteReceipt.owner_alive?(kept), "no live owner, so delete and prune can take it over (the reap may run in the sidebar)"
+      assert FolderMarkers.session?(dir), "its marker survived, so it is still a session"
       calm = real(session("calm"))
       assert_nil quiet { Workspaces.remove_folder!(@ops, calm) }
       assert_nil DeleteReceipt.read(calm), "an ordinary reap still drops its receipt"

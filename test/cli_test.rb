@@ -720,7 +720,8 @@ module Switchboard
     def test_every_argument_is_checked_before_anything_changes
       File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => "/repos/app" }]))
       [%w[remove app --dry-run], %w[remove app extra], %w[add app /repos/app --force], %w[add a b c d],
-       %w[clone url name extra], %w[clone --depth 1 url], %w[create a b], %w[create --folder]].each do |args|
+       %w[clone url name extra], %w[clone --depth 1 url], %w[create a b], %w[create --folder],
+       ["add", "app", ""], ["remove", " "]].each do |args|
         status, _, err = run_cli(*args)
         assert_equal 64, status, args.join(" ")
         assert_match(/\A\[usage\]/, err, args.join(" "))

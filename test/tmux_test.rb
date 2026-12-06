@@ -48,6 +48,9 @@ module Switchboard
           want.nil? ? assert_nil(Tmux.sessions_strict, err) : assert_equal(want, Tmux.sessions_strict, err)
         end
       end
+      stub_method(Open3, :capture3, ->(*, **) { raise Errno::ENOENT, "tmux" }) do
+        assert_equal [], Tmux.sessions_strict, "no tmux installed runs no server"
+      end
     end
 
     # --- count_sidebar_panes: the pure pane-title tally (drives doctor's orphan

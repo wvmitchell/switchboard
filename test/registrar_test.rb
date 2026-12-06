@@ -119,6 +119,21 @@ module Switchboard
       end
     end
 
+    # Value: protects=a full disk or read-only config is a refusal naming what's left, and
+    # a remove that loses a race says so; fails_when=the write raises out, or a nil removal
+    # reads as success; why_new=outside-voice review finding; seam=Config.add_project/remove_project
+    def test_registry_write_failures_and_racing_removes_are_refusals
+      stub_method(Config, :add_project, ->(*, **) { raise Errno::EROFS, "config" }) do
+        _, err = Registrar.register(Config.new, temp_git_repo("ro"))
+        assert_equal ["create-failed", "none"], [err.token, err.changed]
+      end
+      Registrar.register(Config.new, temp_git_repo("gone"))
+      stub_method(Config, :remove_project, ->(_) {}) do
+        _, err = Registrar.unregister(Config.new, "gone")
+        assert_equal "not-found", err.token, "the lock found it already removed"
+      end
+    end
+
     def test_creating_the_same_repo_again_is_a_repeat
       Registrar.create(Config.new, "dup")
       entry, err, already = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file

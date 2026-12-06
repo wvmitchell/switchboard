@@ -94,7 +94,16 @@ module Switchboard
                       fix: "edit its base with `switchboard config`")
       end
       why = clash(fresh, name) || folder_overlap(fresh, repo)
-      why ? [nil, why] : [Config.add_project(name, repo, base), nil]
+      why ? [nil, why] : persist(name, repo, base)
+    end
+
+    # The registry write: a full disk or read-only config is a refusal naming what's left,
+    # never a backtrace.
+    def persist(name, path, base = nil, kind: nil, left: "none")
+      [Config.add_project(name, path, base, kind: kind), nil]
+    rescue StandardError => e
+      refuse("create-failed", "couldn't write the config #{Config.path}: #{e.message}", changed: left,
+                                                                                         fix: "fix what the message names, then retry")
     end
 
     # A folder project: a folder holding nothing but its project marker, under the
@@ -149,7 +158,7 @@ module Switchboard
         return refuse("create-failed", "create failed: #{dest}: #{e.message}", changed: left ? "partial #{dest}" : "none",
                                                                                 fix: "fix what the message names, then retry")
       end
-      [Config.add_project(name, dest, kind: "folder"), nil]
+      persist(name, dest, kind: "folder", left: "made #{dest} with its #{FolderMarkers::PROJECT_MARKER}")
     rescue SystemCallError => e
       refuse("create-failed", "create failed: #{dest}: #{e.message}", fix: "fix what the message names, then retry")
     end
@@ -172,7 +181,7 @@ module Switchboard
         end
 
         why = clash(fresh, name, except: dir) || folder_overlap(fresh, dir)
-        why ? [nil, why] : [Config.add_project(name, dir, kind: "folder"), nil]
+        why ? [nil, why] : persist(name, dir, kind: "folder")
       end
     end
 
@@ -262,9 +271,11 @@ module Switchboard
     # surgery: the repo and its worktrees on disk are untouched (callers own any
     # session teardown).
     def unregister(config, name)
-      return refuse("not-found", "no such project: #{name}", fix: "check `switchboard projects`; to delete a workspace: `switchboard delete #{name}`") unless config.project(name)
+      gone = refuse("not-found", "no such project: #{name}", fix: "check `switchboard projects`; to delete a workspace: `switchboard delete #{name}`")
+      return gone unless config.project(name)
 
-      [Config.remove_project(name), nil]
+      removed = Config.remove_project(name) # under the lock: a racing remove gets nil
+      removed ? [removed, nil] : gone
     end
 
     # Clone a URL under the projects root, then register the result. The destination is
@@ -272,7 +283,10 @@ module Switchboard
     def clone(config, url, name: nil, base: nil)
       name ||= name_from_url(url)
       return refuse("invalid-name", "can't derive a name from: #{redact(url)}", fix: "pass a name: switchboard clone <url> <name>") if name.to_s.empty?
-      return invalid_name(name) unless valid_name?(name) # before cloning anything; keeps it a child of projects_root
+      unless valid_name?(name) # before cloning anything; keeps it a child of projects_root
+        return refuse("invalid-name", "invalid name (letters, digits, . _ - only, not starting with . or -): #{redact(name)}",
+                      fix: "pass another name: switchboard clone <url> <name>")
+      end
 
       why = clash(config, name)
       return [nil, why] if why
@@ -339,15 +353,20 @@ module Switchboard
 
     # A URL or git message as safe to print: credentials in any URL and token query
     # parameters are masked (the CLI escapes control characters).
+    # Bytes that aren't UTF-8 are replaced first, and control and format characters (C1,
+    # bidi) dropped, since a server writes git's message.
     def redact(text)
-      text.to_s.gsub(%r{(\w[\w+.-]*://)[^/@\s]+@}, '\1***@')
-          .gsub(/([?&](?:private_token|access_token|token|key|sig|signature)=)[^&\s]+/i, '\1***')
+      text.to_s.dup.force_encoding(Encoding::UTF_8).scrub("?").gsub(/[\p{Cc}\p{Cf}&&[^\t]]/, "")
+          .gsub(%r{(\w[\w+.-]*://)[^/@\s]+@}, '\1***@')
+          .gsub(/([?&](?:private_token|access_token|token|key|sig|signature|x-amz-[a-z-]+|x-goog-[a-z-]+)=)[^&\s]+/i, '\1***')
     end
 
     # Project name from a git URL: the last path segment, minus any query or fragment, a
     # trailing slash and the .git suffix (git@host:org/repo.git -> repo).
     def name_from_url(url)
-      url.to_s.strip.sub(/[?#].*\z/m, "").sub(%r{/+\z}, "").split(%r{[/:]}).last.to_s.sub(/\.git\z/, "")
+      bare = url.to_s.strip.sub(/[?#].*\z/m, "").sub(%r{\A(\w[\w+.-]*://)[^/@]*@}, '\1') # never the credentials
+      bare = bare.sub(%r{\A\w[\w+.-]*://[^/]*/?\z}, "") # a bare host names no repo
+      bare.sub(%r{/+\z}, "").split(%r{[/:]}).last.to_s.sub(/\.git\z/, "")
     end
   end
 end

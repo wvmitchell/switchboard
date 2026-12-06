@@ -691,7 +691,7 @@ module Switchboard
     def project_args(args, max:, flags: [])
       rest = args.dup
       found = flags.select { |f| rest.delete(f) }
-      return nil if rest.empty? || rest.size > max || rest.any? { |a| a.start_with?("-") }
+      return nil if rest.empty? || rest.size > max || rest.any? { |a| a.strip.empty? || a.start_with?("-") } # "" would mean "here"
 
       [rest, found]
     end

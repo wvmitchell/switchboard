@@ -34,13 +34,14 @@ module Switchboard
 
     # A folder project's subfolders that `trees` leaves out: real directories (never a link
     # or a dot-folder) with no session marker, such as a session whose marker was lost.
+    # nil when the folder can't be read.
     def unmarked(path)
       Dir.children(path).sort.filter_map do |child|
         dir = File.join(path, child)
         dir unless child.start_with?(".") || !FolderMarkers.real_dir?(dir) || FolderMarkers.session?(dir)
       end
     rescue SystemCallError, ArgumentError
-      []
+      nil
     end
 
     # What switchboard itself puts in a folder session, and so may remove without asking:

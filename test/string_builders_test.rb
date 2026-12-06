@@ -87,6 +87,21 @@ module Switchboard
       # A query or fragment (a token, a ref) is never part of the name.
       assert_equal "repo", Registrar.name_from_url("https://host/org/repo.git?private_token=abc")
       assert_equal "repo", Registrar.name_from_url("https://host/org/repo#main")
+      # Credentials are never part of a name, even when the URL names no repo.
+      assert_equal "repo", Registrar.name_from_url("https://user:s3cret@host/org/repo.git")
+      assert_equal "", Registrar.name_from_url("https://user:s3cret@host")
+      assert_equal "", Registrar.name_from_url("https://user:s3cret@host/")
+    end
+
+    # Value: protects=a clone refusal never prints a credential or a byte that breaks the
+    # line; fails_when=redact misses a signed-URL key, raises on non-UTF-8 or passes C1/bidi
+    # through; why_new=git's message is server text; seam=none; no_claim=none beyond protects
+    def test_redact_masks_secrets_and_cleans_server_text
+      line = Registrar.redact("fatal: 'https://u:s3cret@h/r.git?X-Amz-Signature=deadbeef&x=1' \xFF\u009B\u202E")
+      refute_match(/s3cret|deadbeef/, line)
+      assert_includes line, "https://***@h/r.git?X-Amz-Signature=***&x=1"
+      refute_match(/[\u0080-\u009f\u202e]/, line)
+      assert line.valid_encoding?
     end
 
     def test_name_from_url_blank_is_empty

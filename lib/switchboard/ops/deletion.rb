@@ -142,6 +142,10 @@ module Switchboard
       end
       hits = name.to_s.empty? ? by_record(config, listed, rec) : by_name(config, listed, name)
       lost = name.to_s.empty? ? [] : unmarked_matches(config, listed, name)
+      if lost == :unreadable
+        return refuse("listing-failed", "couldn't read every folder project to check #{name} isn't also a session there",
+                      fix: "run `switchboard doctor` to see why, then retry")
+      end
       unless lost.empty?
         refusal = lost_marker(name, hits, lost)
         return refusal if refusal
@@ -184,11 +188,13 @@ module Switchboard
         next [] unless listed.key?(p["name"]) && (project.nil? || p["name"] == project)
         next [] unless WorkspaceList.folder?(p["path"].to_s, p["kind"])
 
-        WorkspaceList.unmarked(p["path"]).filter_map do |dir|
+        dirs = WorkspaceList.unmarked(p["path"]) or return :unreadable
+        dirs.filter_map do |dir|
           real = Paths.real_or_self(dir)
-          next unless [File.basename(dir), Names.name_for(real)].include?(leaf)
+          receipt = DeleteReceipt.read(real)
+          next unless [File.basename(dir), Names.name_for(real), receipt&.dig("name")].include?(leaf)
 
-          Unmarked.new("#{p['name']}/#{File.basename(dir)}", !DeleteReceipt.read(real).nil?)
+          Unmarked.new("#{p['name']}/#{File.basename(dir)}", !receipt.nil?)
         end
       end
     end
@@ -198,8 +204,8 @@ module Switchboard
       if hits.size + lost.size > 1
         details = hits.map { |t| "#{t.project}/#{t.name}" } +
                   lost.map { |l| "#{l.label} (#{l.interrupted ? 'an interrupted delete' : 'no session marker'})" }
-        return refuse("ambiguous", "#{name} is in several projects (one has no session marker)",
-                      fix: "name it as <project>/<name>", details: details)
+        fix = name.include?("/") ? "ask a human: more than one folder in that project goes by that name" : "name it as <project>/<name>"
+        return refuse("ambiguous", "#{name} is in several projects (one has no session marker)", fix: fix, details: details)
       end
       return nil if lost.first.interrupted
 
