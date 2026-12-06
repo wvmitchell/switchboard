@@ -723,6 +723,29 @@ module Switchboard
       refute Dir.exist?(theirs)
     end
 
+    # Value: protects=a folder an interrupted delete left never makes a same-named live
+    # workspace in another project the only match; alone, its delete still resumes;
+    # fails_when=receipt-held folders are dropped from the ambiguity check; why_new=main
+    # deleted the other project's workspace here; seam=Tmux/process scans
+    def test_an_interrupted_delete_never_redirects_a_delete_either
+      dev = Registrar.create_folder(Config.new, "dev").first["path"]
+      left = session("quiet-otter")
+      theirs = File.join(dev, "quiet-otter")
+      FileUtils.mkdir_p(theirs)
+      FolderMarkers.write_session(theirs, id: "id-dev", epoch: 2_000)
+      File.delete(File.join(left, FolderMarkers::SESSION_MARKER))
+      DeleteReceipt.write("path" => left, "real" => real(left), "project" => "ops", "repo" => @ops, "name" => "quiet-otter",
+                          "kind" => "folder", "branches" => [], "deleted" => [], "phase" => "removed")
+      code, _, err = delete("quiet-otter", "--force")
+      assert_equal 2, code
+      assert_match(%r{^  ops/quiet-otter \(an interrupted delete\)$}, err)
+      assert Dir.exist?(theirs), "the live workspace in dev is untouched"
+      FileUtils.rm_rf(theirs)
+      code, _, err = delete("quiet-otter")
+      assert_equal 7, code, "alone, it resumes: the interrupted delete's own [partial], not a refusal"
+      assert_match(/\A\[partial\] .*ops\/quiet-otter is gone, but/, err)
+    end
+
     # Value: protects=a forced delete still never removes a session whose marker can't be
     # read; fails_when=--force skips the not-yours check; why_new=untested state cell; seam=none
     def test_force_never_deletes_a_session_with_an_unreadable_marker

@@ -154,6 +154,55 @@ module Switchboard
       refute Config.new.project("contested")
     end
 
+    # Value: protects=a clone that succeeds registers the new checkout under projects_root;
+    # fails_when=clone misreads Git.clone's [ok, cause] pair or git_only refuses a plain
+    # repo; why_new=only failing clones were tested; seam=none (a real local git clone)
+    def test_clone_registers_the_new_checkout
+      src = temp_git_repo("src/upstream")
+      entry, err, already = Registrar.clone(Config.new, src)
+      assert_nil err
+      assert_nil already
+      dest = File.join(Config.new.projects_root, "upstream")
+      assert_equal ["upstream", File.realpath(dest)], [entry["name"], entry["path"]]
+      assert File.exist?(File.join(dest, "README.md"))
+      assert Config.new.project("upstream")
+    end
+
+    # Value: protects=cloning a repo that carries a folder-project marker never registers a
+    # folder project and says the clone was left; fails_when=clone stops passing git_only, or
+    # drops `changed: cloned to`; why_new=the refusal is new; seam=none
+    def test_cloning_a_marked_repo_refuses_and_says_what_it_left
+      src = temp_git_repo("src/marked")
+      FolderMarkers.write_project(src)
+      git(src, "add", "-A")
+      git(src, "commit", "-q", "-m", "marker")
+      entry, err = Registrar.clone(Config.new, src)
+      dest = File.join(Config.new.projects_root, "marked")
+      assert_nil entry
+      assert_equal ["marked-folder", "cloned to #{dest}"], [err.token, err.changed]
+      assert Dir.exist?(dest), "the clone is left for a human, as changed says"
+      assert_empty Config.new.projects
+    end
+
+    # Value: protects=a create whose register refuses (a racing create took the name while
+    # git init ran outside the lock) removes only the folder it made; fails_when=the cleanup
+    # goes or changed stops saying what's left; why_new=init moved outside the lock;
+    # seam=Git.init (the racing write happens during it)
+    def test_create_that_loses_the_name_while_initing_removes_its_folder
+      other = temp_git_repo("racer")
+      init = Git.method(:init)
+      racing = lambda do |dest|
+        init.call(dest).tap { Config.add_project("raced", other, nil) }
+      end
+      entry = err = nil
+      stub_method(Git, :init, racing) { entry, err = Registrar.create(Config.new, "raced") }
+      assert_nil entry
+      assert_equal ["exists", "none"], [err.token, err.changed]
+      refute Dir.exist?(File.join(Config.new.projects_root, "raced")), "its own folder is gone"
+      assert_equal other, Config.new.project("raced")["path"], "the winner's entry is untouched"
+      assert Dir.exist?(other)
+    end
+
     def test_create_registers_nothing_when_init_fails
       stub_method(Git, :init, ->(*) { false }) do
         entry, err = Registrar.create(Config.new, "flop")

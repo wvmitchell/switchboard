@@ -837,7 +837,9 @@ it sits in a repo). The reviewed designs are in the gitignored
   old config can); a forced delete trusts the folder it checked, so one replaced while its
   session closes would go as the old one. *Start in:* the plan's sections 4 and 7 (an ops-layer
   `Teardown` resolving ownership by membership, then deepest root; a `--folder-id` the
-  reap compares). **Priority:** P2.
+  reap compares). Even with that check, a rename in the instant before `rm_rf` could swap
+  the folder; moving it into a private staging folder first, verifying it there, then
+  removing it would close that window. **Priority:** P2.
 - **`--json` output for add/clone/create/remove.** *Why:* agents can parse the tokens now,
   but a structured result (entry, token, changed, fix) would spare them the line format.
   **Priority:** P3.

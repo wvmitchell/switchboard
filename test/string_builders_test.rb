@@ -84,6 +84,9 @@ module Switchboard
       assert_equal "repo", Registrar.name_from_url("https://github.com/org/repo")
       assert_equal "repo", Registrar.name_from_url("https://github.com/org/repo/")
       assert_equal "repo", Registrar.name_from_url("/local/path/repo")
+      # A query or fragment (a token, a ref) is never part of the name.
+      assert_equal "repo", Registrar.name_from_url("https://host/org/repo.git?private_token=abc")
+      assert_equal "repo", Registrar.name_from_url("https://host/org/repo#main")
     end
 
     def test_name_from_url_blank_is_empty
