@@ -796,12 +796,12 @@ safe today; each is narrow).
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
 
-## Folder projects (v0.89.0) follow-ups
+## Folder projects (v0.90.0) follow-ups
 
-The plan's PR 1c, plus what the v0.89.0 ship reviews found and left for it. Each fails safe
+The plan's PR 1c, plus what the v0.90.0 ship reviews found and left for it. Each fails safe
 today (a refusal, or a misleading message), never by removing files.
 
-- **Four small ones first** (the v0.89.0 ship's last review): doctor's `rm -rf` hint must
+- **Four small ones first** (the v0.90.0 ship's last review): doctor's `rm -rf` hint must
   skip any receipt with `kind: folder` (`Leftovers.files_left`, as `resume` does); a bare
   repository at a session's own root isn't checked for outside worktrees (`WorkspaceList.scan`
   skips the root); `CodeReload.folder_blind_panes` should use `Tmux.sessions_strict`, so an
