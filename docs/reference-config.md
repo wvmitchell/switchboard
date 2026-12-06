@@ -391,6 +391,7 @@ top level does nothing`) and names the parent it belongs under.
 | | | `phone_link` | `p` |
 | | | `move_row_down` | `J` |
 | | | `move_row_up` | `K` |
+| | | `go_home` | `~` (quote it: `go_home: "~"`; a bare `~` is YAML's null) |
 
 Each value is a **single printable character** (`0x20`–`0x7E`). That rule reserves
 every structural key for free — `↵`, `Esc`, `Backspace`, the arrows, the resize

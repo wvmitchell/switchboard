@@ -698,7 +698,7 @@ The `home tank:` line is informational, never a failure. The first state that ap
 | State | Meaning | What to do |
 |---|---|---|
 | `off` | `home_tank: false`. `off (tank running until next reload-sidebars; …)` while a tank still runs | `switchboard reload-sidebars` turns it into a shell |
-| `no home session` | no tmux server, or no `sb/home` | `switchboard home` |
+| `no home session` | tmux is running but has no `sb/home` (with no tmux server at all, doctor prints no line here) | `switchboard home` |
 | `running` | home's work pane is the tank. `running (still frame: …)` names the error that froze it | `switchboard reload-sidebars` starts it fresh |
 | `shell` | home's work pane is a plain shell. `shell (start failed: …)` quotes why the tank couldn't start | type `exit` in that shell for a tank (it ends the shell); the line says when the sidebar or extra panes must come first |
 | `work pane busy (…)` | something else runs there | nothing; the tank comes back the next time home's pane is born |
@@ -744,7 +744,7 @@ inside `switchboard sandbox` to see a sidebar code edit without detaching.
   `switchboard X.Y.Z`), or fails the test run is left as it is.
 
 Home's tank is restarted too: on its own binary, after `tank --check` passes for that
-binary (3 seconds at most), with a `N tanks restarted` clause. A tank whose binary fails
+binary (3 seconds at most), with an `N tanks restarted` line. A tank whose binary fails
 the check keeps running its old code and gets a line naming the binary and the log. With
 `home_tank: false` the tank becomes a login shell instead. A shell in home is never
 touched; when home still has one from before the tank, a line says to type `exit` in it.
@@ -763,7 +763,8 @@ the foreground: outside tmux, in another session or as a background job it print
 exits 2, as it does for an unknown argument. `--check` loads the code and reads the
 snapshot without touching the terminal or the pane, and exits 1 with a one-line reason
 when it can't (the test run `reload-sidebars` makes before restarting a tank). In the
-tank, Enter hands you a login shell; every other key is ignored, and a paste never runs.
+tank, Enter hands you a login shell; any other key only flashes a `↵ shell` hint in the
+corner for a few seconds, and a paste never runs.
 
 ### `switchboard version` (aliases: `-v`, `--version`)
 Print the version (`switchboard X.Y.Z`).

@@ -445,7 +445,8 @@ stores without collecting anything, so running it changes no file.
 
 The registry is enforced rather than trusted: a test reads every store location in `lib/`
 and fails until a new store is a `Leftovers` row or is listed as global (folds, width, the
-PR cache, sounds and the update cache hold nothing per workspace).
+PR cache, sounds, the update cache, and the home tank's snapshot and log hold nothing per
+workspace; the tank's files hold hashed ids, not paths).
 
 **Orphaned sidebar processes.** A `switchboard sidebar` can outlive its pane. `doctor`
 finds them by comparing the number of running sidebar processes (`pgrep`) with the number
@@ -735,8 +736,8 @@ and asserts the server is still reaped by its recorded pid. The pure pieces
 - **Keeps your real `HOME`,** so the pane's shell, tmux and Ruby still work. That's safe
   because every state path is redirected.
 
-The seeded config carries `base: main`, `projects:` and `auto_rename: false`, all in
-the emitted YAML. Without `base`, the repo (which has no
+The seeded config carries `base: main`, `projects:`, `auto_rename: false` and
+`home_tank: true` (so home boots on the tank), all in the emitted YAML. Without `base`, the repo (which has no
 origin) would default to `origin/main` and break `n` and the diff counts. Without
 `projects:`, the tree would be empty. The lone-pane trap (a window left with only its sidebar) is avoided by always
 seeding a work pane plus sidebar split, which is never touched.
@@ -791,8 +792,8 @@ unit-tested offline.
 - Every file starts with `# frozen_string_literal: true`.
 - Stateless helpers are `module_function` modules (`ClaudeHook`, `Tmux`, `Installer`,
   `Git`, `Pr`, …). Only `Model`, `Config`, `Sidebar` (plus its `Sidebar::Edges`,
-  `Sidebar::UpdateCue`, `Sidebar::Reloader`, `Sidebar::Search` and `Sidebar::PasteFrame` collaborators — see above), and `AgentState` are classes — they hold
-  state.
+  `Sidebar::UpdateCue`, `Sidebar::Reloader`, `Sidebar::Search` and `Sidebar::PasteFrame` collaborators — see above), `AgentState`, and the home tank's
+  `Tank::Model`, `Tank::Runner` and `Tank::Renderer` are classes — they hold state.
 - Comments explain *why* a non-obvious thing is done, not *what* the code does.
   Match that density.
 

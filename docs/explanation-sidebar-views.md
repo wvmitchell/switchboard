@@ -789,8 +789,9 @@ shows. Creatures swim in front of it, and it dims at night with the rest of the 
 The first reading the tank sees (at start, or after the snapshot was missing,
 unreadable or from another version) places every creature silently: no fry dropping in,
 no swim-offs. After that, a new workspace drops in as a fry (or an egg), and one that
-leaves the tree swims off the edge. If the snapshot stops changing for more than a
-minute while home is on screen, every creature eases into a calm drift, because the
+leaves the tree swims off the edge. Each snapshot carries the time of the scan behind it
+(a heartbeat or a cursor move rewrites the file but keeps that time), so if no fresh scan
+has landed for more than a minute, every creature eases into a calm drift, because the
 tank won't act out states it can't vouch for. A snapshot from a version the tank doesn't
 know shows the scenery only, until the next reload brings the two back into agreement.
 
