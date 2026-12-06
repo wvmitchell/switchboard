@@ -91,7 +91,7 @@ module Switchboard
       # version any trusted launcher reports is listed as unverified: a skip would flag it
       # forever, and calling it current could hide an update installed only for its launcher.
       newest = out.targets.max
-      out.unverified, out.skipped = out.skipped.partition { |e| e.reason == :skipped_no_binary && newest && e.running >= newest }
+      out.unverified, out.skipped = out.skipped.partition { |e| %i[skipped_no_binary skipped_ambiguous_launcher].include?(e.reason) && newest && e.running >= newest }
       out
     end
 
@@ -122,6 +122,8 @@ module Switchboard
       rc_off = RemoteControl::Pending.rc_off?(entry.key)
       entry.running = parse_version(rec[:version])
       entry.binary = entry.running && binary_of(rec[:pid], workspaces.keys)
+      ambiguous = entry.binary == :ambiguous
+      entry.binary = nil if ambiguous
       entry.target = entry.binary && (seen[entry.binary] = probe(entry.binary, probes))
       # Our RC-off session is owed whatever discovery says, against the target it was owed when
       # RC went off (never its own version: that would read a reconnect as a confirmed restart).
@@ -130,7 +132,7 @@ module Switchboard
         entry.running ||= Gem::Version.new("0")
       end
       return skip(out, entry, :skipped_unknown_version) unless entry.running
-      return skip(out, entry, :skipped_no_binary) unless entry.target
+      return skip(out, entry, ambiguous ? :skipped_ambiguous_launcher : :skipped_no_binary) unless entry.target
       # On target, unless we turned its RC off: then it's owed until RC is back.
       if entry.running >= entry.target && !rc_off
         out.current_keys << entry.key
@@ -174,6 +176,8 @@ module Switchboard
       argv = IO.popen(["ps", "-o", "command=", "-p", pid.to_s], err: File::NULL, &:read).to_s.split
       word = argv.first(2).find { |w| File.basename(w) == "claude" } or return nil
       path = word.include?("/") ? File.expand_path(word) : search_path(word)
+      return path if path == :ambiguous
+
       path && trusted?(path, workspace_roots) ? path : nil
     rescue StandardError
       nil
@@ -184,7 +188,9 @@ module Switchboard
     def search_path(word)
       dirs = ENV["PATH"].to_s.split(File::PATH_SEPARATOR) + [File.expand_path("~/.local/bin")]
       found = dirs.map { |d| File.join(File.expand_path(d), word) }.select { |p| File.file?(p) && File.executable?(p) }
-      found.map { |p| Paths.real_or_self(p) }.uniq.size == 1 ? found.first : nil
+      return nil if found.empty?
+
+      found.map { |p| Paths.real_or_self(p) }.uniq.size == 1 ? found.first : :ambiguous
     end
 
     # `installed`, cached by path and mtime: an update moves the mtime. A failed probe isn't
@@ -253,6 +259,9 @@ module Switchboard
       KINDS = {
         "skipped_not_in_tmux" => ["stale, and not in a tmux pane switchboard can reach", BY_HAND],
         "skipped_no_binary" => ["couldn't find a trusted claude launcher to ask for the installed version", BY_HAND],
+        "skipped_ambiguous_launcher" => ["it was started as plain `claude` and more than one claude is installed on PATH, " \
+                                         "so which one it runs can't be told",
+                                         "start Claude by its full path, or remove the extra install; or type /restart in it"],
         "skipped_unknown_version" => ["Claude's sessions file has no version, so switchboard can't tell if it's stale",
                                       "type /restart in it if its footer says an update is installed"],
         "skipped_unknown_cwd" => ["couldn't tell which folder it runs in", BY_HAND],

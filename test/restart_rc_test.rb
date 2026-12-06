@@ -394,10 +394,13 @@ module Switchboard
     # and Tmux.notify_everyone; no_claim=the notice's on-screen look
     def test_sessions_left_with_rc_off_get_one_notice_naming_all
       left = [rc(1, "app/a"), rc(2, "app/b")]
+      # Both already RC-off by our hand (a crashed run): halting RC after one never strands the other.
+      with_pane(FakeRCPane.new) { left.each { |e| Pending.write(e, ours("rc_off_at" => Time.now.to_i)) } }
       Restart::Requests.write("sock", all: false)
       notices = []
       visit = lambda do |e, **|
         left.delete(e)
+        Pending.delete(e.key)
         :rc_left_off
       end
       t = 0.0
@@ -1054,6 +1057,99 @@ module Switchboard
       first_rc_canary = visited.each_index.find { |i| visited[i] == 2 && i.positive? && visited[0...i].count(2) >= 1 }
       off_done = visited.each_index.select { |i| visited[i] == 1 }.last
       assert first_rc_canary.nil? || first_rc_canary > off_done, "the canary's RC waits for the RC-off session: #{visited.inspect}"
+    end
+
+    def hold_worker(plan_for, visit)
+      Restart::Requests.write("sock", all: false)
+      t = 0.0
+      stub_method(Restart::Requests, :socket, -> { "sock" }) do
+        stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
+          stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+            stub_method(Restart, :plan, ->(*, **) { plan_for.call }) do
+              stub_method(Restart::Claude, :restart, visit) do
+                stub_method(Restart::RemoteControl, :visit, visit) do
+                  Timeout.timeout(20) { Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {}) }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    def hold!(e) = stub_method(Restart::Requests, :socket, -> { "sock" }) { with_pane(FakeRCPane.new) { Pending.write(e, ours("rc_off_at" => Time.now.to_i)) } }
+
+    # Value: protects=a run that has to stop first brings back RC it turned off; fails_when=
+    # another install's failed canary ends the run with a phone session still disconnected;
+    # why_new=the stop hold; seam=stubbed visits; no_claim=the RC keys themselves
+    def test_a_failed_canary_elsewhere_still_brings_back_rc_first
+      held = Restart::Entry.new(pid: 1, proc_start: "s", label: "app/phone", running: OLD, target: NEW, pane: "%1", rc: true,
+                                binary: "/other/claude", session_id: "talk-1")
+      canary = plain(2, "app/b")
+      hold!(held)
+      visited = []
+      visit = lambda do |e, on_send: nil, **|
+        visited << e.pid
+        if e.pid == 2
+          on_send&.call
+          next :unconfirmed
+        end
+        next :waiting if visited.count(1) < 3
+
+        Pending.delete(e.key)
+        :confirmed
+      end
+      result = hold_worker(-> { Restart::Plan.new(stale: [held, canary], skipped: [], current: 0, outside: 0, targets: [NEW]) }, visit)
+      assert_equal :canary_failed, result
+      assert_equal 3, visited.count(1), "the RC-off session was finished before the run stopped"
+      assert_nil Pending.read(held.key)
+    end
+
+    # Value: protects=RC we turned off stays owed when a plan can't place its session; fails_when=
+    # one bad lsof or sessions-file read drops it and the worker exits :done; why_new=held_entries
+    def test_rc_we_turned_off_stays_owed_when_the_plan_misses_it
+      held = Restart::Entry.new(pid: 1, proc_start: "s", label: "app/phone", running: OLD, target: NEW, pane: "%1", rc: true,
+                                session_id: "talk-1")
+      hold!(held)
+      visited = []
+      visit = lambda do |e, **|
+        visited << e.pid
+        Pending.delete(e.key)
+        :confirmed
+      end
+      result = hold_worker(-> { Restart::Plan.new(stale: [], skipped: [], current: 0, outside: 0, targets: [NEW]) }, visit)
+      assert_equal :done, result
+      assert_equal [1], visited
+    end
+
+    # Value: protects=giving up on one session's RC touches no other session's; fails_when=
+    # rc_left_off lets the run go on to disconnect the next RC session; why_new=the halt
+    def test_rc_given_up_on_halts_other_rc_work
+      a = rc(1, "app/a")
+      b = rc(2, "app/b")
+      visited = []
+      visit = lambda do |e, **|
+        visited << e.pid
+        :rc_left_off
+      end
+      result = hold_worker(-> { Restart::Plan.new(stale: [a, b].reject { |e| visited.include?(e.pid) }, skipped: [], current: 0, outside: 0, targets: [NEW]) }, visit)
+      assert_equal :done, result
+      assert_equal [1], visited, "b's RC is never touched"
+    end
+
+    def test_a_bare_claude_with_two_installs_is_skipped_by_name
+      ws = path("w2")
+      FileUtils.mkdir_p(ws)
+      rec = { pid: 7, proc_start: "s7", cwd: ws, version: "2.1.335", kind: "interactive", bridge_id: nil, status: "idle" }
+      wt = Struct.new(:project, :display_name).new("app", "w2")
+      stubs = [
+        [ClaudeSessions, :records, -> { [rec] }], [ProcessIdentity, :alive?, ->(_) { true }],
+        [ProcessIdentity, :same?, ->(*) { true }], [Tmux, :panes_by_tty, -> { { "ttys007" => { pane: "%7" } } }],
+        [Agents, :cwds_of, ->(_) { { 7 => ws } }], [PaneKeys, :tty_of, ->(_) { "ttys007" }],
+        [Restart, :binary_of, ->(*) { :ambiguous }]
+      ]
+      plan = stubs.reverse.reduce(-> { Restart.plan({ Paths.real_or_self(ws) => wt }) }) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
+      assert_equal [:skipped_ambiguous_launcher], plan.skipped.map(&:reason)
     end
   end
 end

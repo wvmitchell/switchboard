@@ -157,7 +157,22 @@ module Switchboard
         sweep
         first = true
         asked = false
+        stop = nil
         loop do
+          # Stopping (a failed canary, an hour unable to plan): first finish every session whose
+          # RC this run turned off. Only --stop leaves one off, and doctor names it.
+          if stop
+            return :stopped if stopping?
+
+            @owed = held_entries(socket)
+            write_state(socket, @owed, progress, ceiling, closing: @owed.empty?)
+            return stop if @owed.empty?
+
+            pass(@owed, progress, ceiling, clock, socket)
+            sleeper.call(FAST)
+            next
+          end
+
           requests = Requests.take(socket)
           # Spawned for a request that's gone (its caller gave up waiting) and no RC session to
           # finish: nothing was asked, so nothing is typed.
@@ -176,16 +191,26 @@ module Switchboard
             return :stopped if stopping?
 
             error_since ||= clock.call
-            return give_up(:unreadable) if clock.call - error_since >= ceiling
+            stop = give_up(:unreadable) if clock.call - error_since >= ceiling
+            unless stop || (held = held_entries(socket)).empty? # can't plan, but RC we turned off can't wait
+              planned, @owed = @owed, held
+              pass(held, progress, ceiling, clock, socket)
+              @owed = planned
+            end
           else
             error_since = nil
             plan.skipped.each { |e| Outcome.record(e, e.reason) }
             forget_caught_up(plan, progress)
-            return :canary_failed if canary_left?(progress, plan)
+            if canary_left?(progress, plan)
+              stop = :canary_failed
+              next
+            end
 
             halt_rc(plan, progress, clock) if @rc_halt
             @owed = plan.owed.reject { |e| progress.dig(e.key, :done) }
             @owed.select! { |e| RemoteControl.rc_off?(e) } unless asked # nobody asked: only finish RC we turned off
+            # RC we turned off stays owed even when this plan couldn't place its session.
+            held_entries(socket).each { |h| @owed << h unless @owed.any? { |e| e.key == h.key } }
             write_state(socket, @owed, progress, ceiling, closing: false)
             return :stopped if stopping?
 
@@ -196,9 +221,20 @@ module Switchboard
               sweep
               return :done
             end
-            return :canary_failed if pass(order(@owed, initiator, progress), progress, ceiling, clock, socket) == :canary_failed
+            stop = :canary_failed if pass(order(@owed, initiator, progress), progress, ceiling, clock, socket) == :canary_failed
           end
           sleeper.call(clock.call - start >= FAST_FOR ? SLOW_CAP : FAST)
+        end
+      end
+
+      # Sessions whose RC this worker's server has off by our hand, live, read from Pending (the
+      # record that outlasts a plan that can't place them).
+      def held_entries(socket)
+        RemoteControl::Pending.all.filter_map do |r|
+          next unless RemoteControl::Pending.ours?(r) && (r["socket"] || socket) == socket
+          next if ProcessIdentity.identity(r["pid"], r["proc_start"]) == :different
+
+          RemoteControl::Pending.entry(r)
         end
       end
 
@@ -381,7 +417,10 @@ module Switchboard
         when :menu_unrecognized, :restart_ceiling, :rc_left_off
           finish(entry, prog, result)
           RemoteControl::Pending.delete(entry.key) if result == :rc_left_off
-          @left_off << entry.label if result == :rc_left_off
+          if result == :rc_left_off
+            @left_off << entry.label
+            @rc_halt = true # RC given up on: touch no other session's
+          end
           prog[:retryable] = result == :restart_ceiling
           # RC left off after a restart that reached its target is no failed update; any other is.
           reached = result == :rc_left_off && Claude.reached?(Claude.current(entry.pid), entry)

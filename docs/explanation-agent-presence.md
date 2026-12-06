@@ -1174,7 +1174,9 @@ whether Remote Control went off by its hand: one the owner turned off is never t
 on, and neither is a session that has since switched to another conversation (that one is
 reported left off instead). If the restart doesn't happen within half an hour, Remote Control is turned back on and
 the session is reported. If it doesn't reconnect, the run stops touching other Remote
-Control sessions, and doctor names any session a crashed run left without it.
+Control sessions. A run that has to stop for any other reason (a failed update elsewhere, an
+hour unable to read the sessions) first finishes the session it left without Remote Control;
+only `--stop` or a crash leaves one off, and doctor names it.
 
 ## The dot glyphs
 

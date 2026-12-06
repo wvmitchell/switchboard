@@ -949,7 +949,7 @@ module Switchboard
         File.chmod(0o755, p)
       end
       ENV["PATH"], saved = [File.dirname(one), File.dirname(two)].join(":"), ENV["PATH"]
-      assert_nil Restart.search_path("claude")
+      assert_equal :ambiguous, Restart.search_path("claude")
       ENV["PATH"] = File.dirname(one)
       assert_equal one, Restart.search_path("claude")
     ensure

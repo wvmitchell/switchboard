@@ -22,6 +22,8 @@ refer to the project's earlier, private repository; the public tracker starts at
 
 ### Fixed
 - A restart only counts once the session runs the installed version, not just a newer one.
+- A session started as plain `claude` on a machine with more than one Claude install on PATH
+  is now skipped and named, rather than restarted against whichever install PATH finds first.
 - With Claude installed more than one way, one install's successful restart no longer
   unguards the sessions of another.
 - Running `restart-stale` again while it runs now retries a session it gave up on earlier.

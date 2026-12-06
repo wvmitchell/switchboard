@@ -616,6 +616,7 @@ on the new version or has exited.
 | Code | Meaning |
 |------|---------|
 | `[skipped-not-in-tmux]` | The session is behind but not in a tmux pane switchboard can type into. |
+| `[skipped-ambiguous-launcher]` | It was started as plain `claude`, and more than one `claude` is installed on PATH, so which one it runs can't be told. Start Claude by its full path, or remove the extra install. |
 | `[skipped-no-binary]` | Its `claude` launcher isn't one switchboard trusts to ask for the installed version (an executable you own, in a known install location, outside every workspace). |
 | `[skipped-unknown-version]` | Claude's sessions file doesn't say which version the session runs. |
 | `[skipped-unknown-cwd]` | Which folder it runs in couldn't be read. |
