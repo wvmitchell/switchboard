@@ -238,6 +238,67 @@ module Switchboard
       assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
     end
 
+    # Value: protects=`a` `f` makes a marked, registered folder project, and its trust step
+    # opens a pane in that folder running the project's agent only on `o`; fails_when=add
+    # doesn't route `f`, the trust pane opens elsewhere or runs a hardcoded command, or a
+    # skip key still opens it; why_new=the sidebar's add-folder flow was untested end to end;
+    # seam=Tmux.run, Tmux.broadcast_warm; no_claim=Claude's trust dialog itself
+    def test_a_then_f_makes_a_folder_project_and_only_o_opens_its_trust_pane
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => "codex --yolo", "projects" => []))
+      sb = sidebar(nodes: [])
+      sb.instance_variable_set(:@config, Config.new)
+      ENV["TMUX_PANE"] = "%7"
+      keys = %w[f o f x]
+      names = %w[notes jots]
+      sb.define_singleton_method(:winsize) { [24, 80] }
+      sb.define_singleton_method(:read_char) { |**| keys.shift }
+      sb.define_singleton_method(:prompt_line) { |*| names.shift }
+      sb.define_singleton_method(:reload) { |**| }
+      sb.define_singleton_method(:flash) { |msg| flunk "unexpected flash: #{msg}" }
+      splits = []
+      stub_method(Tmux, :broadcast_warm, ->(**) {}) do
+        stub_method(Tmux, :run, ->(*a) { splits << a; true }) do
+          capture_stdout { 2.times { sb.send(:add) } }
+        end
+      end
+      notes = File.join(path("worktrees"), "notes")
+      assert_equal %w[folder folder], %w[notes jots].map { |n| Config.new.project(n)&.dig("kind") }
+      assert FolderMarkers.project?(notes)
+      assert_equal [["split-window", "-h", "-t", "%7", "-c", notes, "codex --yolo"]], splits, "only o opens a pane"
+      assert_empty keys
+    ensure
+      ENV.delete("TMUX_PANE")
+    end
+
+    # Value: protects=canceling a folder session's build never removes what's in it, and an
+    # untouched one goes to the reaper without file approval; fails_when=discard_built hands a
+    # folder with files to the reaper, approves files, or takes the git path (Creator.untouched?);
+    # why_new=the folder branch of discard_built was untested; seam=Tmux.kill, Process.spawn
+    def test_discarding_a_canceled_folder_build_keeps_a_folder_with_files
+      sb, ops, dir = folder_sidebar
+      ENV["SWITCHBOARD_BIN"] = "/bin/switchboard"
+      File.write(File.join(dir, "draft.md"), "x")
+      flashed = nil
+      spawned = []
+      sb.define_singleton_method(:flash) { |msg| flashed = msg }
+      rec = { "project" => "ops", "path" => dir, "name" => "quiet-fern" }
+      stub_method(Tmux, :kill, ->(*) {}) do
+        stub_method(Process, :spawn, ->(*a, **) { spawned << a; 4242 }) do
+          stub_method(Process, :detach, ->(_) {}) do
+            sb.send(:discard_built, rec)
+            assert_match(/kept quiet-fern: it holds files/, flashed)
+            assert_empty spawned
+            File.delete(File.join(dir, "draft.md"))
+            sb.send(:discard_built, rec)
+          end
+        end
+      end
+      assert_equal [["/bin/switchboard", "reap-worktree", ops, dir, "", Workspaces::FOLDER_REAP]], spawned
+      assert FolderMarkers.session?(dir), "the reaper, not discard, removes it"
+    ensure
+      ENV.delete("SWITCHBOARD_BIN")
+    end
+
     # d on a real row whose build is still in flight cancels the build BEFORE the session
     # is killed, so its launcher can't start an agent in (or GC ring ✘ for) a workspace
     # you just deleted on purpose.
