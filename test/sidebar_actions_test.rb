@@ -225,6 +225,23 @@ module Switchboard
       ENV.delete("SWITCHBOARD_BIN")
     end
 
+    # Value: protects=the sidebar never asks to delete files it couldn't show; fails_when=the
+    # confirm runs after a preview that didn't fit; why_new=a short pane approved unseen
+    # files; seam=paint_above_prompt (the pane's height)
+    def test_d_on_a_folder_session_too_big_to_show_asks_nothing
+      sb, _ops, dir = folder_sidebar
+      File.write(File.join(dir, "notes.md"), "x")
+      asked = nil
+      flashed = nil
+      sb.define_singleton_method(:paint_above_prompt) { |_lines| false }
+      sb.define_singleton_method(:confirm) { |msg| asked = msg }
+      sb.define_singleton_method(:flash) { |msg| flashed = msg }
+      stub_method(Tmux, :kill, ->(*) { flunk "killed a session it never asked about" }) { sb.send(:delete) }
+      assert_nil asked
+      assert_match(/too much to show here.*switchboard delete quiet-fern/, flashed)
+      assert Dir.exist?(dir)
+    end
+
     # Value: protects=the trust step never runs anything without a pane to show it in;
     # fails_when=open_trust_pane splits with no pane; why_new=the trust step is new; seam=Tmux.run
     def test_the_trust_step_prints_the_command_when_there_is_no_pane

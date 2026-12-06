@@ -524,7 +524,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, say), run `switchboard doctor` instead.
 
 #### delete: linked-worktree
-`[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it: a worktree of some repo elsewhere, or a repo with a worktree elsewhere (named, with the `git worktree remove` to run). Removing it would break the other side, so even `--force` refuses. It also refuses when the folder holds too many entries to check them all. Fix: remove or move the linked worktree first, or ask a human.
+`[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it: a worktree of some repo elsewhere, or a repo (a bare one too) with a worktree elsewhere (named, with the `git worktree remove` to run). A submodule is part of the repo it sits in, not a link. Removing it would break the other side, so even `--force` refuses. It also refuses when part of the folder can't be read, since a checkout there would go unseen; a large folder is still checked to the end. Fix: remove or move the linked worktree first, or ask a human.
 
 #### delete: other-server
 `[other-server]`, exit 4. Its record was made on another tmux server, which this command can't see. Fix: run the same command from a shell inside that server.

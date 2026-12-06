@@ -313,9 +313,8 @@ module Switchboard
     end
 
     def linked_worktrees(path, scan)
-      if scan.partial
-        return refuse("linked-worktree", "can't check all of #{path} for git worktrees (over #{WorkspaceList::SCAN_CAP} entries)",
-                      fix: "ask a human")
+      if scan.unreadable # its checkouts are unknown (a whole scan finds them past its count cap)
+        return refuse("linked-worktree", "can't read all of #{path} to check it for git worktrees", fix: "ask a human")
       end
       found = scan.linked.map { |rel| "#{rel} is a worktree of a repository outside it" }
       scan.repos.each do |rel|

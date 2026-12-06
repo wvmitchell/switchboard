@@ -3,6 +3,7 @@
 require "find"
 require_relative "folder_markers"
 require_relative "claude_hook"
+require_relative "../support/paths"
 
 module Switchboard
   # The one place a project's workspaces are listed. Every caller asks here rather than
@@ -94,29 +95,35 @@ module Switchboard
 
     SCAN_CAP = 20_000
 
-    # What a folder session holds besides switchboard's own files, in one bounded walk that
-    # never follows a link: how many files and bytes, the newest file, and every git checkout
-    # in it (`repos`: a folder with a `.git` folder; `linked`: one whose `.git` is a file,
-    # a worktree of some repo elsewhere). `partial` once the walk stops at SCAN_CAP entries:
-    # counts are then a floor, and what it didn't reach is unknown.
-    Scan = Struct.new(:count, :bytes, :newest, :newest_at, :repos, :linked, :partial, keyword_init: true)
+    # What a folder session holds besides switchboard's own files, in one walk that never
+    # follows a link: how many files and bytes and the newest file (`partial` once `cap`
+    # entries are counted: the counts are then a floor), and every git repository in it
+    # (`repos`: a `.git` folder, a bare repository, or a `.git` file whose git dir is inside
+    # the session, like a submodule's) and checkout of one elsewhere (`linked`: a `.git` file
+    # pointing outside). `whole` keeps looking for those past the cap, so a big folder is
+    # still fully checked; without it the walk stops there. `unreadable` when some of it
+    # couldn't be read, which leaves its checkouts unknown.
+    Scan = Struct.new(:count, :bytes, :newest, :newest_at, :repos, :linked, :partial, :unreadable, keyword_init: true)
 
-    def scan(dir, cap: SCAN_CAP)
-      out = Scan.new(count: 0, bytes: 0, newest: nil, newest_at: nil, repos: [], linked: [], partial: false)
+    def scan(dir, cap: SCAN_CAP, whole: true)
+      out = Scan.new(count: 0, bytes: 0, newest: nil, newest_at: nil, repos: [], linked: [], partial: false, unreadable: false)
       seen = 0
+      root = Paths.real_or_self(dir)
       own = [FolderMarkers::SESSION_MARKER, ".DS_Store", (SETTINGS if own_settings?(dir))].compact
       Find.find(dir, ignore_error: false) do |path|
         next if path == dir
 
-        if (seen += 1) > cap
-          out.partial = true
-          break
-        end
         rel = path.delete_prefix("#{dir}/")
         st = File.lstat(path)
-        if File.basename(path) == ".git"
-          (st.directory? ? out.repos : out.linked) << (File.dirname(rel) == "." ? "." : File.dirname(rel))
+        if (kind = checkout_kind(path, st, root))
+          (kind == :linked ? out.linked : out.repos) << (kind == :bare ? rel : File.dirname(rel))
           Find.prune
+        end
+        next if out.partial
+
+        if (seen += 1) > cap
+          out.partial = true
+          whole ? next : break
         end
         next unless st.file? && !own.include?(rel)
 
@@ -126,8 +133,30 @@ module Switchboard
       end
       out
     rescue SystemCallError, ArgumentError
-      out.partial = true
+      out.unreadable = true
       out
+    end
+
+    # :repo, :bare, :linked, or nil for anything that isn't a git checkout.
+    def checkout_kind(path, st, root)
+      if File.basename(path) == ".git"
+        return :repo if st.directory? || (st.file? && gitdir_inside?(path, root))
+
+        return :linked
+      end
+      return nil unless st.directory?
+
+      :bare if File.file?(File.join(path, "HEAD")) && File.directory?(File.join(path, "objects")) && File.directory?(File.join(path, "refs"))
+    end
+
+    # A `.git` file's git dir resolves inside the session (a submodule's, or a worktree of a
+    # repo that's in it too). Unreadable counts as outside.
+    def gitdir_inside?(git_file, root)
+      line = File.read(git_file, 4096).to_s[/\Agitdir: (.+)$/, 1] or return false
+      target = Paths.real_or_nil(File.expand_path(line.strip, File.dirname(git_file))) or return false
+      target.start_with?("#{root.chomp('/')}/")
+    rescue SystemCallError, ArgumentError
+      false
     end
 
     def unlink_file(path)

@@ -680,11 +680,12 @@ module Switchboard
         files = WorkspaceList.user_entries(node.path)
         approved = files.nil? || files.any?
         if approved
-          scan = WorkspaceList.scan(node.path, cap: PREVIEW_CAP)
+          scan = WorkspaceList.scan(node.path, cap: PREVIEW_CAP, whole: false) # the reap checks the rest
           linked = Deletion.linked_worktrees(node.path, scan) unless scan.partial
           return flash("#{node.name}: #{linked.what} — delete it with `switchboard delete`") if linked
+          # Never asked about files it couldn't show.
+          return flash("#{node.name}: too much to show here — see it with `switchboard delete #{node.name}`") unless paint_above_prompt(folder_preview(scan, files))
 
-          paint_above_prompt(folder_preview(scan, files))
           drain_input
           return unless confirm("delete #{node.name} with its files?")
         else
@@ -698,8 +699,9 @@ module Switchboard
         end
         worktree = Worktree.new(project: node.project, path: node.path, branch: nil, dirty: false, pr: nil, base: nil, primary: false)
         session = Tmux.session_for(worktree)
-        start_folder_removal(repo, node.path, files_approved: approved)
         deleting_current = !(current = Tmux.session_of).nil? && current == session
+        Tmux.kill(worktree, session) unless ENV["SWITCHBOARD_BIN"] || deleting_current # an inline removal waits on it
+        start_folder_removal(repo, node.path, files_approved: approved)
         Tmux.go_home if deleting_current
         Tmux.send_clients_home("=#{session}") if session
         Tmux.kill(worktree, session)
@@ -713,7 +715,8 @@ module Switchboard
         if scan.newest
           lines << "newest: #{Deletion.escape(scan.newest)} (#{age(scan.newest_at)} ago)"
         end
-        lines.concat(scan.repos.map { |r| "contains a git repository at #{Deletion.escape(r)}" })
+        lines.concat(scan.repos.first(3).map { |r| "contains a git repository at #{Deletion.escape(r)}" })
+        lines << "… and #{scan.repos.size - 3} more git repositories" if scan.repos.size > 3
         shown = Array(files).first(5).map { |f| "  #{Deletion.escape(f)}" }
         shown << "  … #{files.size - 5} more" if files && files.size > 5
         lines + shown

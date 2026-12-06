@@ -75,10 +75,11 @@ matter, because there's no git to say whether they're saved anywhere:
   folder, then delete again. `--force` removes it all anyway, and it's a person's call,
   not an agent's.
 - The sidebar shows how many files, how big, and the newest, and asks
-  `delete <name> with its files?`. Saying yes removes them. If the session can't go
-  after all (files appeared after you confirmed, its marker can't be read, or it holds a
-  linked checkout), its row comes back and tmux shows `kept <name> (<why>)`; its tmux
-  session is closed either way.
+  `delete <name> with its files?`. Saying yes removes them. When the list doesn't fit in
+  the pane, it asks nothing and points you to `switchboard delete`. If the session can't
+  go after all (files appeared after you confirmed, its marker can't be read, a process
+  still runs there, or it holds a linked checkout), its row comes back and tmux shows
+  `kept <name> (<why>)`; its tmux session is closed either way.
 
 Even forced, a session that holds a git checkout linked to a folder outside it (a
 worktree of some repo elsewhere, or a repo with a worktree elsewhere) is refused with

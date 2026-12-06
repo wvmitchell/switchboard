@@ -61,8 +61,7 @@ module Switchboard
       receipt = receipt_fields(repo, path, real, nil).merge("kind" => "folder", "phase" => "claimed")
       return "couldn't write the delete receipt" unless DeleteReceipt.write(receipt)
 
-      wait_closed(real)
-      why = remove_folder_files(repo, path, files_approved)
+      why = wait_closed(real) ? remove_folder_files(repo, path, files_approved) : "its session didn't close"
       if why
         DeleteReceipt.delete(real)
         return why
@@ -82,6 +81,9 @@ module Switchboard
         linked = Deletion.linked_worktrees(path, WorkspaceList.scan(path))
         return linked.what if linked
 
+        running = still_running(Paths.real_or_self(path))
+        return running if running
+
         FileUtils.rm_rf(path, secure: true)
       elsif !WorkspaceList.remove_own(path)
         return "files appeared in it after the confirm"
@@ -89,16 +91,27 @@ module Switchboard
       File.exist?(path) ? "couldn't remove all of it" : nil
     end
 
-    # The sidebar kills the session after starting this (it may be the sidebar's own): give
-    # its processes a moment to go before the folder is checked.
+    # The sidebar kills the session after starting this (it may be the sidebar's own): wait
+    # for it to close. False when it didn't, or tmux couldn't say: nothing is removed then.
     def wait_closed(real, timeout: Deletion::POST_CLOSE_WAIT)
       deadline = Time.now + timeout
       loop do
         live = Tmux.sessions_strict
-        break if live.nil? || live.none? { |s| s[:path] && Paths.real_or_nil(s[:path]) == real } || Time.now >= deadline
+        return true if live&.none? { |s| s[:path] && Paths.real_or_nil(s[:path]) == real }
+        return false if Time.now >= deadline
 
         sleep 0.1
       end
+    end
+
+    # Anything that outlived the session's close and still runs in the folder, named, or nil.
+    # Like delete, the reap never signals it: the folder stays until it's stopped.
+    def still_running(real)
+      table = Processes.table
+      procs = table && Processes.in_tree(real, table: table)
+      return "couldn't check for processes still running in it" if procs.nil?
+
+      procs.empty? ? nil : "#{Deletion.process_line(procs.first)} is still running in it"
     end
 
     def reaper_receipt(repo, path, real, branches)

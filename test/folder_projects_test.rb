@@ -442,6 +442,71 @@ module Switchboard
       assert_empty DeleteReceipt.all, "a kept folder leaves no receipt"
     end
 
+    # Value: protects=a session too big to count (node_modules) is still checked for linked
+    # checkouts to its end, and one without any can be deleted; fails_when=the scan stops at
+    # its cap and refuses forever; why_new=final-review finding; seam=none
+    def test_a_big_session_is_checked_past_the_count_cap
+      dir = session("big")
+      5.times { |i| File.write(File.join(dir, "f#{i}"), "x") }
+      deep = File.join(dir, "z", "wt")
+      FileUtils.mkdir_p(deep)
+      File.write(File.join(deep, ".git"), "gitdir: #{path('elsewhere', '.git', 'worktrees', 'wt')}\n")
+      scan = WorkspaceList.scan(dir, cap: 2)
+      assert scan.partial, "the counts stop at the cap"
+      assert_equal ["z/wt"], scan.linked, "the checkout past the cap is still found"
+      assert_match(/linked to another folder/, Deletion.linked_worktrees(dir, scan).what)
+      FileUtils.rm_rf(File.join(dir, "z"))
+      assert_nil Deletion.linked_worktrees(dir, WorkspaceList.scan(dir, cap: 2)), "a big session without one goes"
+    end
+
+    # Value: protects=a repo with submodules in a session is no linked worktree, so it can be
+    # deleted; fails_when=every .git file counts as a checkout of an outside repo; why_new=
+    # final-review finding; seam=none
+    def test_a_repo_with_a_submodule_can_be_deleted
+      dir = session("subs")
+      source = temp_git_repo("lib-src")
+      repo = File.join(dir, "app")
+      git(nil, "clone", "-q", temp_git_repo("app-src"), repo)
+      git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "vendor/lib")
+      assert File.file?(File.join(repo, "vendor", "lib", ".git")), "a submodule's .git is a file"
+      code, _, err = delete("subs", "--force")
+      assert_equal 0, code, err
+      refute Dir.exist?(dir)
+    end
+
+    # Value: protects=a bare repository in a session that backs a worktree elsewhere is never
+    # deleted from under it; fails_when=only folders named .git count as repositories;
+    # why_new=final-review finding; seam=none
+    def test_a_bare_repo_backing_an_outside_worktree_stops_a_forced_delete
+      dir = session("bare")
+      store = File.join(dir, "store.git")
+      git(nil, "clone", "-q", "--bare", temp_git_repo("bare-src"), store)
+      outside = path("bare-wt")
+      git(store, "worktree", "add", "-q", outside)
+      code, _, err = delete("bare", "--force")
+      assert_equal 4, code
+      assert_match(/\[linked-worktree\].*store\.git has a worktree outside it/m, err)
+      assert Dir.exist?(store)
+    end
+
+    # Value: protects=the reap removes nothing while the session is still open or a process
+    # outlived it; fails_when=it proceeds after its wait or skips the process check;
+    # why_new=final-review finding; seam=Tmux.sessions_strict, Processes (the live system)
+    def test_the_reap_keeps_a_folder_while_something_still_runs_there
+      dir = session("live")
+      File.write(File.join(dir, "notes.md"), "x")
+      stub_method(Tmux, :sessions_strict, -> { [{ path: dir }] }) { refute Workspaces.wait_closed(real(dir), timeout: 0.2), "still open" }
+      stub_method(Tmux, :sessions_strict, -> {}) { refute Workspaces.wait_closed(real(dir), timeout: 0.2), "tmux couldn't say" }
+      quiet do
+        stub_method(Processes, :in_tree, ->(*, **) { [{ pid: 4242, comm: "node", uid: Process.uid, tty: nil }] }) do
+          stub_method(Processes, :detached?, ->(_) { true }) do
+            assert_equal "process 4242 (node) is still running in it", Workspaces.remove_folder!(@ops, dir, files_approved: true)
+          end
+        end
+      end
+      assert File.exist?(File.join(dir, "notes.md"))
+    end
+
     # --- prune and doctor -----------------------------------------------------------------
 
     # Value: protects=prune never kills the agent in a session that lost its marker, and
