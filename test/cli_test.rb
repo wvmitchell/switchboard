@@ -727,6 +727,7 @@ module Switchboard
         assert_match(/\A\[usage\]/, err, args.join(" "))
       end
       assert Config.new.project("app"), "nothing was removed"
+      assert_equal 1, run_cli("remove", "\xFF".b).first, "a name that isn't UTF-8 is just not found"
     end
 
     # Value: protects=a clone can't write outside projects_root and a failure leaves nothing

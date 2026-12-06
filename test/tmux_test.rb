@@ -49,7 +49,7 @@ module Switchboard
         end
       end
       stub_method(Open3, :capture3, ->(*, **) { raise Errno::ENOENT, "tmux" }) do
-        assert_equal [], Tmux.sessions_strict, "no tmux installed runs no server"
+        assert_nil Tmux.sessions_strict, "no tmux on this PATH proves nothing about the server"
       end
     end
 

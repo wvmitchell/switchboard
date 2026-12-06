@@ -74,8 +74,8 @@ module Switchboard
 
       why = wait_closed(real) ? remove_folder_files(repo, path, files_approved) : "its session didn't close"
       if why == PARTIAL # files were removed and some are left: delete and prune finish it from the receipt
-        DeleteReceipt.write(receipt.merge("owner_pid" => nil, "owner_start" => nil)) # this process may live on (an inline reap)
-        return why
+        released = DeleteReceipt.write(receipt.merge("owner_pid" => nil, "owner_start" => nil)) # this process may live on (an inline reap)
+        return released ? why : "#{why}, and its delete receipt couldn't be released: run `switchboard delete` once this sidebar restarts"
       end
       if why
         DeleteReceipt.delete(real)

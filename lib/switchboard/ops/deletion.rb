@@ -180,7 +180,8 @@ module Switchboard
     # same-named workspace in another project would be the only match. A folder an
     # interrupted delete left (its receipt finishes it) counts toward the ambiguity too,
     # but alone it isn't refused: the receipt's resume takes it from there.
-    Unmarked = Struct.new(:label, :interrupted)
+    Unmarked = Struct.new(:label, :interrupted) # interrupted: :receipt, :unreadable (a receipt that can't be read) or nil
+    LOST_WHY = { receipt: "an interrupted delete", unreadable: "a delete receipt that can't be read", nil => "no session marker" }.freeze
 
     def unmarked_matches(config, listed, arg)
       project, leaf = arg.include?("/") ? arg.split("/", 2) : [nil, arg]
@@ -192,9 +193,10 @@ module Switchboard
         dirs.filter_map do |dir|
           real = Paths.real_or_self(dir)
           receipt = DeleteReceipt.read(real)
-          next unless [File.basename(dir), Names.name_for(real), receipt&.dig("name")].include?(leaf)
+          blind = receipt.nil? && File.exist?(DeleteReceipt.file(real)) # its name can't be known: it may be the one meant
+          next unless blind || [File.basename(dir), Names.name_for(real), receipt&.dig("name")].include?(leaf)
 
-          Unmarked.new("#{p['name']}/#{File.basename(dir)}", !receipt.nil?)
+          Unmarked.new("#{p['name']}/#{File.basename(dir)}", receipt ? :receipt : (:unreadable if blind))
         end
       end
     end
@@ -203,11 +205,11 @@ module Switchboard
     def lost_marker(name, hits, lost)
       if hits.size + lost.size > 1
         details = hits.map { |t| "#{t.project}/#{t.name}" } +
-                  lost.map { |l| "#{l.label} (#{l.interrupted ? 'an interrupted delete' : 'no session marker'})" }
+                  lost.map { |l| "#{l.label} (#{LOST_WHY.fetch(l.interrupted)})" }
         fix = name.include?("/") ? "ask a human: more than one folder in that project goes by that name" : "name it as <project>/<name>"
         return refuse("ambiguous", "#{name} is in several projects (one has no session marker)", fix: fix, details: details)
       end
-      return nil if lost.first.interrupted
+      return nil if lost.first.interrupted == :receipt
 
       refuse("not-yours", "#{lost.first.label} has no session marker, so switchboard can't tell it's a session it made", fix: "ask a human")
     end

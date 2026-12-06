@@ -762,6 +762,10 @@ module Switchboard
       code, _, err = delete("notes-bot", "--force")
       assert_equal 2, code, "the receipt's name matches the interrupted delete too"
       assert_match(%r{^  ops/quiet-otter \(an interrupted delete\)$}, err)
+      File.write(DeleteReceipt.file(real(left)), "{not json")
+      code, _, err = delete("notes-bot", "--force")
+      assert_equal 2, code, "a receipt that can't be read may hold the name: never unique"
+      assert_match(%r{^  ops/quiet-otter \(a delete receipt that can't be read\)$}, err)
       stub_method(WorkspaceList, :unmarked, ->(_) {}) do
         code, _, err = delete("notes-bot", "--force")
         assert_equal 4, code

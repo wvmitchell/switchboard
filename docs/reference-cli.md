@@ -185,7 +185,10 @@ A refusal is one stderr line, `[token] <what>; changed: none; fix: <what to do>
 `[not-found]`, exit 1. No project by that name. Fix: check `switchboard projects`; to delete a workspace rather than a project, `switchboard delete <name>`.
 
 #### remove: usage
-`[usage]`, exit 64. No name, or an argument it doesn't take (an option such as `--dry-run` is never ignored). Nothing changed. Fix: `switchboard remove <name>`.
+`[usage]`, exit 64. No name, a blank one, or an argument it doesn't take (an option such as `--dry-run` is never ignored). Nothing changed. Fix: `switchboard remove <name>`.
+
+#### remove: remove-failed
+`[remove-failed]`, exit 70. The config couldn't be written (a full disk or a read-only config, say), so the project is still registered. Fix: fix what the message names, then retry.
 
 ### `switchboard clone <git-url> [name]`
 Clone a repo under `projects_root`, then register it. `name` defaults to the
@@ -268,13 +271,13 @@ rule or a state that something else (or a human) must settle first, 70 is a fail
 `[old-sidebars]`, exit 4. A running sidebar is on a release from before folder projects and would misread one. Fix: `switchboard reload-sidebars`, then retry.
 
 ##### register: tmux-unknown
-`[tmux-unknown]`, exit 4. tmux is running but couldn't be asked which sidebars run, so a folder project isn't made. Nothing changed. Fix: check `tmux ls`, then retry.
+`[tmux-unknown]`, exit 4. tmux couldn't be asked which sidebars run (it didn't answer, or isn't on this PATH), so a folder project isn't made. Nothing changed. Fix: check tmux is installed and on PATH, and `tmux ls` answers, then retry.
 
 ##### register: project-unmarked
 `[project-unmarked]`, exit 4. The folder project is registered, but its folder has lost its `.switchboard-project` marker. Fix: run `switchboard doctor` and follow its fix for that project.
 
 ##### register: create-failed
-`[create-failed]`, exit 70. Making the folder, its marker, or the repo failed; the message says why, and `changed:` names anything left behind. Fix: fix what the message names, then retry.
+`[create-failed]`, exit 70. Making the folder, its marker, or the repo failed, or the config couldn't be locked or written (a full disk or a read-only config, say); the message says why, and `changed:` names anything left behind. Fix: fix what the message names, then retry.
 
 ##### register: clone-failed
 `[clone-failed]`, exit 70. git couldn't clone; the message quotes git's reason with credentials masked, and `changed:` says whether a partial clone was left. Fix: fix what git said (the URL, access, the network), then retry.
@@ -592,7 +595,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[not-found]`, exit 1. No workspace by that name. Fix: check `switchboard path <project>/<name>`.
 
 #### delete: ambiguous
-`[ambiguous]`, exit 2. The name is in several projects; the candidates follow, including a folder session that has lost its marker (so a lost marker in one project never makes a same-named workspace in another the only match). Fix: name it as `<project>/<name>`.
+`[ambiguous]`, exit 2. The name is in several projects; the candidates follow, including a folder session that has lost its marker, one an interrupted delete left (matched by the name its receipt recorded too), or one whose delete receipt can't be read. So a lost marker in one project never makes a same-named workspace in another the only match. Fix: name it as `<project>/<name>`; if the name was already qualified, more than one folder in that project goes by it, so ask a human.
 
 #### delete: names-unreadable
 `[names-unreadable]`, exit 3. The names store can't be read. Fix: fix that folder's permissions, then retry.
@@ -616,7 +619,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[deleting]`, exit 4. Another delete of it is running (its receipt's owner is alive). A dead owner's delete is taken over automatically. Fix: retry at the next check.
 
 #### delete: listing-failed
-`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, say), run `switchboard doctor` instead.
+`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, or its subfolders couldn't be read while checking none is a same-named session that lost its marker), run `switchboard doctor` instead.
 
 #### delete: linked-worktree
 `[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it, such as a worktree of some repo elsewhere, or a repo (a bare one too) with a worktree elsewhere (named, with the `git worktree remove` to run). A submodule is part of the repo it sits in, not a link. Removing it would break the other side, so even `--force` refuses. It also refuses when part of the folder can't be read, since a checkout there would go unseen; a large folder is still checked to the end. Fix: remove or move the linked worktree first, or ask a human.

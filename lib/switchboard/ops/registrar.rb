@@ -38,7 +38,7 @@ module Switchboard
       "old-sidebars" => 4, "tmux-unknown" => 4, "project-unmarked" => 4,
       "create-failed" => 70, "clone-failed" => 70, "usage" => 64
     }.freeze
-    REMOVE_EXIT = { "not-found" => 1, "usage" => 64 }.freeze
+    REMOVE_EXIT = { "not-found" => 1, "usage" => 64, "remove-failed" => 70 }.freeze
 
     def refuse(token, what, changed: "none", fix: nil) = [nil, Refusal.new(token, what, changed: changed, fix: fix)]
 
@@ -82,7 +82,14 @@ module Switchboard
         base = Git.current_branch(repo) if base.to_s.empty? # no origin → local HEAD
         base = nil if base.to_s.empty? || base == config.base
       end
-      Config.with_lock { register_locked(Config.new, name, repo, base, asked) }
+      locked { register_locked(Config.new, name, repo, base, asked) }
+    end
+
+    # Config.with_lock, where opening the lock can fail too (a full or read-only state dir).
+    def locked(&)
+      Config.with_lock(&)
+    rescue SystemCallError => e
+      refuse("create-failed", "couldn't lock the config: #{e.message}", fix: "fix what the message names, then retry")
     end
 
     # The registry write itself, under Config.with_lock (which isn't re-entrant).
@@ -172,7 +179,7 @@ module Switchboard
       blind = sidebars_blind
       return [nil, blind] if blind
 
-      Config.with_lock do
+      locked do
         fresh = Config.new
         if (same = fresh.projects.find { |p| real(p["path"]) == real(dir) })
           next [same, nil, :already] if same["name"] == name && same["kind"] == "folder"
@@ -190,7 +197,8 @@ module Switchboard
     def sidebars_blind
       blind = CodeReload.folder_blind_panes
       if blind.nil?
-        return Refusal.new("tmux-unknown", "couldn't check the running sidebars (tmux didn't answer)", fix: "check `tmux ls`, then retry")
+        return Refusal.new("tmux-unknown", "couldn't check the running sidebars (tmux didn't answer)",
+                           fix: "check tmux is installed and on PATH, and `tmux ls` answers, then retry")
       end
       return nil if blind.empty?
 
@@ -276,6 +284,8 @@ module Switchboard
 
       removed = Config.remove_project(name) # under the lock: a racing remove gets nil
       removed ? [removed, nil] : gone
+    rescue SystemCallError => e
+      refuse("remove-failed", "couldn't write the config #{Config.path}: #{e.message}", fix: "fix what the message names, then retry")
     end
 
     # Clone a URL under the projects root, then register the result. The destination is
@@ -284,7 +294,8 @@ module Switchboard
       name ||= name_from_url(url)
       return refuse("invalid-name", "can't derive a name from: #{redact(url)}", fix: "pass a name: switchboard clone <url> <name>") if name.to_s.empty?
       unless valid_name?(name) # before cloning anything; keeps it a child of projects_root
-        return refuse("invalid-name", "invalid name (letters, digits, . _ - only, not starting with . or -): #{redact(name)}",
+        named = name == name_from_url(url) ? "the name from #{redact(url)}" : name
+        return refuse("invalid-name", "invalid name (letters, digits, . _ - only, not starting with . or -): #{named}",
                       fix: "pass another name: switchboard clone <url> <name>")
       end
 
@@ -357,7 +368,7 @@ module Switchboard
     # bidi) dropped, since a server writes git's message.
     def redact(text)
       text.to_s.dup.force_encoding(Encoding::UTF_8).scrub("?").gsub(/[\p{Cc}\p{Cf}&&[^\t]]/, "")
-          .gsub(%r{(\w[\w+.-]*://)[^/@\s]+@}, '\1***@')
+          .gsub(%r{(\w[\w+.-]*://)\S*@}, '\1***@') # to the last @: a password may hold / or @
           .gsub(/([?&](?:private_token|access_token|token|key|sig|signature|x-amz-[a-z-]+|x-goog-[a-z-]+)=)[^&\s]+/i, '\1***')
     end
 

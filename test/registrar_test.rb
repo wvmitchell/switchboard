@@ -134,6 +134,39 @@ module Switchboard
       end
     end
 
+    # Value: protects=a clone never prompts git's way, never buffers unbounded stderr, and
+    # never keeps a cut line (a split URL escapes redaction); fails_when=the env is dropped,
+    # the cap or drain goes, or a partial line is kept; why_new=review finding; seam=PATH
+    def test_git_clone_is_promptless_and_keeps_only_whole_lines
+      bin = path("fake-bin").tap { |d| FileUtils.mkdir_p(d) }
+      log = path("git-env")
+      File.write(File.join(bin, "git"), <<~SH)
+        #!/bin/sh
+        env > '#{log}'
+        echo 'fatal: nope' >&2
+        head -c 200000 /dev/zero | tr '\\0' x >&2
+        exit 128
+      SH
+      File.chmod(0o755, File.join(bin, "git"))
+      ENV["PATH"] = "#{bin}#{File::PATH_SEPARATOR}#{ENV['PATH']}"
+      assert_equal [false, "fatal: nope"], Git.clone("https://h/r.git", path("d"))
+      assert_match(/^GIT_TERMINAL_PROMPT=0$/, File.read(log))
+      File.write(File.join(bin, "git"), "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' x >&2\nexit 128\n")
+      assert_equal [false, nil], Git.clone("https://h/r.git", path("d")), "a line cut at the cap is dropped"
+    end
+
+    def test_a_config_that_cant_be_written_refuses_remove
+      Registrar.register(Config.new, temp_git_repo("stuck"))
+      stub_method(Config, :remove_project, ->(_) { raise Errno::EROFS, "config" }) do
+        _, err = Registrar.unregister(Config.new, "stuck")
+        assert_equal "remove-failed", err.token
+      end
+      stub_method(Config, :with_lock, ->(&) { raise Errno::ENOSPC, "lock" }) do
+        _, err = Registrar.register(Config.new, temp_git_repo("full"))
+        assert_equal "create-failed", err.token, "a lock that can't be opened refuses too"
+      end
+    end
+
     def test_creating_the_same_repo_again_is_a_repeat
       Registrar.create(Config.new, "dup")
       entry, err, already = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file

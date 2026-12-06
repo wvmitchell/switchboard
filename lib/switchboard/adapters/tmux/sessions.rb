@@ -258,8 +258,6 @@ module Switchboard
         id, name, path = line.split("\t", 3)
         { id: id, name: name, path: path } if id && name
       end
-    rescue Errno::ENOENT # no tmux installed: no server either
-      []
     rescue SystemCallError
       nil
     end
