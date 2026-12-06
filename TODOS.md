@@ -815,10 +815,6 @@ today (a refusal, or a misleading message), never by removing files.
   repair needs a generation check (inode or birth time in the record) so it can't mark a
   replaced folder. Deferred from plan: `thoughts/folder-projects-pr1-plan.md` (A33, A49).
   **Priority:** P1.
-- **The trust step runs `session_command` raw.** *Why:* a `{task}` placeholder starts the
-  agent on the literal prompt `{task}`. *Start in:* build the command with
-  `Creator.agent_command(cmd, "")` in `Registrar.trust_hint` and `open_trust_pane`.
-  **Priority:** P1.
 - **A lost project marker has wide effects.** *Why:* every `switchboard delete` then refuses
   `[listing-failed]` (fails safe, but for all projects), and `enable-hooks`/`disable-hooks` in
   that folder fall through to the repo around it. *Start in:* `Deletion.listings` could leave

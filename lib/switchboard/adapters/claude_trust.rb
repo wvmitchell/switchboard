@@ -31,28 +31,30 @@ module Switchboard
 
     def read_projects(base)
       file = config_file(base)
-      return nil unless File.file?(file) && File.size(file) <= MAX_BYTES
+      return nil unless File.file?(file)
 
-      data = JSON.parse(File.read(file))
+      raw = File.read(file, MAX_BYTES + 1) # one bounded read: a file swapped after a size check can't grow it
+      return nil if raw.nil? || raw.bytesize > MAX_BYTES
+
+      data = JSON.parse(raw)
       data.is_a?(Hash) && data["projects"].is_a?(Hash) ? data["projects"] : nil
     rescue StandardError
       nil
     end
 
-    # The folder and each one above it, as given and as its realpath (Claude records the
-    # path it started in, which may run through a link).
+    # The folder's real path and each folder above it. Claude starts in, and checks, the real
+    # path, so a trusted folder above a link in the path as written covers nothing here.
     def candidates(path)
-      [File.expand_path(path), Paths.real_or_nil(path)].compact.uniq.flat_map do |dir|
-        chain = []
-        loop do
-          chain << dir
-          up = File.dirname(dir)
-          break if up == dir
+      dir = Paths.real_or_nil(path) or return []
+      chain = []
+      loop do
+        chain << dir
+        up = File.dirname(dir)
+        break if up == dir
 
-          dir = up
-        end
-        chain
-      end.uniq
+        dir = up
+      end
+      chain
     end
   end
 end

@@ -40,6 +40,32 @@ module Switchboard
       end
     end
 
+    # Value: protects=only the real path's folders count, as Claude checks the real path;
+    # fails_when=a trusted folder above a link in the path as written says trusted;
+    # why_new=re-review finding; seam=none
+    def test_a_trusted_folder_above_a_link_covers_nothing_beyond_it
+      outside = path("outside", "ops")
+      FileUtils.mkdir_p(outside)
+      FileUtils.mkdir_p(path("trusted"))
+      File.symlink(path("outside"), path("trusted", "link"))
+      base = write_config({ "projects" => { real(path("trusted")) => { "hasTrustDialogAccepted" => true } } })
+      refute ClaudeTrust.trusted?(path("trusted", "link", "ops"), base: base)
+      base = write_config({ "projects" => { real(path("outside")) => { "hasTrustDialogAccepted" => true } } })
+      assert ClaudeTrust.trusted?(path("trusted", "link", "ops"), base: base), "its real parent counts"
+    end
+
+    def test_a_record_over_the_cap_is_not_read
+      ops = path("ops")
+      FileUtils.mkdir_p(ops)
+      base = write_config({ "projects" => { real(ops) => { "hasTrustDialogAccepted" => true } } })
+      stub_const_cap = ClaudeTrust.send(:remove_const, :MAX_BYTES)
+      ClaudeTrust.const_set(:MAX_BYTES, 10)
+      refute ClaudeTrust.trusted?(ops, base: base)
+    ensure
+      ClaudeTrust.send(:remove_const, :MAX_BYTES)
+      ClaudeTrust.const_set(:MAX_BYTES, stub_const_cap)
+    end
+
     def test_the_record_lives_in_the_config_dir_or_home
       assert_equal File.join(Dir.home, ".claude.json"), ClaudeTrust.config_file("")
       assert_equal "/x/.claude.json", ClaudeTrust.config_file("/x")

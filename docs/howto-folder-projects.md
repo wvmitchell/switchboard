@@ -38,8 +38,9 @@ project's first workspace does. In that session's pane, Claude starts in the pro
 folder with the trust question. Answer it, and that Claude exits by itself and the
 session's agent starts. Later sessions start without asking. switchboard never answers
 for you; it reads Claude's own record to know when the folder is already trusted, and asks
-whenever that record isn't one it recognizes. Codex doesn't ask, so a Codex project skips
-this.
+whenever that record isn't one it recognizes. Decline, and that session's agent asks again
+for its own folder, and the next session asks for the project again. Codex doesn't ask, so a
+Codex project skips this.
 
 ## Start a session
 

@@ -262,18 +262,41 @@ module Switchboard
     # ClaudeTrust.trusted?; no_claim=Claude's dialog itself (checked live on 2.1.337)
     def test_the_first_session_asks_claude_to_trust_the_project_folder
       ran = []
+      bases = []
       out = StringIO.new
       stub_method(Creator, :system, ->(*args, **kw) { ran << [args.last, kw[:chdir]]; true }) do
-        stub_method(ClaudeTrust, :trusted?, ->(_) { false }) do
-          Creator.trust_folder_project(@ops, "env CLAUDE_CONFIG_DIR=/c claude --model opus \"$SWITCHBOARD_TASK\"", out, name: "ops")
+        stub_method(ClaudeTrust, :trusted?, ->(_dir, base: nil) { bases << base; false }) do
+          Creator.trust_folder_project(@ops, "env CLAUDE_CONFIG_DIR=/c claude --model opus {task}", out, name: "ops")
           Creator.trust_folder_project(@ops, "codex --yolo", out)
-          Creator.trust_folder_project(@ops, "CLAUDE_CONFIG_DIR='/my dir' claude", out)
+          Creator.trust_folder_project(@ops, "CLAUDE_CONFIG_DIR=~/cw ~/bin/claude", out)
+          Creator.trust_folder_project(@ops, "claude --append-system-prompt 'be brief'", out) # not plain: asks in its own folder
         end
         ops = @ops
-        stub_method(ClaudeTrust, :trusted?, ->(dir) { dir == ops }) { Creator.trust_folder_project(@ops, "claude", out) }
+        stub_method(ClaudeTrust, :trusted?, ->(dir, base: nil) { dir == ops }) { Creator.trust_folder_project(@ops, "claude", out) }
       end
-      assert_equal [["env CLAUDE_CONFIG_DIR=/c claude /exit", @ops], ["CLAUDE_CONFIG_DIR=/my\\ dir claude /exit", @ops]], ran
+      assert_equal [["env CLAUDE_CONFIG_DIR=/c claude --model opus /exit", @ops], ["CLAUDE_CONFIG_DIR=~/cw ~/bin/claude /exit", @ops]], ran,
+                   "the command as written (its shell expands ~), the task left out"
+      assert_equal ["/c", File.expand_path("~/cw")], bases.first(2), "trust is read where the answer goes"
       assert_match(/Claude asks once to trust ops/, out.string)
+    end
+
+    # Value: protects=a build canceled while its trust question is open never starts its
+    # agent; fails_when=the check runs after the launch go-ahead; why_new=the trust check is
+    # an open-ended wait; seam=Creator.trust_folder_project, Creator.run_agent
+    def test_a_build_canceled_during_the_trust_question_starts_nothing
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => "claude",
+                                        "projects" => [{ "name" => "ops", "path" => @ops, "kind" => "folder" }]))
+      rec = Creator.dispatch(config, "ops", "")
+      FileUtils.mkdir_p(rec["path"])
+      Creation.transition(rec["id"], from: :queued, to: :building, **Creation.owner_fields)
+      Creation.update(rec["id"], worktree_added: true)
+      cancel = ->(*, **) { Creation.transition(rec["id"], from: Creation::PRE_READY, to: :canceled) }
+      stub_method(Creator, :trust_folder_project, cancel) do
+        stub_method(Creator, :run_agent, ->(*, **) { flunk "started an agent on a canceled build" }) do
+          Creator.launch(config, rec["path"], out: StringIO.new)
+        end
+      end
+      assert_equal "canceled", Creation.find(rec["id"])["state"]
     end
 
     # Value: protects=launching a folder session puts the trust question before its agent, in

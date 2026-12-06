@@ -624,6 +624,11 @@ module Switchboard
       end
 
       cmd, note = agent_command(config.session_command_for(rec["project"]), rec["task"].to_s)
+      # Before the go-ahead, so a build canceled while its trust question is open starts nothing.
+      if folder && cmd
+        trust_folder_project(config.project(rec["project"])["path"], config.session_command_for(rec["project"]), out,
+                             name: rec["project"])
+      end
       # The ONE go-ahead, atomically gated on the build still launching: a quit/d during
       # setup (canceled), a GC that dropped the record, or a failure all mean no agent.
       # `hooked` is settled here from the command that will actually run (the config may
@@ -634,7 +639,6 @@ module Switchboard
       end
 
       notify_pane(out, note) if note
-      trust_folder_project(config.project(rec["project"])["path"], cmd, out, name: rec["project"]) if folder && cmd
       return run_agent(id, cmd, dest, out, grace: grace) if cmd
 
       Creation.transition(id, from: :launching, to: :ready) # no agent configured: a plain shell is ready
@@ -647,21 +651,32 @@ module Switchboard
     # folder, in this pane, and its `/exit` opening prompt ends it once the question is
     # answered. Never answered for you. Only for Claude (Codex asks nothing), and skipped
     # once Claude's own record says the folder is trusted.
-    def trust_folder_project(project_path, cmd, out, name: nil)
-      return unless agent_program(cmd) == "claude" && !ClaudeTrust.trusted?(project_path)
+    def trust_folder_project(project_path, session_command, out, name: nil)
+      return unless agent_program(session_command) == "claude"
+      return if ClaudeTrust.trusted?(project_path, base: config_dir_of(session_command))
 
-      check = trust_check(cmd) or return
+      check = trust_check(session_command) or return
       notify_pane(out, "switchboard: Claude asks once to trust #{name || 'this project'}; its sessions then start without asking")
       system(pane_shell, "-i", "-c", check, chdir: project_path)
     end
 
-    # The session's own Claude, its env prefix kept (a CLAUDE_CONFIG_DIR picks the record
-    # the answer goes to), with `/exit` for its first prompt; nil when it can't be read.
-    def trust_check(cmd)
-      words = split_words(cmd)
-      at = words.index { |w| !(w == "env" || w.match?(/\A\w+=/)) } or return nil
-      kept = words[0..at].map { |w| (m = w.match(/\A(\w+)=(.*)\z/m)) ? "#{m[1]}=#{Shellwords.escape(m[2])}" : Shellwords.escape(w) }
-      "#{kept.join(' ')} /exit"
+    # The session's own command as written (the pane's shell expands its `~` and `$VAR`, as
+    # it does for the agent), its `{task}` left out, with `/exit` for Claude's first prompt.
+    # nil for anything beyond plain words, which then asks in its own folder instead.
+    def trust_check(session_command)
+      bare = agent_command(session_command, "").first.to_s.strip
+      bare.match?(%r{\A[\w@%+=:,./~${} -]+\z}) ? "#{bare} /exit" : nil
+    end
+
+    # The Claude config dir the session's command picks (its CLAUDE_CONFIG_DIR prefix,
+    # `~` and `$VAR` expanded as its shell would), else this process's.
+    def config_dir_of(session_command)
+      words = split_words(session_command).take_while { |w| w == "env" || w.match?(/\A\w+=/) }
+      dir = words.reverse.find { |w| w.start_with?("CLAUDE_CONFIG_DIR=") }&.delete_prefix("CLAUDE_CONFIG_DIR=")
+      return ENV["CLAUDE_CONFIG_DIR"] unless dir
+
+      dir = dir.gsub(/\$\{?(\w+)\}?/) { ENV[Regexp.last_match(1)].to_s }
+      dir.start_with?("~") ? File.expand_path(dir) : dir
     end
 
     # A folder project runs only its own setup: the global one is for checkouts.
