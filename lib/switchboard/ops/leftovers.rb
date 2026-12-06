@@ -27,7 +27,7 @@ module Switchboard
     # delete-traces holds `delete`'s crash reports, dropped after TRACE_AGE. The home tank's
     # snapshot (one `tank-*.json` per tmux server) and its log hold ids, not paths.
     GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces
-                tank-*.json tank.log].freeze
+                tank-*.json tank.log resume-canary].freeze
     TRACE_AGE = 7 * 86_400
 
     # file: the entry's file; path: the folder it belongs to (nil for pid-keyed rows);
@@ -52,6 +52,8 @@ module Switchboard
         attention: Attention.state_dir,
         monitoring: Monitoring.state_dir,
         monitoring_owner: Monitoring.owner_dir,
+        resume: ResumeRecord.dir,
+        resume_locks: ResumeRecord.locks_dir,
         notify: Notify.state_dir,
         offstage_hold: OffstageHold.state_dir,
         order: Order.state_dir,
@@ -127,6 +129,7 @@ module Switchboard
     # Worker claims carry only a pid, so theirs is found by the key of the realpath.
     def owned?(item, real)
       return File.basename(item.file) == KeyedMarkerStore.key(real) if item.row == :session_owner
+      return File.basename(item.file) == "#{ResumeRecord.key(real)}.lock" if item.row == :resume_locks
       return item.rec["id"] && item.path && Paths.real_or_self(item.path) == real if item.row == :creation
 
       !item.path.nil? && under?(item.path, real)
@@ -241,6 +244,8 @@ module Switchboard
       when :attention, :notify, :session_outcome, :offstage_hold, :order, :monitoring_owner
         markers(row, dir) { |content| content.split("\t").first }
       when :monitoring then markers(row, dir) { |content| Monitoring.decode(content).first }
+      when :resume then markers(row, dir) { |content| JSON.parse(content)["worktree"] }
+      when :resume_locks then age_items(row, dir)
       when :agents then agent_items(dir)
       when :session_owner then pid_items(row, dir) { |f| File.read(f)[/\A\d+/] }
       when :session_locks then pid_items(row, dir) { |f| File.basename(f)[/\A\d+\z/] }
@@ -345,6 +350,8 @@ module Switchboard
       when :restart_worker, :restart_pending then restart_gone?(item)
       when :restart_capture then ctx.now - item.mtime > TRACE_AGE # an unparsed menu, kept a week to make a fixture of
       when :restart_request then ctx.now - item.mtime > GRACE # a worker takes a request within seconds
+      # A lock names only a key: it's debris once its record is gone and nobody has used it for a while.
+      when :resume_locks then !File.exist?(File.join(ResumeRecord.dir, File.basename(item.file, ".lock"))) && ctx.now - item.mtime > GRACE
       when :creation then creation_leftover?(item.rec, ctx)
       # A dead owner's delete whose workspace git no longer lists: prune finishes it, unless
       # files are left in its folder (doctor names those; they're the user's to remove).

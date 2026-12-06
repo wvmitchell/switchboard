@@ -71,6 +71,10 @@ A new workspace starts with a random placeholder name. Press `r` to rename it (o
 agent do it). Renaming never moves the worktree's folder, so the agent's conversation
 history stays put; `switchboard path <name>` prints a workspace's folder.
 
+Quitting switchboard, a reboot or a crash doesn't lose the conversation either: opening the
+workspace again resumes it, Remote Control and monitors included
+([try it](docs/explanation-agent-presence.md#try-it)).
+
 ## Start your agent automatically
 
 Tell switchboard what to run in a new workspace, and optionally how to set it up first:

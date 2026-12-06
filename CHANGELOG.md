@@ -10,6 +10,21 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.91.0] — Opening a workspace resumes its agent's conversation (2026-12-06)
+
+### Added
+- After `q`, a reboot, a crash or a dead tmux server, opening a workspace again resumes the
+  conversation its agent was in (`claude --resume` or `codex resume`, with your
+  `session_command`'s flags) instead of starting fresh. Remote Control comes back for a
+  Claude session that had it, and a session that was running a background monitor or loop
+  is told to pick it back up. An agent you end yourself (`/exit`, Ctrl-D, Codex `/quit`)
+  stays ended, and so does a deleted workspace.
+- When a workspace can't resume (its agent is still running, its conversation file is
+  gone, the worktree was recreated, the last two resumes didn't come up, or
+  `session_command` can't be extended safely), the new pane says why before the fresh
+  start, and `switchboard doctor` lists it.
+- `resume_on_restart: false` (globally or per project) turns it off.
+
 ## [0.90.0] — Projects with no git, for agents that don't work on code (2026-12-06)
 
 ### Added

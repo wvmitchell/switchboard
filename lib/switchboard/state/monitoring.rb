@@ -3,6 +3,7 @@
 require "set"
 require_relative "../support/keyed_marker_store"
 require_relative "../support/paths"
+require_relative "resume_record"
 
 module Switchboard
   # Per-worktree "an agent is running a background monitor / recurring loop here"
@@ -131,7 +132,11 @@ module Switchboard
     def live_paths(now = Time.now)
       survivors = KeyedMarkerStore.scan(state_dir) do |content, mtime|
         real, ttl = decode(content)
-        Dir.exist?(real) && (now - mtime) <= ttl
+        next false unless Dir.exist?(real)
+        next true if (now - mtime) <= ttl
+
+        ResumeRecord.monitoring_lapsed(real) # the loop stopped: its resume won't be told to carry on
+        false
       end
       survivors.map { |content| decode(content).first }.to_set
     end
