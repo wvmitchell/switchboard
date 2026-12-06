@@ -10,7 +10,7 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
-## [0.87.0] — Restart Remote Control sessions too (2026-12-05)
+## [0.87.0] — Restart Remote Control sessions too (2026-12-06)
 
 ### Added
 - `switchboard restart-stale` now restarts Claude sessions with Remote Control on. Claude
