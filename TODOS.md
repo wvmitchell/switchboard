@@ -434,6 +434,13 @@ safe today; each is narrow).
   comment run onto the next kept chunk in `movable_parts`, and list it in what `conserved?`
   checks. **Priority:** P3.
 
+- **Sandbox: start with `session_command: claude`.** *Why:* the sandbox's config sets no
+  `session_command`, so `n` there never starts an agent ("no session_command configured"),
+  and agent-dependent flows (a folder project's first-session trust question, the rename
+  nudge, dots and chimes from a real turn) can't be tried without hand-editing it with `e`.
+  HOME is real, so Claude runs with the usual login. *Start in:* `Sandbox.write_config`; note
+  in the sandbox docs that its sessions run real Claude and write the real `~/.claude`
+  (trust entries for its scratch folders, history). **Priority:** P3.
 - **Sandbox: wall off CODEX_HOME so a pane can't rewrite the real codex block.** *Why:*
   `Sandbox.sandbox_env` keeps the real HOME and leaves CODEX_HOME alone, so `enable-hooks` /
   `install` / `uninstall` typed in a sandbox pane rewrite the real `~/.codex/config.toml` block to
