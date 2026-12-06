@@ -10,6 +10,35 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.94.0] — Scripts and agents can tell why add, clone, create or remove refused (2026-12-06)
+
+### Changed
+- `switchboard add`, `clone`, `create` and `remove` now exit non-zero when they refuse,
+  where they used to print the reason and exit 0. A refusal is one line on stderr: a
+  `[token]` that names the cause, what changed (usually nothing), and the fix. The tokens and
+  their exit codes (1 for a name or path, 4 for a rule or state, 70 for a failure, 64 for
+  usage) are listed in the CLI reference and won't change meaning. A setup script that runs
+  these under `set -e` now stops at a refusal instead of carrying on, so add `|| true` where
+  carrying on was intended.
+- Running `create` or `add` again for a project that's already registered the same way is
+  no longer a refusal. It says so and exits 0, so a setup script can be rerun safely.
+- An empty argument (`switchboard add app ""`, say) is refused as usage instead of meaning
+  the current folder.
+
+### Fixed
+- In a folder project, a session folder whose marker was lost, or one an interrupted delete
+  left behind, now counts when `switchboard delete <name>` looks for a match. The name never
+  resolves to a same-named workspace in another project because the real one went unseen.
+- A failed `clone` never prints a password or a URL's query values. git can't stop to ask
+  for HTTPS credentials, and its message is cleaned before it's shown.
+- When the sidebar's `d` couldn't remove all of a folder session's files, a later
+  `switchboard delete` or `prune` can now finish it; before, it read as still running until
+  the sidebar restarted.
+- A full disk or a read-only config makes `add`, `clone`, `create` and `remove` refuse with
+  a token instead of printing a Ruby error.
+- `switchboard enable-hooks` and `disable-hooks` find a folder project's root, and doctor no
+  longer suggests `rm -rf` for a folder session whose delete was interrupted.
+
 ## [0.93.0] — A resumed agent knows what the restart cut short (2026-12-06)
 
 ### Added
