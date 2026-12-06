@@ -755,7 +755,7 @@ every state:
 
 | Sidebar shows | Fish | Crab |
 |---|---|---|
-| spinner (thinking) | fast laps, trailing bubbles | scuttles fast, claws clacking |
+| spinner (thinking) | fast laps, trailing bubbles | scuttles fast, claws clacking, kicking up sand |
 | `◆` (waiting on you) | swims to the nearer side of the glass and taps it (`·tap·`) | climbs the nearer side of the glass and taps it |
 | a sparkle (a turn just landed) | a quick leap and flip | a hop |
 | `●`, bold (done, unviewed) | blows one big bubble every few seconds | the same |

@@ -290,6 +290,7 @@ module Switchboard
         when :laps
           bounce(c, 0.7)
           c.y = base
+          toss(c) if (@frame % 3).zero?
         when :tap
           t = wall_target(c)
           if (c.x - t).abs > 0.6
@@ -360,6 +361,12 @@ module Switchboard
       end
 
       def big_bubble(c) = @bubbles << Bubble.new(x: c.x + width(c) / 2, y: c.y - 1, ch: "O", ttl: 30)
+
+      # A thinking crab's version of a fish's trailing bubbles: sand kicked up behind it.
+      def toss(c)
+        bx = c.dir.positive? ? c.x - 1 : c.x + width(c)
+        @bubbles << Bubble.new(x: bx, y: layout.sand - 2, ch: %w[· ˙ ∘ .].sample(random: @rng), ttl: 7)
+      end
 
       def puff(c) = @bubbles << Bubble.new(x: c.x + @rng.rand([width(c), 1].max), y: layout.sand - 1,
                                            ch: %w[· ∘ ˙].sample(random: @rng), ttl: 4)
