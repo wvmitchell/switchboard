@@ -43,6 +43,7 @@ module Switchboard
       doctor_remote_links
       doctor_session_names(index)
       doctor_restarts
+      doctor_resume(config)
       doctor_orphan_sidebars
       doctor_reload_failures
     end
@@ -129,6 +130,25 @@ module Switchboard
 
       puts row(false, "session names: no live Claude session records a name — Claude changed the format; " \
                       "renames can't be confirmed")
+    end
+
+    # Conversations that won't resume when their workspace opens, a resume_on_restart that
+    # isn't true/false, and a Claude SessionEnd reason we don't know (if it means "killed",
+    # every killed session would start fresh). Silent when all is well.
+    def doctor_resume(config)
+      config.resume_on_restart_oddities.each do |where, value|
+        puts "  #{Marks.note} #{where}: #{value.inspect} isn't true or false — reading it as true"
+      end
+      Resume.blocked(config).each do |wt, reason|
+        puts "  #{Marks.note} resume: #{wt.project}/#{wt.display_name} won't resume: #{Resume.describe(reason)}"
+      end
+      last = Restore.last_run
+      puts "  #{Marks.note} resume: the last restore at start failed (#{last['error']}); details in #{Restore.last_file}" if last&.dig("error")
+      reason = Resume.unknown_reason
+      return unless reason
+
+      puts "  #{Marks.note} resume: Claude ended a session with reason #{reason.inspect}, which switchboard doesn't know; " \
+           "it forgets that conversation (fails toward a fresh start)"
     end
 
     # What `switchboard restart-stale` couldn't do, one line per session that still needs it

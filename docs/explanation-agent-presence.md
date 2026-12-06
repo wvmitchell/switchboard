@@ -1179,6 +1179,134 @@ Control sessions. A run that has to stop for any other reason (a failed update e
 hour unable to read the sessions) first finishes the session it left without Remote Control;
 only `--stop` or a crash leaves one off, and doctor names it.
 
+## Coming back after a restart
+
+Quitting switchboard (`q`, `switchboard quit`) kills every workspace's session, and a
+reboot, a crash or a dead tmux server does the same without asking. Before, opening a
+workspace again started its agent from scratch: the conversation was still on disk, but
+getting back to it meant a `/resume` by hand, and a monitor also had to be re-armed.
+
+Now each workspace remembers which conversation its agent is in, and the workspaces that
+were running come back on their own the next time switchboard starts, each resuming that
+conversation: `claude --resume <id>` or `codex resume <id>`, built on
+the project's own `session_command` so its flags come along. A Claude session that had
+Remote Control gets it back, and one that was running a background monitor or loop (it had
+declared a [`∞`](#background-monitors-the-)) is told so in one line and picks it back up:
+
+> Switchboard restarted and resumed this session. You were running a background monitor or
+> recurring loop here before the restart. If it isn't still scheduled, pick it back up where
+> you left off.
+
+Claude brings back a fixed-interval `/loop` on resume but not a self-paced one, and a
+Codex loop lives in its turn, so the agent is asked rather than assumed.
+
+The same goes for anything else a restart cuts short. An agent that was in the middle of a
+turn (its dot was thinking) is told the turn was cut off and to check where it got to and
+carry on. One that was waiting for you to approve something is told to ask again rather than
+go ahead. And one that had left a background agent or shell running (the
+[`◷`](#waiting-on-background-work-the-)) is told that work was stopped, so it can start it
+again if it's still needed. Several of these become one message. `q` notes what it's about to
+cut short before it closes anything; after a crash or a reboot, the dots' files and the `◷`
+hold are still on disk to say the same.
+
+### What gets recorded, and when it's forgotten
+
+The agent's own `SessionStart` hook (the `monitoring-nudge` entry both agents already
+carry) records the conversation id from the event, along with the agent's process and the
+worktree it's in. Only an interactive agent running in a pane of the workspace's own session
+counts. Headless runs in the same folder, such as `codex exec` from a code review or
+`claude -p`, never touch it. That is also why the conversation is pinned by id instead of
+resuming "the latest one in this folder": headless runs would usually be the latest.
+
+**An agent you end stays ended.** Its `SessionEnd` hook forgets the conversation when you
+`/exit`, press Ctrl-D, or Ctrl-C twice (Codex: `/quit`, Ctrl-C, Ctrl-D). A killed session,
+whether by `q`, a closed tmux session, a dead server or a reboot, reports Claude's reason
+`other` and Codex sends nothing at all, so the record survives exactly the endings that
+weren't yours. A reason switchboard doesn't know counts as an ending, so a new one can only
+cost a fresh start, never revive a conversation you closed, and `doctor` names it. A Codex
+that was resumed and never prompted sends no hook when you `/quit` it, so the sidebar
+forgets that one when it sees the pane back at a shell. Deleting a workspace removes its
+record like every other per-workspace store.
+
+### Coming back on its own
+
+Every visible sidebar notes which workspaces have a session, in a small file per tmux
+server: the "live set". `q` writes it one last time before it closes anything, and prints how
+many agents will come back. After a crash or a reboot, the last scan's set is the one that
+counts.
+
+Each set belongs to a generation: the tmux server's pid and start time, plus a counter `q`
+bumps. When a sidebar starts and finds a set from another generation, the previous run of
+switchboard went down, so it spawns `switchboard resume-all`. That run takes a lock (many
+sidebars start at once after a restart, but one run restores), recreates each workspace's
+session detached with its sidebar, and types the resume command, monitors first and a couple
+of seconds apart. The sidebar's footer reads "resuming 2 of 5" meanwhile. The set is deleted
+when the run finishes, so a second start restores nothing.
+
+The counter is what makes `q` count even when the tmux server stays up (another tmux
+session can keep it alive): the next start sees the set as the previous generation's. A
+`q` during a restore stops it before the next workspace, and so does a tmux server that
+dies mid-run.
+
+Only workspaces in the set come back: one whose session you closed by hand dropped out of
+the set, and comes back when you open it. A workspace not seen running for two weeks
+doesn't come back on its own either.
+
+### When it starts fresh instead
+
+A resume needs the conversation to be safely the same one. Opening a workspace starts a
+fresh agent, today's behavior, when:
+
+| Code | Meaning | What to do |
+|------|---------|------------|
+| `agent-alive` | The recorded agent is still running somewhere | Find it, or end it first |
+| `agent-unknown` | `ps` couldn't say whether it is | Usually transient; open the workspace again |
+| `transcript-gone` | Its conversation file was deleted | Nothing; the next agent is recorded |
+| `worktree-changed` | The worktree was removed and recreated at the same path | Nothing; it's a different checkout |
+| `resume-failed` | The last two resumes didn't come up (about ten seconds after launch, the agent wasn't running) | Start the agent by hand; its next conversation is recorded |
+| `command-not-plain` | `session_command` can't be extended safely (shell syntax, or flags like `claude -p`, `--continue`, `codex exec`) | Put the extra setup in a wrapper script on your `PATH` and make `session_command` call it plainly |
+
+Restoring on start adds a few of its own: `session-exists` (the workspace already has a
+session), `stale-record` (not seen running for two weeks), `worktree-gone`, `deleting` (a
+delete is in progress), `not-set-up` (a dispatched build whose setup hasn't succeeded) and
+`canceled` (a `q` or a new tmux server stopped the run). `switchboard resume-all --dry-run`
+shows the code for each workspace.
+
+The new pane prints the code before the fresh agent starts, and `doctor` lists every
+workspace that won't resume. A workspace with no recorded conversation, or with
+`resume_on_restart: false`, just starts fresh without a note.
+
+A project that runs one agent can still have a workspace where you ran the other: that
+workspace resumes with the bare `claude --resume` or `codex resume`, since the project's
+settings are for the other agent. Primary checkouts (project roots) are left alone, as
+everywhere else hooks are concerned.
+
+### Turning it off
+
+```yaml
+resume_on_restart: false          # everywhere
+projects:
+  - name: scratch
+    path: ~/code/scratch
+    resume_on_restart: false      # or just one project
+```
+
+With it off, nothing new is recorded and nothing resumes, but ending an agent still
+forgets its conversation, so turning it back on can't revive one you ended meanwhile.
+It doesn't affect `switchboard restart-stale`, which restarts running sessions in place.
+
+### Try it
+
+Start an agent in a workspace and send it a message you'll recognize. Press `q` in the
+sidebar (or run `switchboard quit`), then run `switchboard`: within a few seconds the
+workspace is back in the tree, and opening it shows the agent in the same conversation, with
+your message above the prompt. For
+Codex, trust the hook block in Codex's `/hooks` first: until then Codex runs none of
+switchboard's hooks, so there is nothing recorded to resume.
+
+Conversations already running when you upgrade are recorded at their next `SessionStart`:
+a new or resumed session, or `/clear`.
+
 ## The dot glyphs
 
 The shape *and* color both carry meaning, so it reads on any background:

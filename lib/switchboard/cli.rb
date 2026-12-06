@@ -47,6 +47,8 @@ module Switchboard
       when "restart-stale-worker" then restart_stale_worker
       when "monitoring"        then monitoring(argv[1], argv[2])
       when "monitoring-nudge"  then HookCommands.monitoring_nudge(argv.drop(1))
+      when "resume-check"      then resume_check(argv[1], argv[2])
+      when "resume-all"        then exit(Restore.run(config, dry_run: argv.include?("--dry-run")).first)
       when "sound"             then play_sound(argv[1])
       when "sidebar"           then argv[1] == "--check" ? exit(Sidebar.check ? 0 : 1) : Sidebar.run
       when "tank"              then exit(Tank.main(argv.drop(1)))
@@ -561,6 +563,11 @@ module Switchboard
     # Tear down switchboard: kill every sb/ session, the one you're in last (so
     # it never orphans the others). Like prune, works outside tmux.
     def quit
+      will, wont = Workspaces.prepare_quit(config)
+      # Before the kill: the pane running this may be one of the sessions.
+      puts "#{will} agent#{'s' unless will == 1} will resume the next time switchboard starts (resume_on_restart)" if will.positive?
+      wont.each { |wt, code| puts "  #{wt.project}/#{wt.display_name} won't: #{Resume.describe(code)}" unless code == :no_record }
+      $stdout.flush
       killed = Workspaces.quit_all
       puts(killed.empty? ? "no switchboard sessions to close" : "closed #{killed.size} switchboard session(s)")
     end
@@ -586,9 +593,11 @@ module Switchboard
         ttl = Monitoring.positive_int(ttl_arg) # nil => default window; garbage falls back too
         Monitoring.mark(wt.path, ttl: ttl)
         Monitoring.own(wt.path, ClaudeSessions.ancestor)
+        Resume.monitoring_on(wt.path)
         puts "monitoring on#{" (ttl #{ttl}s)" if ttl}: #{leaf}"
       when "off"
         Monitoring.clear(wt.path)
+        Resume.monitoring_off(wt.path)
         puts "monitoring off: #{leaf}"
       when "notify"
         # Declared "come look — this cycle surfaced something." Gated to a monitored
@@ -612,6 +621,15 @@ module Switchboard
       else
         puts "usage: switchboard monitoring on [ttl_seconds] | off | notify"
       end
+    end
+
+    # Internal: a resumed agent's launch check, spawned detached when a workspace opens with a
+    # resume (Resume.launched). Prints nothing.
+    def resume_check(path, attempt)
+      wt = path && Model.workspace_at(config, path)
+      Resume.check_launch(wt, attempt.to_s) if wt && !wt.primary
+    rescue StandardError
+      nil
     end
 
     # Create an empty config (no projects yet). Add your first project from the
@@ -1030,7 +1048,8 @@ module Switchboard
           switchboard sandbox      dogfood THIS checkout's sidebar in a throwaway, isolated tmux (auto-torn-down on detach)
           switchboard reload-sidebars  every running sidebar swaps in its switchboard's current code, in place (upgrade does this itself)
           switchboard tank         home's aquarium: every workspace a creature that moves like its dot (home runs it; ↵ in it gives a shell)
-          switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too)
+          switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too); their agents resume the next time switchboard starts
+          switchboard resume-all [--dry-run]  bring back the workspaces that were running before switchboard last went down (runs on its own at start; --dry-run: say what would come back)
           switchboard doctor       check dependencies + config
           switchboard help         show this help
 

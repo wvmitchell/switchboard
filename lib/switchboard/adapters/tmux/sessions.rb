@@ -277,6 +277,22 @@ module Switchboard
       end
     end
 
+    # Which tmux server this is: its pid and start time, or nil without one. A server
+    # started after another died on the same socket has a new pair.
+    def server_identity
+      out = query("display-message", "-p", "#\{pid}-#\{start_time}")&.strip
+      out&.match?(/\A\d+-\d+\z/) ? out : nil
+    end
+
+    # The terminals of a session's panes, its sidebar aside, or nil when tmux couldn't say.
+    def session_pane_ttys(name)
+      out = query("list-panes", "-s", "-t", "=#{name}", "-F", "#\{pane_tty}\t#\{pane_title}")
+      out&.lines(chomp: true)&.filter_map do |line|
+        tty, title = line.split("\t", 2)
+        tty unless tty.to_s.empty? || title.to_s.strip == SIDEBAR_TITLE
+      end
+    end
+
     # Kill a session by its id (`$3`), which a rename can't redirect.
     def kill_session_id(id)
       system("tmux", "-u", "kill-session", "-t", id, out: File::NULL, err: File::NULL)

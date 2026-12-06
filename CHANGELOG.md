@@ -10,6 +10,54 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.93.0] — A resumed agent knows what the restart cut short (2026-12-06)
+
+### Added
+- An agent that was mid-turn when switchboard went down is told, when it comes back, that
+  its turn was cut off, and to check where it got to and carry on, instead of sitting idle
+  at its prompt. One that was waiting for an approval is told to ask again rather than go
+  ahead, and one that had a background agent or shell running is told that work was stopped.
+  `q` notes this before it closes anything; after a crash or a reboot, the dots' last reports
+  and the ◷ hold say the same.
+
+## [0.92.1] — The dry run previews your next quit (2026-12-06)
+
+### Fixed
+- `switchboard resume-all --dry-run` with no restart pending said `skip: session-exists` for
+  every open workspace. It now shows what a `q` would bring back on the next start, and which
+  monitors would be told to pick their loop back up.
+
+## [0.92.0] — Workspaces come back on their own after a restart (2026-12-06)
+
+### Added
+- When switchboard starts again after `q`, a crash, a reboot or a dead tmux server, every
+  workspace whose session was running comes back on its own, its agent resuming the
+  conversation it was in, with no workspace opened by hand. Monitors come back first and are
+  told to pick their loop back up. A session you closed by hand stays closed until you open
+  it.
+- `q` and `switchboard quit` say how many agents will come back, and name any running
+  workspace that won't, with the reason.
+- `switchboard resume-all --dry-run` shows what would come back. The sidebar's footer reads
+  "resuming 2 of 5" while a restore runs, and `doctor` reports a restore that failed.
+
+### Changed
+- An agent whose conversation started in a subfolder of its workspace resumes there.
+
+## [0.91.0] — Opening a workspace resumes its agent's conversation (2026-12-06)
+
+### Added
+- After `q`, a reboot, a crash or a dead tmux server, opening a workspace again resumes the
+  conversation its agent was in (`claude --resume` or `codex resume`, with your
+  `session_command`'s flags) instead of starting fresh. Remote Control comes back for a
+  Claude session that had it, and a session that was running a background monitor or loop
+  is told to pick it back up. An agent you end yourself (`/exit`, Ctrl-D, Codex `/quit`)
+  stays ended, and so does a deleted workspace.
+- When a workspace can't resume (its agent is still running, its conversation file is
+  gone, the worktree was recreated, the last two resumes didn't come up, or
+  `session_command` can't be extended safely), the new pane says why before the fresh
+  start, and `switchboard doctor` lists it.
+- `resume_on_restart: false` (globally or per project) turns it off.
+
 ## [0.90.0] — Projects with no git, for agents that don't work on code (2026-12-06)
 
 ### Added

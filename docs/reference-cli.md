@@ -801,6 +801,36 @@ clears every agent-state file (so a torn-down agent doesn't read as still
 working), and first cancels any workspace still being built in the background, so
 no agent starts after it. Works outside tmux. The sidebar's `q` does the same (with a confirm).
 
+Before closing anything it notes which workspaces are running, so the next start brings them
+back (see [`resume-all`](#switchboard-resume-all---dry-run)), and prints what will come back:
+
+```
+2 agents will resume the next time switchboard starts (resume_on_restart)
+  api/retry-backoff won't: [command-not-plain] session_command can't be extended to resume
+```
+
+A running workspace with no recorded conversation isn't listed. A restore still running is
+stopped before its next workspace.
+
+### `switchboard resume-all [--dry-run]`
+Bring back the workspaces whose sessions were running when switchboard last went down (`q`, a
+crash, a reboot, a dead tmux server), each resuming its agent's conversation. It runs on its own:
+the first sidebar to start after a restart spawns it, and a lock keeps it to one run per tmux
+server. Monitors come back first, a couple of seconds apart (ten after one that's told to pick
+its loop back up). One line per workspace:
+
+```
+api/new-auth-flow  resumed claude
+web/dark-mode  skip: agent-alive
+```
+
+`--dry-run` says what would come back and changes nothing. With no restart pending, it answers
+"what would a `q` now bring back?" for every workspace that's open, and notes the monitors
+that would be told to pick their loop back up. Exits 0 (ran, or nothing to do), 75 (another run holds
+the lock), or 1 (no tmux server, or an unexpected error, which is kept for `doctor`). The
+skip codes are explained in
+[Coming back after a restart](explanation-agent-presence.md#when-it-starts-fresh-instead).
+
 ### `switchboard doctor`
 Check the install and report anything off: `tmux`/`git`/`gh` on PATH, config
 present + parseable, unrecognized top-level config keys (the misindented-nested-key
@@ -944,7 +974,8 @@ no-op outside the right tmux context.
 | `sync-session-name <dest> <name>` | a rename (spawned detached) | Type `/rename <name>` into the workspace's live Claude sessions when it's safe. |
 | `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe. One worker per tmux server. |
 | `rename-nudge [--stop]` | the Claude `SessionStart` and `Stop` hooks, and Codex's | Print the agent's naming and dispatch instructions; on `--stop`, report the turn's state too. |
-| `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. |
+| `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. Also records (or forgets) the workspace's conversation for [resuming](explanation-agent-presence.md#coming-back-after-a-restart). |
+| `resume-check <path> <attempt>` | opening a workspace that resumes a conversation (spawned detached) | About ten seconds later, check that the resumed agent is running in the workspace's session; two misses in a row stop that workspace resuming. Prints nothing. |
 
 See [Explanation: sidebar lifecycle](explanation-sidebar-lifecycle.md) for how
 these hooks keep each window's sidebar fresh without it scanning while off screen.

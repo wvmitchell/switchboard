@@ -755,6 +755,24 @@ safe today; each is narrow).
   skips the generation-token proof. *Start in:* `CLI#list_projects` for the table shape,
   `Creation.all` for the ids. **Priority:** P3.
 
+## Resume after restart follow-ups
+
+- **A per-row "resuming" glyph while a restored session boots.** *Why:* the status line says
+  "resuming N", but not which workspaces are still coming back. *Start in:* the sidebar row
+  renderer, reading `resume-all`'s progress. **Priority:** P3.
+- **`switchboard quit --forget` to quit without resuming.** *Why:* `q` now suspends; stopping
+  everything for good (token-burning monitors included) takes the `resume_on_restart: false`
+  config edit or an `/exit` in each agent. *Start in:* `Workspaces.quit_all` clearing resume
+  records; a sidebar variant needs a new `Keymap::ACTIONS` entry (appended last). **Priority:** P2.
+- **Gap-free monitor recovery.** *Why:* a resumed monitor's carry-on prompt doesn't say when its
+  last check ran, so an outage can miss or repeat a check. *Start in:* the monitor recording its
+  cadence and last completed check beside its ∞ marker. **Priority:** P3.
+
+- **Recover an agent that crashed inside a surviving session.** *Why:* restore only covers sessions
+  that died; an agent that exits on its own while its tmux session lives stays at a shell
+  (`session-exists`). *Start in:* the sidebar scan seeing a record whose agent is gone and pane at a
+  shell, after the unprompted-Codex check settles what a deliberate exit looks like. **Priority:** P3.
+
 ## Stale-session restart follow-ups
 
 - **Don't restart onto a Claude version the monitor hasn't vetted.** *Why:* `restart-stale`

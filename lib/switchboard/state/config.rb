@@ -32,7 +32,7 @@ module Switchboard
     # read, so the setting silently does nothing. `doctor` flags these (Doctor.doctor_unknown_keys).
     KNOWN_KEYS = %w[
       worktree_root projects_root base branch_prefix session_command worktree_creation_command
-      prune_on_launch auto_rename diff_counts prewarm background_presence
+      prune_on_launch auto_rename diff_counts prewarm background_presence resume_on_restart
       remote_link_stale_after update_check sync_session_name count_indicator agent_dispatch
       max_branch_history sidebar_mouse home_tank sounds tmux_keys sidebar_keys projects
     ].freeze
@@ -86,6 +86,7 @@ module Switchboard
       # prune_on_launch: true                      # prune orphaned sb/ sessions when landing on home
       # auto_rename: true                          # nudge the agent to rename a placeholder-named workspace once it knows the work
       # background_presence: true                  # nudge the agent to flag background monitors/loops (`switchboard monitoring on`) so the sidebar shows a ∞
+      # resume_on_restart: true                    # after quit, a reboot or a crash, opening a workspace resumes its agent's conversation (Claude or Codex) instead of starting a fresh one
       # agent_dispatch: true                       # tell agents `switchboard new` can start another workspace, here or in another project, when you ask
       # diff_counts: true                          # show +adds −dels of each branch vs base on the workspace row
       # count_indicator: true                      # show a half-typed count (the 3 of 3j) in the sidebar footer; false hides it, counts still work
@@ -313,6 +314,36 @@ module Switchboard
       return node == true unless node.nil?
 
       background_presence?
+    end
+
+    # Global resume switch — ON by default. When on, the agent hooks record each workspace's
+    # conversation, and a fresh session for the workspace resumes it. Off records nothing new
+    # and resumes nothing; an agent you end is forgotten either way. Anything but `false` is on.
+    def resume_on_restart?
+      @data.fetch("resume_on_restart", true) != false
+    end
+
+    # Resolved resume_on_restart for a project: an explicit per-project value wins over the
+    # global default (mirrors background_presence). Boolean by VALUE, not truthiness.
+    def resume_on_restart_for(project_name)
+      node = project_key(project_name, "resume_on_restart")
+      return node != false unless node.nil?
+
+      resume_on_restart?
+    end
+
+    # Every `resume_on_restart` value that isn't true or false, as [where, value]: doctor
+    # names them (they read as on).
+    def resume_on_restart_oddities
+      odd = []
+      odd << ["resume_on_restart", @data["resume_on_restart"]] if @data.key?("resume_on_restart") && ![true, false].include?(@data["resume_on_restart"])
+      projects.each do |p|
+        v = project_key(p["name"], "resume_on_restart")
+        odd << ["projects: #{p['name']}: resume_on_restart", v] unless v.nil? || [true, false].include?(v)
+      end
+      odd
+    rescue StandardError
+      []
     end
 
     # Global agent-dispatch switch — ON by default. When on, the agent hooks plant a

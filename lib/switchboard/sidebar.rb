@@ -210,6 +210,7 @@ module Switchboard
         cursor_to_current # a freshly summoned sidebar starts on the workspace it's in
       end
       reconcile_on_launch if @home && @config.prune_on_launch? && !@reloader.resume # a reload isn't a launch
+      Restore.spawn if !@reloader.resume && Restore.due? # bring back what was running before the restart
       @last_scan = monotonic
       loop do
         maybe_reexec # returns only when no reload is due (or it failed safe)
@@ -522,7 +523,23 @@ module Switchboard
         @links = Presence.links(ws_paths, cheap: !@visible, sessions: scan&.sessions,
                                           stale_after: @config.remote_link_stale_after)
         revalidate_link_view
+        refresh_resume_records(scan&.sessions) if @visible
       end
+    end
+
+    # Keep the resume records in step with what's running: a Claude's Remote Control toggled
+    # mid-conversation, and a resumed agent ended before it was ever prompted (no hook says so).
+    # On screen only: one visible sidebar is enough, and the pane check spawns ps.
+    def refresh_resume_records(sessions)
+      Resume.refresh_rc(sessions)
+      wts = @nodes.select { |n| n.kind == "ws" }.map do |n|
+        Worktree.new(project: n.project, path: n.path, branch: n.branch, dirty: false, pr: nil, base: nil, primary: false)
+      end
+      Resume.clear_ended_resumes(wts)
+      Restore.note_live(wts)
+      @restore_progress = Restore.in_progress
+    rescue StandardError
+      nil
     end
 
     # The paths ◷ may draw: busy/shell beside a hook report at least SETTLE old — Claude
