@@ -1009,6 +1009,34 @@ module Switchboard
       assert_equal "claude --model opus", captured.strip, "no literal {task} reaches the shell"
     end
 
+    # Value: protects=opening a workspace whose session died resumes its recorded conversation, and a skip says why in the pane; fails_when=entry_command ignores Resume.for_open, or a skip is silent; why_new=new behavior; seam=Resume.for_open/launched stubbed; no_claim=the record and its rules (resume_test)
+    def test_switch_resumes_a_recorded_conversation_or_says_why_not
+      sb = sidebar_with_config({ "session_command" => "claude", "projects" => [{ "name" => "app", "path" => "/p" }] },
+                               nodes: [proj("app"), ws("a", path: "/wt/a")])
+      captured = :unset
+      launched = []
+      answer = ["claude --resume abc", nil]
+      stub_method(Tmux, :session_for, ->(*) { nil }) do
+        stub_method(Resume, :for_open, ->(*) { answer }) do
+          stub_method(Resume, :launched, ->(path) { launched << path }) do
+            stub_method(Tmux, :go, ->(_wt, start:) { captured = start }) do
+              sb.send(:switch, ws("a", path: "/wt/a"))
+              assert_equal "claude --resume abc", captured
+              assert_equal ["/wt/a"], launched, "a resume gets its launch check"
+
+              answer = [nil, :transcript_gone]
+              sb.send(:switch, ws("a", path: "/wt/a"))
+              assert_match(/\Aecho .*transcript-gone.*; claude\z/, captured)
+              answer = [nil, :no_record]
+              sb.send(:switch, ws("a", path: "/wt/a"))
+              assert_equal "claude", captured, "nothing recorded: today's fresh start, quietly"
+              assert_equal ["/wt/a"], launched, "only a resume is checked"
+            end
+          end
+        end
+      end
+    end
+
     # n is a dispatch: it records the build, spawns the detached worker and returns —
     # no git, no tmux switch on the input loop. The setup + agent contract it used to
     # compose now lives in the launcher (creator_dispatch_test ports every assertion).

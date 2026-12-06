@@ -111,9 +111,12 @@ module Switchboard
       end
 
       def switch(node)
-        Tmux.go(Worktree.new(project: node.project, path: node.path, branch: node.branch,
-                             dirty: false, pr: node.pr, base: nil, primary: false),
-                start: entry_command(node))
+        wt = Worktree.new(project: node.project, path: node.path, branch: node.branch,
+                          dirty: false, pr: node.pr, base: nil, primary: false)
+        fresh = Tmux.session_for(wt).nil?
+        start = entry_command(node, wt)
+        Tmux.go(wt, start: start)
+        Resume.launched(node.path) if fresh && @resuming
         drop_queued_keys
       end
 
@@ -134,11 +137,26 @@ module Switchboard
       # build whose setup hasn't succeeded — failed, canceled (D12), or still in flight
       # with its session gone — gets a plain shell with the reason instead, so
       # re-entering it can't start an agent on a half-built tree.
-      def entry_command(node)
+      #
+      # A workspace whose agent's conversation was recorded resumes it (Resume.for_open). One
+      # that can't, for a reason worth knowing, says why in the pane before the fresh start.
+      def entry_command(node, wt)
+        @resuming = false
         rec = @creation_for[node.path]
-        # A `{task}` template never reaches the shell raw: re-entry has no task, so it
-        # resolves to the bare command.
-        return Creator.agent_command(@config.session_command_for(node.project), "").first if Creation.certified?(rec)
+        if Creation.certified?(rec)
+          resume, reason = Resume.for_open(@config, wt)
+          if resume
+            @resuming = true
+            return resume
+          end
+
+          # A `{task}` template never reaches the shell raw: re-entry has no task, so it
+          # resolves to the bare command.
+          fresh = Creator.agent_command(@config.session_command_for(node.project), "").first
+          return fresh if %i[no_record opted_out].include?(reason) || fresh.nil?
+
+          return "echo #{Shellwords.escape("switchboard: starting fresh, not resuming: #{Resume.describe(reason)}")}; #{fresh}"
+        end
 
         note = case rec["state"]
                when "canceled" then Creation.notice(:reentry_canceled)

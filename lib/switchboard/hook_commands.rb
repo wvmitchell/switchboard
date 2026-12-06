@@ -58,6 +58,10 @@ module Switchboard
 
       wt = Model.workspace_at(config, hook_cwd(payload))
       return if wt.nil? || wt.primary
+
+      # The resume record rides the same two events with its own gate (resume_on_restart), so
+      # it runs before background_presence's. Self-rescued, prints nothing.
+      args.include?("--end") ? Resume.session_end(wt, payload) : Resume.session_start(config, wt, payload)
       return unless config.background_presence_for(wt.project)
 
       if args.include?("--end")

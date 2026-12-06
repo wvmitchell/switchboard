@@ -30,6 +30,12 @@ module Switchboard
       Monitoring.own(@wt, { pid: Process.pid, proc_start: "start" })
       Restart::Outcome.record(Restart::Entry.new(pid: Process.pid, proc_start: "start", real: @real, label: "app/trace-me"), :failed_send)
       Notify.mark(@wt)
+      transcript = path("transcript.jsonl")
+      File.write(transcript, "{}")
+      ResumeRecord.update(@wt) do
+        { "agent" => "claude", "session_id" => "1f253fc9-bcc5-48d5-a576-b20b07cc3918", "pid" => Process.pid,
+          "proc_start" => "start", "transcript" => transcript, "cwd" => @real, "rc" => false, "monitoring" => true }
+      end
       OffstageHold.hold(@wt, pid: Process.pid)
       SessionName::Outcome.record(@wt, "ceiling", "x")
       SessionName::Owner.claim(@wt)

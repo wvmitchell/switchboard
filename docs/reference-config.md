@@ -32,6 +32,7 @@ or `e` in the sidebar — both reload on save.
 | `auto_rename` | bool | `true` | Nudge the agent to `switchboard rename` a placeholder-named workspace once it knows the work (a `SessionStart` hook). `false` opts out. Per-project override wins. See [`auto_rename`](#auto_rename). |
 | `agent_dispatch` | bool | `true` | Tell agents (a `SessionStart` hook) that `switchboard new` can start another workspace, here or in another registered project, when you ask. `false` drops the instruction; the command still works. Per-project override wins. See [`agent_dispatch`](#agent_dispatch). |
 | `background_presence` | bool | `true` | Tell agents (a `SessionStart` hook) to declare background monitors and loops with `switchboard monitoring on`, so the sidebar shows a `∞`, and clear that declaration at session boundaries. `false` drops the instruction and the clears; `switchboard monitoring` still works by hand. Per-project override wins. See [background monitors](explanation-agent-presence.md#background-monitors-the-). |
+| `resume_on_restart` | bool | `true` | Record each workspace's agent conversation (Claude or Codex) from its hooks, so a fresh session for that workspace resumes it after `q`, a reboot or a crash, instead of starting over. An agent you end yourself is forgotten. `false` records and resumes nothing new; anything but `false` reads as on (`doctor` flags it). Per-project override wins. See [Coming back after a restart](explanation-agent-presence.md#coming-back-after-a-restart). |
 | `diff_counts` | bool | `true` | Show the `+adds −dels` diff count on each workspace/branch row. `false` hides it and skips the per-worktree `git diff` entirely. |
 | `count_indicator` | bool | `true` | Show a half-typed movement count (the `3` of `3j`) in the sidebar footer. `false` hides it; counts still work. Global only. |
 | `max_branch_history` | whole number | `10` | How many branch rows a workspace that has held several branches shows. Older rows drop off the list; the branches stay. Global only. See [`max_branch_history`](#max_branch_history). |
@@ -508,7 +509,7 @@ projects:
 | `path` | path | yes | The repo's working directory (the primary checkout). |
 | `base` | git ref | no | Per-project base ref. Falls back to the global `base`. |
 | `session_command` | string | no | Per-project session command. Empty/absent ⇒ inherit the global. |
-| `auto_rename`, `agent_dispatch`, `background_presence`, `sync_session_name` | bool | no | Per-project overrides of the global settings. Absent ⇒ inherit the global; a value wins in either direction. |
+| `auto_rename`, `agent_dispatch`, `background_presence`, `resume_on_restart`, `sync_session_name` | bool | no | Per-project overrides of the global settings. Absent ⇒ inherit the global; a value wins in either direction. |
 | `worktree_creation_command` | string, list, or `false` | no | Per-project setup script. **Absent** ⇒ inherit the global; a value ⇒ override; **`false`** ⇒ off for this project (does *not* inherit). |
 | `sounds` | map or `false` | no | Per-project sound overrides (same shape as the global). Per-state keys inherit the global when absent. |
 

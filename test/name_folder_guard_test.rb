@@ -27,10 +27,11 @@ module Switchboard
       "ops/home_tank" => 1,            # the user's shell's name
       "ops/installer" => 1,            # a symlink's name
       "ops/isolated_server" => 2,      # socket dirs and the tmux binary
-      "ops/leftovers" => 7,            # store files named by a pid, a key or a temp suffix, .git, the project marker
+      "ops/leftovers" => 9,            # store files named by a pid, a key or a temp suffix, .git, the project marker
       "ops/registrar" => 1,            # a repo's default project name
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
       "ops/restart" => 2,              # the argv word named claude, and a store file's key
+      "ops/resume" => 6,               # argv words naming claude/codex, and terminal names
       "ops/sandbox" => 1,              # a sandbox file named after its checkout
       "ops/session_name" => 1,         # display_name's own fallback
       "ops/workspaces" => 1,           # a receipt's label when the repo isn't a registered project

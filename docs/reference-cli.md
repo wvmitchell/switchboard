@@ -809,7 +809,8 @@ no-op outside the right tmux context.
 | `sync-session-name <dest> <name>` | a rename (spawned detached) | Type `/rename <name>` into the workspace's live Claude sessions when it's safe. |
 | `restart-stale-worker` | `restart-stale` (spawned detached) | Type `/restart` into each stale session when it's safe. One worker per tmux server. |
 | `rename-nudge [--stop]` | the Claude `SessionStart` and `Stop` hooks, and Codex's | Print the agent's naming and dispatch instructions; on `--stop`, report the turn's state too. |
-| `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. |
+| `monitoring-nudge [--end]` | the Claude `SessionStart` and `SessionEnd` hooks, and Codex's | Teach the agent to declare a monitor, and clear stale declarations at a session boundary. Also records (or forgets) the workspace's conversation for [resuming](explanation-agent-presence.md#coming-back-after-a-restart). |
+| `resume-check <path> <attempt>` | opening a workspace that resumes a conversation (spawned detached) | About ten seconds later, check that the resumed agent is running in the workspace's session; two misses in a row stop that workspace resuming. Prints nothing. |
 
 See [Explanation: sidebar lifecycle](explanation-sidebar-lifecycle.md) for how
 these hooks keep each window's sidebar fresh without it scanning while off screen.

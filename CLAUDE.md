@@ -60,6 +60,7 @@ locally without touching real state:
 | `switchboard delete`, the `Leftovers` inventory, delete receipts | [explanation-architecture § Deleting leaves nothing behind](docs/explanation-architecture.md#deleting-leaves-nothing-behind), [reference-cli](docs/reference-cli.md) |
 | Workspace names (`Names`), rename that never moves a folder, `switchboard path` / `name` | [explanation-architecture § A rename never moves the folder](docs/explanation-architecture.md#a-rename-never-moves-the-folder), [reference-cli](docs/reference-cli.md) |
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
+| Resuming a workspace's conversation after a restart (`ResumeRecord`, `Resume`, `resume-check`) | [explanation-agent-presence § Coming back after a restart](docs/explanation-agent-presence.md#coming-back-after-a-restart) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
 | The home tank (aquarium): `TankSnapshot`, `Tank`, `HomeTank`, the launcher, restarts | [explanation-sidebar-views § The home tank](docs/explanation-sidebar-views.md#the-home-tank-aquarium) |
@@ -145,6 +146,14 @@ tracks these lines; update them when you re-verify one.
   code / Continue, the cursor on Continue, status `waiting` while open) and on a
   disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
   2.1.335 → 2.1.337.
+- **Resume** (`ResumeRecord`): `claude --resume <id> '<prompt>'` and `codex resume <id> <flags>
+  '<prompt>'` reopen a killed conversation and deliver the prompt; `--remote-control` goes
+  BEFORE `--resume` (its optional name swallows a following prompt). Claude's SessionEnd
+  reason is `other` for a killed pane, tmux server or SIGTERM, and `prompt_input_exit` for
+  `/exit`, Ctrl-D, Ctrl-C twice; Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
+  none on a kill or SIGTERM, and none for `/quit` of a resumed, never-prompted session. Codex's
+  SessionStart fires at the first prompt. Verified live on Claude Code 2.1.337 and codex-cli
+  0.174.0 (2026-12-06).
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).
