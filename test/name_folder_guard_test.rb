@@ -19,6 +19,7 @@ module Switchboard
       "adapters/editor" => 1,          # the editor command's name, for the vi tip
       "adapters/hook_file" => 1,       # a hook script's own file name
       "adapters/processes" => 2,       # a process's executable name: for the report, and to spot tmux
+      "adapters/workspace_list" => 1,  # a .git found in a folder session
       "cli" => 1,                      # `switchboard path` also accepts a folder name
       "ops/code_reload" => 1,          # a binary's name
       "ops/creator" => 4,              # shells and commands, not workspaces
@@ -28,7 +29,7 @@ module Switchboard
       "ops/installer" => 1,            # a symlink's name
       "ops/isolated_server" => 2,      # socket dirs and the tmux binary
       "ops/leftovers" => 9,            # store files named by a pid, a key or a temp suffix, .git, the project marker
-      "ops/registrar" => 1,            # a repo's default project name
+      "ops/registrar" => 2,            # a repo's or a re-added folder project's default project name
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
       "ops/restart" => 2,              # the argv word named claude, and a store file's key
       "ops/resume" => 6,               # argv words naming claude/codex, and terminal names

@@ -25,24 +25,63 @@ module Switchboard
     def name_known? = Names.read_all.first == :ok
   end
 
-  Project = Struct.new(:name, :path, :base_ref, :worktrees, keyword_init: true)
+  # `kind` is "folder" for a project with no git (its sessions are marked subfolders).
+  Project = Struct.new(:name, :path, :base_ref, :worktrees, :kind, keyword_init: true) do
+    def git? = kind != "folder"
+  end
 
   # Assembles the project -> worktree tree from switchboard's own config (git
   # for truth, gh for PR badges). No emdash/Conductor database at runtime.
   class Model
-    # The folder an agent's hooks belong to for a path: today its git root, registered or
-    # not (hooks can be wired into any repo). `config` is for project kinds that need it.
+    # The folder an agent's hooks belong to for a path: its folder session, nothing inside
+    # a folder project otherwise (its own folder, a subfolder that isn't a session), else
+    # its git root, registered or not (hooks can be wired into any repo). Outside every
+    # marked folder the config isn't read, so a Stop hook pays nothing for it.
     def self.hook_root(path, config: nil)
-      Git.toplevel(File.expand_path(path))
+      full = File.expand_path(path)
+      config ||= Config.new if FolderMarkers.inside?(full)
+      kind, _, session = config ? resolve(config, full) : [:outside]
+      return session if kind == :session
+      return nil if kind == :inside
+
+      Git.toplevel(full)
+    end
+
+    # Where a path sits among the registered folder projects, before git is asked anything:
+    # [:session, project, session_path] inside one of a project's marked subfolders (at
+    # any depth, even after its agent ran `git init` there), [:inside, project] elsewhere
+    # in a folder project, or [:outside]. Matched by realpath against the registered
+    # folder, so a copy of a project folder is no project.
+    def self.resolve(config, path)
+      real = Paths.real_or_nil(File.expand_path(path)) or return [:outside]
+      config.projects.each do |p|
+        next unless WorkspaceList.folder?(p["path"], p["kind"])
+
+        root = Paths.real_or_nil(p["path"]) or next
+        next unless real == root || real.start_with?("#{root.chomp('/')}/")
+
+        child = real.delete_prefix("#{root.chomp('/')}/").split("/").first if real != root
+        session = child && File.join(root, child)
+        return [:session, p, session] if session && FolderMarkers.real_dir?(session) && FolderMarkers.session?(session)
+
+        return [:inside, p]
+      end
+      [:outside]
     end
 
     # The workspace a path (default: the cwd) is in, or nil outside every registered project.
-    # Git.toplevel is the question for "which git root", registered or not. Both sides are
+    # A folder project answers first (see resolve); otherwise Git.toplevel is the question
+    # for "which git root", registered or not. Both sides are
     # realpath-normalized so a match holds across macOS symlinked roots (/tmp, symlinked
     # HOME); `primary` is re-derived from realpath too, not trusted from the raw string
     # compare in build_worktrees. A path that no longer resolves matches no workspace.
     def self.workspace_at(config, path = nil)
-      top = Git.toplevel(path ? File.expand_path(path) : Dir.pwd)
+      full = path ? File.expand_path(path) : Dir.pwd
+      kind, project, session = resolve(config, full)
+      return nil if kind == :inside
+      return folder_workspace(config, project["name"], session) if kind == :session
+
+      top = Git.toplevel(full)
       real = top && Paths.real_or_nil(top)
       return nil unless real
 
@@ -58,6 +97,11 @@ module Switchboard
       nil
     end
 
+    def self.folder_workspace(config, project_name, session)
+      project = new(config, with_dirty: false).projects.find { |p| p.name == project_name } or return nil
+      project.worktrees.find { |w| Paths.real_or_nil(w.path) == session }
+    end
+
     def initialize(config = Config.new, with_dirty: true)
       @config = config
       @prs = {}                # project name => { branch => pr }; keyed per project
@@ -70,7 +114,7 @@ module Switchboard
         next unless Dir.exist?(row["path"])
 
         Project.new(
-          name: row["name"], path: row["path"], base_ref: row["base_ref"],
+          name: row["name"], path: row["path"], base_ref: row["base_ref"], kind: row["kind"],
           worktrees: build_worktrees(row)
         )
       end
@@ -89,9 +133,7 @@ module Switchboard
     private
 
     def build_worktrees(project)
-      # A folder project (no git): this release only leaves it alone. Asking git would list
-      # the worktrees of whatever repo the folder sits in.
-      return [] if FolderMarkers.project?(project["path"])
+      return folder_sessions(project) if WorkspaceList.folder?(project["path"], project["kind"])
 
       prs = Pr.for_project(project["name"])
       @prs[project["name"]] = prs # this project's branch->PR map, under its own key
@@ -117,17 +159,30 @@ module Switchboard
       head + ranked(rest)
     end
 
+    # A folder project's sessions: no branch, no PR, never dirty or primary (its own folder
+    # isn't a session), and never a git question even when an agent made its folder a repo.
+    # Born in marker order: the epoch is milliseconds, ties broken by the creation id.
+    def folder_sessions(project)
+      listed = WorkspaceList.trees(project["path"], kind: "folder")
+      trees = listed.map do |s|
+        Worktree.new(project: project["name"], path: s[:path], branch: nil, dirty: false, pr: nil,
+                     base: nil, primary: false)
+      end
+      ranked(trees, born: listed.to_h { |s| [s[:path], [s[:epoch] && (s[:epoch] / 1000.0), s[:id]]] })
+    end
+
     # Oldest first, so a new workspace lands at the bottom (Order); an unknown time sinks
     # below it, out of the way. Ties by realpath so every sidebar agrees. real_or_self, never
     # real_or_nil: a pruned worktree has no realpath, and nil can't compare with a String.
-    def ranked(trees)
+    def ranked(trees, born: nil)
       ranks = order_ranks
       keyed = trees.map do |t|
         real = Paths.real_or_self(t.path)
-        t.rank = ranks[real] || Git.created_at(t.path)
-        [t, real]
+        epoch, id = born[t.path] if born
+        t.rank = ranks[real] || (born ? epoch : Git.created_at(t.path))
+        [t, real, id.to_s]
       end
-      keyed.sort_by { |t, real| [t.rank ? 0 : 1, t.rank || 0.0, real] }.map(&:first)
+      keyed.sort_by { |t, real, id| [t.rank ? 0 : 1, t.rank || 0.0, id, real] }.map(&:first)
     rescue StandardError
       trees
     end

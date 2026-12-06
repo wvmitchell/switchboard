@@ -71,13 +71,14 @@ module Switchboard
       canceled: "switchboard: this build was canceled; its agent was not started"
     }.freeze
 
-    def create(project:, name:, path:, task:, brief_from: nil, via: nil, now: Time.now, server: current_server)
+    def create(project:, name:, path:, task:, brief_from: nil, via: nil, kind: nil, now: Time.now, server: current_server)
       id = "#{now.strftime('%Y%m%d%H%M%S')}-#{SecureRandom.hex(3)}"
       rec = { "id" => id, "project" => project, "name" => name, "path" => path, "task" => task.to_s,
               "state" => "queued", "worktree_added" => false, "hooked" => false, "acked" => false,
               "gen" => 0, "ring_gen" => 0, "rung_gen" => 0, "created_at" => now.to_f, "server" => server }
       rec["brief_from"] = brief_from if brief_from # additive: older launchers ignore it
       rec["via"] = via if via
+      rec["kind"] = kind if kind # additive: "folder" for a folder project's session
       write(rec) ? rec : nil
     end
 
@@ -325,7 +326,7 @@ module Switchboard
     def sweep_orphans(now)
       Dir.glob(File.join(state_dir, "*.{lock,sb-tmp}")).each do |f|
         base = File.basename(f)
-        next if base.start_with?("reserve-")
+        next if base.start_with?("reserve-") || base == "registry.lock" # Config.with_lock's, never an orphan
         next if File.exist?(file(base.split(".").first))
         next if now - File.mtime(f) <= ORPHAN_AGE
 
@@ -391,10 +392,12 @@ module Switchboard
     end
 
     # A checkout git could hand back as a workspace (a linked worktree's `.git` file), or a
-    # folder project's session (its marker). A bare leftover dir without either can't be
-    # entered, so it needs no guard.
+    # folder project's session. A bare leftover dir without either can't be entered, so it
+    # needs no guard. A folder session's record guards its folder for as long as it exists,
+    # marker or not: a lost marker doesn't make an un-set-up folder safe for an agent.
     def tree_on_disk?(rec)
       return false unless rec["path"]
+      return File.directory?(rec["path"]) if rec["kind"] == "folder"
 
       File.exist?(File.join(rec["path"], ".git")) || FolderMarkers.session?(rec["path"])
     end

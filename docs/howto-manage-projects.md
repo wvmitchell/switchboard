@@ -7,6 +7,9 @@ created with its own branch — though one worktree can hold several branches ov
 its life (you `git checkout -b` in place), which is why a workspace can expand
 into multiple branch rows. You switch between worktrees from the tree.
 
+For an agent with no repo at all (a standing agent that watches the others, say), see
+[Run agents with no repo](howto-folder-projects.md).
+
 ## Prerequisites
 
 - switchboard installed (`switchboard doctor` is green). See the

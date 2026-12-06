@@ -162,14 +162,14 @@ module Switchboard
     # --- reaching every sidebar (R1, R2, R5) -----------------------------------
 
     def test_parse_reload_targets_splits_tagged_from_old
-      raw = "%1\t101\t101\t\t\tsb-sidebar\t101:names\t/opt/sb/bin/switchboard sidebar\n" \
-            "%2\t102\t\t\t\tsb-sidebar\t\t\"/my dir/bin/switchboard\" sidebar\n" \
-            "%3\t103\t99\t\t\tsb-sidebar\t99:names\t/opt/sb/bin/switchboard sidebar\n" \
-            "%4\t104\t104\t\t\tzsh\t\tzsh\n" \
-            "%5\t105\t\t\t\tsb-sidebar\t\t\"unbalanced\n" \
-            "%6\t106\t0\t\t\tsb-sidebar\t\t/opt/sb/bin/switchboard sidebar\n" \
-            "%7\t107\t107\t/Cellar/b\t\tsb-sidebar\t99:names\t/opt/sb/bin/switchboard sidebar\n" \
-            "%8\t108\t108\t\t1\tsb-sidebar\t\t/opt/sb/bin/switchboard sidebar\n"
+      raw = "%1\t101\t101\t\t\tsb-sidebar\t101:names\t101\t/opt/sb/bin/switchboard sidebar\n" \
+            "%2\t102\t\t\t\tsb-sidebar\t\t\t\"/my dir/bin/switchboard\" sidebar\n" \
+            "%3\t103\t99\t\t\tsb-sidebar\t99:names\t99\t/opt/sb/bin/switchboard sidebar\n" \
+            "%4\t104\t104\t\t\tzsh\t\t\tzsh\n" \
+            "%5\t105\t\t\t\tsb-sidebar\t\t\t\"unbalanced\n" \
+            "%6\t106\t0\t\t\tsb-sidebar\t\t\t/opt/sb/bin/switchboard sidebar\n" \
+            "%7\t107\t107\t/Cellar/b\t\tsb-sidebar\t99:names\t\t/opt/sb/bin/switchboard sidebar\n" \
+            "%8\t108\t108\t\t1\tsb-sidebar\t\t\t/opt/sb/bin/switchboard sidebar\n"
       got = CodeReload.parse_reload_targets(raw).map { |t| [t.pane, t.pid, t.tagged, t.between, t.tag_pid, t.failed, t.bin] }
       assert_equal [["%1", 101, true, false, nil, false, "/opt/sb/bin/switchboard"],
                     ["%2", 102, false, false, nil, false, "/my dir/bin/switchboard"],
@@ -181,6 +181,8 @@ module Switchboard
                    got, "only sidebar panes; a tag must equal the pane's pid"
       # Reads stored names only when it advertises its OWN pid (%7's is a foreign pid; %2 none).
       assert_equal [true, false, true, false, false, false], CodeReload.parse_reload_targets(raw).map(&:names?)
+      # Knows folder projects the same way: %7 runs code from before them (no @sb_folders).
+      assert_equal [true, false, true, false, false, false], CodeReload.parse_reload_targets(raw).map(&:folders?)
     end
 
     # Value: protects=a pane some other program titled sb-sidebar is never respawned (respawn

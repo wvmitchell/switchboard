@@ -263,6 +263,16 @@ module Switchboard
       false
     end
 
+    # Whether the file holds exactly what `enable` writes into an empty one: nothing a person
+    # or the agent added (a "don't ask again" grant is theirs). Compared whole, never by the
+    # substring `ours?`, since it decides whether a folder can be removed.
+    def only_ours?(worktree, settings_rel, events)
+      data = read_json(settings_path(worktree, settings_rel))
+      !data.empty? && data == merged({}, events, script_path, bin)
+    rescue StandardError
+      false
+    end
+
     # Equal up to the order of groups within an event. `merged` re-appends switchboard's
     # groups at the end, so a hook added after them would otherwise read as stale forever;
     # Claude runs an event's hooks in parallel, so their order carries no meaning.
@@ -417,7 +427,9 @@ module Switchboard
 
     # Keep the delivery file out of `git status` via the worktree's local excludes
     # (uncommitted), regardless of the repo's own .gitignore.
+    # A folder project has no repo of its own: git would answer with whatever repo it sits in.
     def ignore_local_settings(worktree, rel)
+      return if FolderMarkers.inside?(worktree)
       return if system("git", "-C", worktree, "check-ignore", "-q", rel, out: File::NULL, err: File::NULL)
 
       exclude = `git -C #{Shellwords.escape(worktree)} rev-parse --git-path info/exclude 2>/dev/null`.strip

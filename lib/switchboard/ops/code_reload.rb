@@ -300,16 +300,28 @@ module Switchboard
       Tmux.run("set-option", "-p", "-t", pane, FAILED_TAG, root.to_s)
     end
 
-    ReloadTarget = Struct.new(:pane, :pid, :tag, :tagged, :between, :tag_pid, :failed, :bin, :caps, keyword_init: true) do
+    ReloadTarget = Struct.new(:pane, :pid, :tag, :tagged, :between, :tag_pid, :failed, :bin, :caps, :folders, keyword_init: true) do
       # Runs code that reads stored names: the advertised pid is this sidebar's own tag.
       def names? = !between && tag.match?(/\A[1-9]\d*\z/) && caps == "#{tag}:#{CAPS}"
+
+      # Runs code that knows folder projects (0.86.1 and later), the same way.
+      def folders? = !between && tag.match?(/\A[1-9]\d*\z/) && folders == tag
+    end
+
+    # The sidebar panes still running code that would misread a folder project (asking git
+    # about its folder): [] when none, nil when tmux couldn't say.
+    def folder_blind_panes
+      targets = sidebar_reload_targets
+      return (Tmux.sessions.nil? ? [] : nil) if targets.nil?
+
+      targets.reject(&:folders?).map(&:pane)
     end
 
     # Every sidebar pane, split by whether it can reload itself. nil off a server.
     def sidebar_reload_targets
       out = Tmux.query("list-panes", "-a", "-F",
                        "\#{pane_id}\t\#{pane_pid}\t\#{#{TAG}}\t\#{#{FAILED_TAG}}\t" \
-                       "\#{pane_dead}\t\#{pane_title}\t\#{#{CAPS_TAG}}\t\#{pane_start_command}")
+                       "\#{pane_dead}\t\#{pane_title}\t\#{#{CAPS_TAG}}\t\#{#{FOLDERS_TAG}}\t\#{pane_start_command}")
       out && parse_reload_targets(out)
     end
 
@@ -320,12 +332,12 @@ module Switchboard
     # pane (remain-on-exit) is skipped: its pid may already belong to something else.
     def parse_reload_targets(raw)
       raw.to_s.lines.filter_map do |line|
-        id, pid, tag, failed, dead, title, caps, command = line.chomp.split("\t", 8)
+        id, pid, tag, failed, dead, title, caps, folders, command = line.chomp.split("\t", 9)
         next unless id && dead != "1" && title.to_s.strip == Tmux::SIDEBAR_TITLE && pid.to_s.match?(/\A\d+\z/)
 
         other = tag.to_s.match?(/\A[1-9]\d*\z/) && tag != pid ? tag.to_i : nil
         ReloadTarget.new(pane: id, pid: pid.to_i, tag: tag.to_s, tagged: tag == pid, between: tag == "0", tag_pid: other,
-                         failed: !failed.to_s.empty?, bin: start_bin(command), caps: caps.to_s)
+                         failed: !failed.to_s.empty?, bin: start_bin(command), caps: caps.to_s, folders: folders.to_s)
       end
     end
 

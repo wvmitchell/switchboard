@@ -90,7 +90,7 @@ module Switchboard
       return nil unless RenameNudge.decide(auto_rename: config.auto_rename_for(wt.project),
                                            placeholder: Placeholder.generated?(leaf), source: source)
 
-      RenameNudge.message(leaf)
+      RenameNudge.message(leaf, folder: Model.resolve(config, wt.path).first == :session)
     rescue StandardError
       nil
     end
@@ -117,7 +117,7 @@ module Switchboard
     def rename_nudge_stop(payload, cwd)
       leaf = stop_block_leaf(payload, cwd)
       report_stop_state(leaf ? "thinking" : "done")
-      return puts(RenameNudge.stop_json(leaf)) if leaf
+      return puts(RenameNudge.stop_json(leaf, folder: Model.resolve(Config.new, cwd).first == :session)) if leaf
 
       stamp_first_turn(cwd)
     end

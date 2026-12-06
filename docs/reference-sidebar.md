@@ -73,6 +73,10 @@ Three row kinds, indented by depth:
   (trunk) checkout, which is never a switch target. This is the row you act on. Listed
   oldest first (new ones at the bottom); `J`/`K` move it down or up, and on a project header they move the project
   (see [the order](explanation-sidebar-views.md#workspace-and-project-order)).
+  A [folder project](howto-folder-projects.md)'s workspace rows are its sessions (its
+  marked subfolders), oldest first the same way. They have no branch, so they never
+  show a PR badge, a diff count or branch-history rows, and `d` on one asks before
+  removing files the agent left there (how many, how big, the newest).
 - **Branch-history row** — when a workspace has held more than one branch over
   its life (you `git checkout -b` in place), it expands into inline child rows
   read from its HEAD reflog, newest first, up to

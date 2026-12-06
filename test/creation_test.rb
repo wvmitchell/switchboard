@@ -581,16 +581,16 @@ module Switchboard
       refute_match(/[[:cntrl:]]/, Creation.find(rec["id"])["detail"])
     end
 
-    def test_gc_sweeps_orphan_locks_and_temps_but_not_reservation_locks
+    def test_gc_sweeps_orphan_locks_and_temps_but_not_reservation_or_registry_locks
       dir = Creation.state_dir
       FileUtils.mkdir_p(dir)
       old = Time.now - 600
-      %w[20200101000000-aaaaaa.lock 20200101000000-bbbbbb.json.123.sb-tmp reserve-abc.lock].each do |f|
+      %w[20200101000000-aaaaaa.lock 20200101000000-bbbbbb.json.123.sb-tmp reserve-abc.lock registry.lock].each do |f|
         File.write(File.join(dir, f), "")
         File.utime(old, old, File.join(dir, f))
       end
       Creation.gc
-      assert_equal ["reserve-abc.lock"], Dir.children(dir).sort
+      assert_equal ["registry.lock", "reserve-abc.lock"], Dir.children(dir).sort, "the registry lock is never an orphan"
     end
 
     # Matched by pid alone (its start time was never read) a recycled pid can pose as
