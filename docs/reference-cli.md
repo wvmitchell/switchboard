@@ -180,6 +180,7 @@ A refusal is one stderr line, `[token] <what>; changed: none; fix: <what to do>
 |---|---|
 | [`[not-found]`](#remove-not-found) | 1 |
 | [`[usage]`](#remove-usage) | 64 |
+| [`[remove-failed]`](#remove-remove-failed) | 70 |
 
 #### remove: not-found
 `[not-found]`, exit 1. No project by that name. Fix: check `switchboard projects`; to delete a workspace rather than a project, `switchboard delete <name>`.
@@ -511,7 +512,7 @@ workspace it dispatched, so it refuses anything that could lose work.
   [`[has-files]`](#delete-has-files). Without `--force` only switchboard's own files are
   removed, one by one, so a file written after the check keeps the folder, with its marker
   and hooks file put back. A session whose
-  marker can't be read is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
+  marker can't be read, or is gone, is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
   linked to a folder outside it is [`[linked-worktree]`](#delete-linked-worktree), forced
   or not. There are no branches to remove.
 
