@@ -220,6 +220,17 @@ module Switchboard
       assert_operator xs.uniq.size, :>, 6, "a shrink keeps them spread, not piled on the right edge"
     end
 
+    def test_a_thinking_crab_kicks_up_sand_and_a_resting_one_does_not
+      crab = TankSnapshot::COLORS.size * Tank::Sprites::SPECIES.index(:crab)
+      kicked = lambda do |state|
+        m = model
+        m.apply(ok(fish("c", state, look: crab)), now: NOW)
+        30.times.sum { m.step(now: NOW); m.bubbles.count { |b| b.y >= m.layout.sand - 4 } }
+      end
+      assert_operator kicked.(:thinking), :>, 0, "a working crab leaves a trail, as a working fish does"
+      assert_equal 0, kicked.(:done)
+    end
+
     def test_draw_order_puts_what_needs_you_on_top
       m = model
       m.apply(ok(fish("tap", :waiting), fish("lap", :thinking), fish("rest", :done), fish("blank")), now: NOW)
