@@ -119,21 +119,6 @@ module Switchboard
       "#{blind.size} sidebar(s) run an older switchboard that can't show a folder project; run `switchboard reload-sidebars`, then retry"
     end
 
-    # How to answer Claude's folder-trust dialog once, so a folder project's sessions start
-    # unattended: its children inherit the trust. Never written for you (Claude's trust store
-    # is its own). The last line is the command to paste.
-    def trust_hint(config, name, dest)
-      lines = ["Trust #{dest} once in Claude so its sessions start without asking (Codex asks nothing):"]
-      lines << "(no session_command is set, so this runs plain claude)" unless config.session_command_for(name)
-      lines << "cd #{Shellwords.escape(dest)} && #{trust_command(config, name)}"
-    end
-
-    # The project's agent with no task (a `{task}` placeholder left out), or plain claude.
-    def trust_command(config, name)
-      cmd = config.session_command_for(name)
-      (cmd && Creator.agent_command(cmd, "").first&.strip) || "claude"
-    end
-
     # Why `name` can't be registered beside the projects already there, or nil. Two
     # projects whose names sanitize to one folder (case aside: macOS folders ignore it) or
     # one tmux session prefix would share worktrees or sessions, and a marked folder left

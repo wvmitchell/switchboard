@@ -722,7 +722,6 @@ module Switchboard
       return warn(err) if err
 
       puts "created folder project #{entry['name']} -> #{entry['path']}"
-      puts Registrar.trust_hint(Config.new, entry["name"], entry["path"])
     end
 
     # Wire agent-state hooks into a single worktree's local agent settings

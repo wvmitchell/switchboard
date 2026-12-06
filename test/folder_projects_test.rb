@@ -254,6 +254,47 @@ module Switchboard
       assert FolderMarkers.session?(dir)
     end
 
+    # Value: protects=a Claude folder session asks Claude's trust question once, in the
+    # project folder, with the session's own Claude (env prefix kept) ending at /exit, and
+    # never when Claude already trusts the folder or the agent is Codex; fails_when=the check
+    # runs in the session folder (its answer wouldn't cover the next), every time, for Codex,
+    # or drops the env prefix; why_new=folder trust; seam=Creator.system (the pane's shell),
+    # ClaudeTrust.trusted?; no_claim=Claude's dialog itself (checked live on 2.1.337)
+    def test_the_first_session_asks_claude_to_trust_the_project_folder
+      ran = []
+      out = StringIO.new
+      stub_method(Creator, :system, ->(*args, **kw) { ran << [args.last, kw[:chdir]]; true }) do
+        stub_method(ClaudeTrust, :trusted?, ->(_) { false }) do
+          Creator.trust_folder_project(@ops, "env CLAUDE_CONFIG_DIR=/c claude --model opus \"$SWITCHBOARD_TASK\"", out, name: "ops")
+          Creator.trust_folder_project(@ops, "codex --yolo", out)
+          Creator.trust_folder_project(@ops, "CLAUDE_CONFIG_DIR='/my dir' claude", out)
+        end
+        ops = @ops
+        stub_method(ClaudeTrust, :trusted?, ->(dir) { dir == ops }) { Creator.trust_folder_project(@ops, "claude", out) }
+      end
+      assert_equal [["env CLAUDE_CONFIG_DIR=/c claude /exit", @ops], ["CLAUDE_CONFIG_DIR=/my\\ dir claude /exit", @ops]], ran
+      assert_match(/Claude asks once to trust ops/, out.string)
+    end
+
+    # Value: protects=launching a folder session puts the trust question before its agent, in
+    # the project folder; fails_when=launch skips the check or runs it after the agent;
+    # why_new=folder trust; seam=Creator.trust_folder_project, Creator.run_agent
+    def test_a_folder_sessions_launch_asks_for_trust_before_its_agent
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => "claude",
+                                        "projects" => [{ "name" => "ops", "path" => @ops, "kind" => "folder" }]))
+      rec = Creator.dispatch(config, "ops", "")
+      FileUtils.mkdir_p(rec["path"])
+      Creation.transition(rec["id"], from: :queued, to: :building, **Creation.owner_fields)
+      Creation.update(rec["id"], worktree_added: true)
+      order = []
+      stub_method(Creator, :trust_folder_project, ->(dir, cmd, _out, name: nil) { order << [:trust, dir, cmd, name] }) do
+        stub_method(Creator, :run_agent, ->(_id, cmd, dest, *_rest, **) { order << [:agent, dest, cmd] && 0 }) do
+          Creator.launch(config, rec["path"], out: StringIO.new)
+        end
+      end
+      assert_equal [[:trust, @ops, "claude", "ops"], [:agent, rec["path"], "claude"]], order
+    end
+
     # Value: protects=a folder project's sessions run only its own setup; fails_when=the
     # global worktree_creation_command runs in a folder session; why_new=folder setup is new;
     # seam=none

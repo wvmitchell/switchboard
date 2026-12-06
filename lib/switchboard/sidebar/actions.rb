@@ -375,32 +375,14 @@ module Switchboard
         after_project_change(err)
       end
 
-      # A folder project (no git): its sessions are subfolders. Then, for a Claude project, its
-      # one-time trust question: the agent opens in the folder for you to answer it (never
-      # answered for you), and its sessions inherit the answer. Codex asks nothing. That pane
-      # is no workspace, so it shows no dot.
+      # A folder project (no git): its sessions are subfolders. Claude's one-time trust
+      # question comes with its first session, as with a git project (Creator.launch).
       def add_folder
         name = prompt_line("name for the folder project")
         return reload if blank_input?(name)
 
-        entry, err = Registrar.create_folder(@config, name)
+        _entry, err = Registrar.create_folder(@config, name)
         after_project_change(err)
-        open_trust_pane(entry) if entry && Creator.agent_program(@config.session_command_for(entry["name"]) || "claude") == "claude"
-      end
-
-      # Like `e`'s editor: above the work pane of this window, full width, so a live tank keeps
-      # a one-row waterline and fills back out when the agent exits. Never a split of the narrow
-      # sidebar. Its command is the project's agent with no task.
-      def open_trust_pane(entry)
-        hint = Registrar.trust_hint(@config, entry["name"], entry["path"])
-        pane = ENV["TMUX_PANE"]
-        target = pane && Tmux.work_pane(pane, pane)
-        command = Registrar.trust_command(@config, entry["name"])
-        opened = target && Tmux.run("split-window", "-b", "-t", target, "-c", entry["path"], *Editor.split_size(target), command)
-        return flash(hint.last) unless opened # no work pane to open it over: the command to run yourself
-
-        Tmux.pin(pane) # the split reflows the window; keep the sidebar fixed-width
-        Tmux.notify("switchboard: answer Claude's trust question, then quit it; new sessions in #{entry['name']} won't ask")
       end
 
       # Shared tail of the add verbs: surface any error, re-read the now-grown

@@ -29,21 +29,17 @@ a small `.switchboard-project` marker in it. `switchboard projects` lists it wit
 
 ## Trust the folder once in Claude
 
-Claude asks whether to trust a folder the first time it starts in one, and a session
-started in the background would sit on that question. Trusting the project's folder
-once covers every session made in it afterwards. switchboard never answers for you; it
-prints the command to run, last line ready to paste:
+Claude asks whether to trust a folder the first time it starts in one. A folder project's
+sessions are sibling folders, and trusting one of them doesn't cover the next, so the
+question is asked once for the project's own folder, which covers every session in it.
 
-```text
-Trust /Users/you/switchboard/worktrees/ops once in Claude so its sessions start without asking (Codex asks nothing):
-cd /Users/you/switchboard/worktrees/ops && claude
-```
-
-In the sidebar the step follows on its own. Creating a Claude folder project opens Claude
-in the folder, full width over the work pane, the way `e` opens the config editor (the home
-tank drops to a waterline and fills back out). Answer the question, quit Claude, and every
-session in the project starts without asking. That pane belongs to no workspace, so it shows
-no dot. Codex doesn't ask, so a Codex project opens nothing.
+You don't do anything extra for it. The first session you start asks, the way a git
+project's first workspace does. In that session's pane, Claude starts in the project
+folder with the trust question. Answer it, and that Claude exits by itself and the
+session's agent starts. Later sessions start without asking. switchboard never answers
+for you; it reads Claude's own record to know when the folder is already trusted, and asks
+whenever that record isn't one it recognizes. Codex doesn't ask, so a Codex project skips
+this.
 
 ## Start a session
 

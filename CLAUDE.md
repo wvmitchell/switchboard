@@ -151,7 +151,9 @@ tracks these lines; update them when you re-verify one.
   disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
   2.1.335 → 2.1.337.
 - **Folder trust** (folder projects): trusting a parent folder covers its new child
-  folders, hooked or not, and hooks and `--continue` work there: verified live on Claude
+  folders, hooked or not, and hooks and `--continue` work there; trusting one child doesn't
+  cover its sibling; `claude /exit` exits once its trust question is answered; the answer
+  is `projects[<path>].hasTrustDialogAccepted` in `.claude.json`: verified live on Claude
   Code 2.1.337. codex-cli 0.173.0 shows no trust dialog in a non-git folder, its global
   hooks fire there, and `codex resume --last` filters by cwd (checked live, 2026-12-04).
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in

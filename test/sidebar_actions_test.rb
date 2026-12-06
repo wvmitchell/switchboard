@@ -242,68 +242,27 @@ module Switchboard
       assert Dir.exist?(dir)
     end
 
-    # Value: protects=the trust step never runs anything without a pane to show it in;
-    # fails_when=open_trust_pane splits with no pane; why_new=the trust step is new; seam=Tmux.run
-    def test_the_trust_step_prints_the_command_when_there_is_no_pane
-      sb, ops, = folder_sidebar
-      ENV.delete("TMUX_PANE")
-      flashed = nil
-      sb.define_singleton_method(:flash) { |msg| flashed = msg }
-      stub_method(Tmux, :run, ->(*) { flunk "nothing opens without a pane" }) do
-        sb.send(:open_trust_pane, "name" => "ops", "path" => ops)
-      end
-      assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
-      flashed = nil
-      ENV["TMUX_PANE"] = "%7"
-      stub_method(Tmux, :work_pane, ->(*) {}) do # a window holding only the sidebar
-        stub_method(Tmux, :run, ->(*) { flunk "the sidebar itself is never split" }) do
-          sb.send(:open_trust_pane, "name" => "ops", "path" => ops)
-        end
-      end
-      assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
-    ensure
-      ENV.delete("TMUX_PANE")
-    end
-
-    # Value: protects=`a` `f` makes a marked, registered folder project and, for a Claude
-    # project, opens Claude over the work pane (like e's editor) to answer its trust question, while a Codex
-    # project (no trust question) opens nothing; fails_when=add doesn't route `f`, the pane
-    # splits the narrow sidebar, runs a hardcoded command or a literal {task}, or opens for Codex;
-    # why_new=the sidebar's add-folder flow was untested end to end; seam=Tmux.run,
-    # Tmux.broadcast_warm, Tmux.notify, Tmux.work_pane, Editor.split_size; no_claim=Claude's trust dialog itself
-    def test_a_then_f_makes_a_folder_project_and_opens_claude_to_trust_it
-      ENV["TMUX_PANE"] = "%7"
-      splits = []
-      { "notes" => "claude --model opus {task}", "jots" => "codex --yolo" }.each do |name, cmd|
-        File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => cmd,
-                                          "projects" => Config.new.projects.map { |p| { "name" => p["name"], "path" => p["path"], "kind" => p["kind"] } }))
-        sb = sidebar(nodes: [])
-        sb.instance_variable_set(:@config, Config.new)
-        keys = %w[f]
-        sb.define_singleton_method(:winsize) { [24, 80] }
-        sb.define_singleton_method(:read_char) { |**| keys.shift }
-        sb.define_singleton_method(:prompt_line) { |*| name }
-        sb.define_singleton_method(:reload) { |**| }
-        sb.define_singleton_method(:flash) { |msg| flunk "unexpected flash: #{msg}" }
-        stub_method(Tmux, :broadcast_warm, ->(**) {}) do
-          stub_method(Tmux, :run, ->(*a) { splits << a; true }) do
-            stub_method(Tmux, :work_pane, ->(target, sidebar) { "%9" if target == "%7" && sidebar == "%7" }) do
-              stub_method(Editor, :split_size, ->(_) { ["-l", "40"] }) do
-                stub_method(Tmux, :pin, ->(*) {}) do
-                  stub_method(Tmux, :notify, ->(*, **) {}) { capture_stdout { sb.send(:add) } }
-                end
-              end
-            end
-          end
-        end
+    # Value: protects=`a` `f` makes a marked, registered folder project and opens nothing
+    # (Claude's trust question comes with the first session); fails_when=add doesn't route
+    # `f`, or a pane or prompt still follows the create; why_new=the sidebar's add-folder
+    # flow; seam=Tmux.run, Tmux.broadcast_warm
+    def test_a_then_f_makes_a_folder_project_and_opens_nothing_else
+      File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "projects" => []))
+      sb = sidebar(nodes: [])
+      sb.instance_variable_set(:@config, Config.new)
+      keys = %w[f]
+      sb.define_singleton_method(:winsize) { [24, 80] }
+      sb.define_singleton_method(:read_char) { |**| keys.shift }
+      sb.define_singleton_method(:prompt_line) { |*| "notes" }
+      sb.define_singleton_method(:reload) { |**| }
+      sb.define_singleton_method(:flash) { |msg| flunk "unexpected flash: #{msg}" }
+      stub_method(Tmux, :broadcast_warm, ->(**) {}) do
+        stub_method(Tmux, :run, ->(*a) { flunk "opened #{a.inspect}" }) { capture_stdout { sb.send(:add) } }
       end
       notes = File.join(path("worktrees"), "notes")
-      assert_equal %w[folder folder], %w[notes jots].map { |n| Config.new.project(n)&.dig("kind") }
+      assert_equal "folder", Config.new.project("notes")&.dig("kind")
       assert FolderMarkers.project?(notes)
-      assert_equal [["split-window", "-b", "-t", "%9", "-c", notes, "-l", "40", "claude --model opus"]], splits,
-                   "Claude (no task) opens over the work pane for notes, never splitting the sidebar; nothing for Codex"
-    ensure
-      ENV.delete("TMUX_PANE")
+      assert_empty keys
     end
 
     # Value: protects=canceling a folder session's build never removes what's in it, and an

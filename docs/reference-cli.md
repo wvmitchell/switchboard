@@ -180,9 +180,10 @@ starts with `.`).
 
 With `--folder` (before or after the name) it makes a folder project instead: a folder
 `<worktree_root>/<name>` holding a `.switchboard-project` marker, registered with
-`kind: folder`. Its sessions are its subfolders, made by `n` or `switchboard new`. It
-prints the command that trusts the folder once in Claude (the last line, ready to paste).
-It refuses while any running sidebar is on a release from before folder projects (run
+`kind: folder`. Its sessions are its subfolders, made by `n` or `switchboard new`; the
+first one asks Claude's trust question for the whole project
+([Trust the folder once](howto-folder-projects.md#trust-the-folder-once-in-claude)). It
+refuses while any running sidebar is on a release from before folder projects (run
 `switchboard reload-sidebars`), and refuses a folder that already exists, pointing at
 `add` when that folder is a folder project. See
 [Run agents with no repo](howto-folder-projects.md).
@@ -524,7 +525,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, say), run `switchboard doctor` instead.
 
 #### delete: linked-worktree
-`[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it: a worktree of some repo elsewhere, or a repo (a bare one too) with a worktree elsewhere (named, with the `git worktree remove` to run). A submodule is part of the repo it sits in, not a link. Removing it would break the other side, so even `--force` refuses. It also refuses when part of the folder can't be read, since a checkout there would go unseen; a large folder is still checked to the end. Fix: remove or move the linked worktree first, or ask a human.
+`[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it, such as a worktree of some repo elsewhere, or a repo (a bare one too) with a worktree elsewhere (named, with the `git worktree remove` to run). A submodule is part of the repo it sits in, not a link. Removing it would break the other side, so even `--force` refuses. It also refuses when part of the folder can't be read, since a checkout there would go unseen; a large folder is still checked to the end. Fix: remove or move the linked worktree first, or ask a human.
 
 #### delete: other-server
 `[other-server]`, exit 4. Its record was made on another tmux server, which this command can't see. Fix: run the same command from a shell inside that server.
@@ -545,7 +546,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[busy]`, exit 5. Someone may still be using it: an agent thinking or waiting, a live agent process with no idle report since it started, a Claude session with a dialog open, background work still running, or an idle only a moment old (found by its command line or session file, however it was launched), a live ∞ monitor, a ◷ hold, another tmux client attached, or a process running in it outside its tmux session (named with its pid). A process inside one of the session's panes doesn't count: closing the session stops it. Only a process's working folder counts; one that merely has a file open in it isn't found, and neither is another user's process or, on Linux, one of yours that hides itself (`ssh-agent`, `gpg-agent`). A tmux server started in the folder doesn't count: it holds nothing there. A process scan that fails, or a Claude session it can't read, counts as busy. An agent idle at its prompt doesn't, however long ago it finished: the newest hook report is `done` and was written after every agent in it started (an agent a wrapper script restarted counts on its own). An agent whose hooks never report (Codex with its global block untrusted, or Claude with hooks off) has no such report, so it needs `--force`. Fix: wait for it and retry at the next check, or ask a human.
 
 #### delete: has-files
-`[has-files]`, exit 5. A folder project's session holds files switchboard didn't make: the agent's work, with no git to say whether it's saved anywhere. What's at its top is listed below the line, any git repository inside it first. Fix: move what you want to keep out of the folder, then retry, or ask a human (only a human approves `--force`, which removes it all).
+`[has-files]`, exit 5. A folder project's session holds files switchboard didn't make. They're the agent's work, with no git to say whether it's saved anywhere. What's at its top is listed below the line, any git repository inside it first. Fix: move what you want to keep out of the folder, then retry, or ask a human (only a human approves `--force`, which removes it all).
 
 #### delete: remove-failed
 `[remove-failed]`, exit 6. Git refused or failed, or the folder's removal couldn't be confirmed. The session is closed. Fix: retry the same command once; fails again, ask a human with git's message.
@@ -728,7 +729,7 @@ disagrees with the workspace's; an unreadable names store; sidebars that don't r
 names, or a tmux that can't list its panes), files deleted workspaces left in its stores
 (counted once they're an hour old, with `prune` as the fix) and folders under the worktree
 root that git no longer lists (one a delete left files in says so, with the `rm -rf` and
-then `prune`, and a process still running in one is named first: a detached one with the `kill`, one with a terminal as something to close), each folder project (its session count, a missing folder, or a missing `.switchboard-project` marker with the one-line `printf` that restores it) and any subfolder of one that has lost its `.switchboard-session` marker (named, never offered for `rm -rf`), the remote links (`⇅`) it sees (or a warning
+then `prune`, and a process still running in one is named first, a detached one with the `kill`, one with a terminal as something to close), each folder project (its session count, a missing folder, or a missing `.switchboard-project` marker with the one-line `printf` that restores it) and any subfolder of one that has lost its `.switchboard-session` marker (named, never offered for `rm -rf`), the remote links (`⇅`) it sees (or a warning
 when Claude is running but its session files are missing, none are in the shape
 switchboard reads, or every live one fails the start-time check, i.e. a Claude update
 moved or reshaped them), a `CLAUDE_CONFIG_DIR` that differs between your shell and tmux

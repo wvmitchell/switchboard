@@ -310,7 +310,6 @@ module Switchboard
         out, err = capture_io { CLI.run(argv) }
         assert_empty err, argv.join(" ")
         assert_match(/created folder project/, out)
-        assert_match(/^cd .* && claude$/, out.lines.last, "the last line is the trust command to paste")
       end
       created = Config.new.projects.select { |p| %w[shiny glossy].include?(p["name"]) }
       assert_equal %w[folder folder], created.map { |p| p["kind"] }

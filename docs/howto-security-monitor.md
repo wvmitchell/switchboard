@@ -196,7 +196,10 @@ baselines track those lines, one per contract. How each works is in the explanat
   `test/fixtures/session_name`; the versions those came from, and the last live check,
   are in CLAUDE.md's list.
 - **folder trust**, which folder projects lean on: trusting a project's folder once in
-  Claude covers each new session subfolder, and Codex asks nothing in a non-git folder
+  Claude covers each new session subfolder (trusting one session's folder doesn't cover
+  the next), `claude /exit` ends right after its trust question is answered, the answer is
+  read back from `hasTrustDialogAccepted` in `.claude.json`'s `projects`, and Codex asks
+  nothing in a non-git folder
   ([howto-folder-projects](howto-folder-projects.md#trust-the-folder-once-in-claude)). A
   changelog entry about workspace or folder trust (`trust`, `trusted`, `workspace trust`,
   `untrusted`) is a drift finding for it.
