@@ -24,8 +24,10 @@ module Switchboard
     # Stores that hold nothing per workspace (or, for the PR cache, branch names that
     # aren't paths; delete drops its branches' badges itself with Pr.forget).
     # `reserve-*.lock` files in the creation dir outlive every record by design.
-    # delete-traces holds `delete`'s crash reports, dropped after TRACE_AGE.
-    GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces].freeze
+    # delete-traces holds `delete`'s crash reports, dropped after TRACE_AGE. The home tank's
+    # snapshot (one `tank-*.json` per tmux server) and its log hold ids, not paths.
+    GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces
+                tank-*.json tank.log].freeze
     TRACE_AGE = 7 * 86_400
 
     # file: the entry's file; path: the folder it belongs to (nil for pid-keyed rows);

@@ -10,7 +10,7 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
-## [0.87.0] — Restart Remote Control sessions too (2026-12-06)
+## [0.88.0] — Restart Remote Control sessions too (2026-12-06)
 
 ### Added
 - `switchboard restart-stale` now restarts Claude sessions with Remote Control on. Claude
@@ -28,6 +28,37 @@ refer to the project's earlier, private repository; the public tracker starts at
   unguards the sessions of another.
 - Running `restart-stale` again while it runs now retries a session it gave up on earlier.
 - A monitor's `∞` now survives a restart that Claude reports as a resume of the same session.
+
+## [0.87.0] — Home is an aquarium of your workspaces (2026-12-05)
+
+### Added
+- **Home's work pane is now an aquarium.** Every workspace is a fish or a crab, and it
+  moves the way its sidebar dot reads. It swims fast laps while the agent works, taps the glass
+  when it's waiting on you, blows a big bubble when a turn finished and you haven't
+  looked, and patrols evenly while a monitor runs. Each workspace keeps the same creature and
+  color for life. A failed workspace leaves the tank (the sidebar's red `✘` is where
+  failure shows) and comes back as an egg when a retry rebuilds it. A sunken ship and a
+  town-limits sign (`◖═◗ Switchboard`, `pop. N`) hang in the water, the scenery dims after
+  dark, and it all reads on light and dark terminals. The tank does no scanning of its own:
+  the home sidebar shares what it already drew.
+- **`~` in the sidebar takes you home** from any session.
+- **Moving home's cursor onto a workspace makes its creature wiggle,** so you can learn
+  which is which.
+- **Enter in the tank gives you a login shell.** Every other key is ignored, and pasted
+  text never runs.
+- `home_tank: false` keeps a plain shell in home; run `switchboard reload-sidebars` to
+  turn a running tank back into one.
+- `switchboard doctor` shows a `home tank:` line saying what home's pane is running and
+  what to do about it.
+
+### Changed
+- **Upgrading never replaces the shell your home already has.** The upgrade prints a line
+  instead: type `exit` in home's shell to get the tank.
+- **`e` leaves the tank as a one-row waterline** under the config editor, saying how to get
+  back, and the tank fills back out when you quit the editor.
+- `switchboard reload-sidebars` and `upgrade` also restart the tank on new code. They
+  test-run its binary first, and they never touch a shell you opened from it.
+- `switchboard sandbox` boots home with the tank.
 
 ## [0.86.2] — Workspace listing moved, no behavior change (2026-12-05)
 

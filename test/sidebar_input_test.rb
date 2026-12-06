@@ -303,6 +303,18 @@ module Switchboard
       refute_equal :toggle_branch_fold, sb.instance_variable_get(:@keymap)["z"], "the old default is freed"
     end
 
+    def test_tilde_goes_home_except_from_home
+      sb = sidebar(nodes: [proj("app"), ws("a")])
+      went = 0
+      stub_method(Tmux, :go_home, -> { went += 1 }) do
+        sb.send(:dispatch, "~")
+        assert_equal 1, went, "~ takes you to the home session (and its tank)"
+        sb.instance_variable_set(:@home, true)
+        sb.send(:dispatch, "~")
+        assert_equal 1, went, "already home: nothing to do"
+      end
+    end
+
     def test_dispatch_ignores_a_freed_or_unbound_key
       File.write(Config.path, YAML.dump("sidebar_keys" => { "down" => "x" })) # frees j
       sb = sidebar(nodes: [proj("app"), ws("a"), ws("b")])

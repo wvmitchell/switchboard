@@ -306,6 +306,16 @@ newline can't submit).
 
 ---
 
+## Home's other pane
+
+In the home session the pane beside the sidebar is the home tank: every workspace is a
+creature that moves the way its dot reads, with no text of its own. Moving the cursor
+onto a workspace makes its creature wiggle. `e` opens the config editor over it, leaving
+the tank as a one-row waterline that says how to get back until you quit the editor.
+From any other session, `~` in the sidebar brings you home. Enter in the tank gives a
+login shell. [The home tank](explanation-sidebar-views.md#the-home-tank-aquarium) has
+the full table of what each creature does.
+
 ## Related
 
 - [Reference: keybindings](reference-keybindings.md) — the keys that act on every row here.

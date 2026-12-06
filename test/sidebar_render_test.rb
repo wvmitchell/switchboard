@@ -833,15 +833,15 @@ module Switchboard
 
     # The regression: on a pane too short for the whole map, the tmux rows (the only
     # answer to "how do I hide this?") were the tail that got cut. Now they're on a
-    # later page. A 60-row pane fits it all on one page (the icon legend, one glyph
-    # per row, is what pushed it past 45).
+    # later page. A 61-row pane fits it all on one page (the icon legend, one glyph
+    # per row, is what pushed it past 45; the home key, the 61st).
     def test_help_pages_reach_the_tmux_rows_on_a_short_pane
       sb = sidebar(nodes: [proj("app")])
       stub_method(Tmux, :pane_switch_keys, -> { %w[↑↓←→ o] }) do
         pages = sb.send(:help_pages, 30, 40).map { |page| page.map { |l| strip_ansi(l) } }
         assert_operator pages.size, :>=, 2, "a 30-row pane pages"
         assert(pages.drop(1).flatten.any? { |l| l.include?("show / hide the sidebar") }, "the tmux rows are on a later page")
-        assert_equal 1, sb.send(:help_pages, 60, 40).size, "a 60-row pane holds the whole map"
+        assert_equal 1, sb.send(:help_pages, 61, 40).size, "a 61-row pane holds the whole map"
         assert_equal sb.send(:help_lines, 40), sb.send(:help_pages, 100, 40).first, "one page is the whole, unchanged map"
       end
     end

@@ -721,6 +721,117 @@ rewriting the user's tmux bindings, which only the installed binary may do, over
 mouse binding of their own, and still parsing which row was hit. Reading the report in the
 sidebar keeps all of it in the one process that knows what it painted.
 
+## The home tank (aquarium)
+
+Home's work pane used to be a plain shell in `$HOME` that nothing used. It kept whatever
+ran there last, usually what was left of a config edit from `e`, so home looked like a
+settings page. Now it runs `switchboard tank`: an aquarium where every workspace is a
+creature, and the way a creature moves is the way its sidebar dot reads. The tank shows
+no text; the sidebar beside it already names everything. It's there to be glanced at,
+the way you'd glance out a window.
+
+### The tank reads; it never scans
+
+A workspace's state isn't a plain file. The sidebar combines hook reports, a process
+scan, pane sampling and Claude's sessions file to draw each dot, and the home sidebar
+already does all of that. So the home sidebar, while it's on screen, writes one
+snapshot of what it drew: every workspace in its tree (folded and searched-out ones
+included), each with its state, whether it's sparkling, whether it's unviewed, and its
+look. The tank only reads that file. A creature therefore can't disagree with its dot by
+more than one refresh, and the tank costs no scans of its own.
+
+The snapshot is written whole (temp file, then rename), one per tmux server, and only
+when something changed, plus a heartbeat every 30 seconds. A sidebar's scan that fails
+publishes nothing, and moving the cursor or switching back in republishes the last good
+scan rather than recomputing, because a failed scan leaves no states to recompute from.
+
+### What each state looks like
+
+Every workspace gets one of five creatures (four fish and a crab) and a color, chosen
+from a hash of its folder, so it looks random but stays the same creature for its whole
+life, across renames and restarts. The home sidebar hands out the looks, so no two live
+workspaces share one until there are more workspaces than looks. Every creature acts out
+every state:
+
+| Sidebar shows | Fish | Crab |
+|---|---|---|
+| spinner (thinking) | fast laps, trailing bubbles | scuttles fast, claws clacking |
+| `◆` (waiting on you) | swims to the nearer side of the glass and taps it (`·tap·`) | climbs the nearer side of the glass and taps it |
+| a sparkle (a turn just landed) | a quick leap and flip | a hop |
+| `●`, bold (done, unviewed) | blows one big bubble every few seconds | the same |
+| `●` (done, seen) | cruises, turning at the glass | wanders the sand |
+| `∞` (monitoring) | patrols one lane end to end, never stopping | patrols the sand |
+| `◷` (background work) | slow loops around the weed | digs by the weed |
+| `◌` (being built) | an egg that hatches into a fry | the same, hatching as a tiny crab |
+| `✘` (failed) | not in the tank: it swims off, and comes back as an egg when a retry rebuilds it | the same |
+| blank | drifts, dimmer, in the lower half | wanders, dimmer |
+
+Everything moves, because the resting states are the common ones and a still tank would
+look dead. What needs you stands out by how it moves, and it's drawn on top: when two
+creatures overlap, the one tapping the glass is never hidden. A failed workspace simply
+leaves; the sidebar's red `✘` is where failure shows, and the tank stays placid.
+
+Moving the home sidebar's cursor onto a workspace makes its creature wiggle once in
+place, with a small bubble. That's how you learn which creature is which. It has its own
+move so it can never be mistaken for the sparkle leap, which only ever means a turn
+landed.
+
+### The sign
+
+Every good aquarium has a bubbler, and this one is a town-limits sign, right of center,
+fed by an air tube that comes down from the surface into its top:
+`◖═◗ Switchboard`, `pop. 21`, with a steady stream of bubbles rising off its top.
+The population is the number of workspaces in the tank, so it's the one figure the tank
+shows. Creatures swim in front of it, and it dims at night with the rest of the scenery.
+
+### Reading rules
+
+The first reading the tank sees (at start, or after the snapshot was missing,
+unreadable or from another version) places every creature silently: no fry dropping in,
+no swim-offs. After that, a new workspace drops in as a fry (or an egg), and one that
+leaves the tree swims off the edge. Each snapshot carries the time of the scan behind it
+(a heartbeat or a cursor move rewrites the file but keeps that time), so if no fresh scan
+has landed for more than a minute, every creature eases into a calm drift, because the
+tank won't act out states it can't vouch for. A snapshot from a version the tank doesn't
+know shows the scenery only, until the next reload brings the two back into agreement.
+
+### Day, night and light terminals
+
+From 19:00 to 07:00 the scenery (surface, sand, weed, ship and rock) dims; creatures
+never do, so states stay readable. Every color the tank uses is a theme color that reads
+on a light terminal as well as a dark one, and the bubbles and marks use the terminal's
+own dim foreground rather than white, which would vanish on a white background.
+
+### Small panes
+
+Scenery drops before anything overlaps. The sign goes first (it needs about 74 columns
+and 14 rows to hang clear of the ship and the rock), then the ship under 60 columns, the
+rock and weed under 36, and under 20 columns or 6 rows only the surface and sand are
+drawn. When
+you press `e`, the editor takes all but one row of the tank's pane, leaving a thin
+waterline under it that says how to get back (quit the editor; `:q` for vi), and the
+tank fills back out when the editor closes. Nothing is
+killed, so nothing can go wrong with the pane while you edit.
+
+### A tank that can't crash-loop
+
+The tank runs as the pane's own command through a small fixed launcher, never as keys
+typed into a shell. Whatever happens, the pane ends up somewhere calm:
+
+- an error inside the tank freezes it into a still frame that says so (`switchboard
+  doctor` shows the log line), and it stays that way until the next reload;
+- a signal ends it quietly, the pane closes, and the home sidebar regrows a tank;
+- a tank that can't start at all (a missing binary, a broken release) leaves today's
+  login shell, with one line in the log saying why;
+- Enter in the tank hands you a login shell, which is the way out if you dismissed the
+  sidebar and landed in the tank. Pasted text is never keys, so a paste can't run.
+
+`reload-sidebars` (and so `upgrade`) restarts each tank on its own binary, after
+checking that binary can load its code, and it never touches a shell: a tank pane holds
+no work, but a shell might. A home from before the tank keeps its shell until you type
+`exit` in it, and doctor and the upgrade say so. `home_tank: false` gives home a plain
+shell again (run `switchboard reload-sidebars` to apply it to a running tank).
+
 ## Related
 
 - [Explanation: the sidebar's lifecycle](explanation-sidebar-lifecycle.md) — why view state lives on disk.

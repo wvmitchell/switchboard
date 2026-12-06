@@ -70,6 +70,8 @@ module Switchboard
       # origin-less PR-refresh spawn) no-op here. Set BEFORE boot_server so the server, and
       # every pane it spawns, inherits it (matching SandboxSmokeTest's ordering).
       ENV["SWITCHBOARD_SANDBOX"] = "1"
+      # Home's work pane stays today's shell unless a test is about the tank (`tank?`).
+      tank? ? ENV.delete("SWITCHBOARD_NO_TANK") : ENV["SWITCHBOARD_NO_TANK"] = "1"
 
       quiet_shell_startup
       write_project_and_config
@@ -133,8 +135,11 @@ module Switchboard
       File.write(Pr.cache_file("proj"), "{}") # a branch=>PR hash (empty: no PRs); NOT [] (Model does prs[branch])
     end
 
+    # Does this test drive the home tank? Its home boots with the production command.
+    def tank? = false
+
     def boot_server
-      tmux!("new-session", "-d", "-s", HOME, "-x", "220", "-y", "50", "-c", ENV["HOME"])
+      tmux!("new-session", "-d", "-s", HOME, "-x", "220", "-y", "50", "-c", ENV["HOME"], *(tank? ? HomeTank.command : nil))
       tmux!("set-option", "-t", HOME, "@sb_sidebar", "on") # opt the home session into a sidebar
       IsolatedServer.record_server_pid(@sock_dir) # so teardown can pid-kill a socketless daemon
     end

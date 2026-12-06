@@ -37,6 +37,7 @@ or `e` in the sidebar — both reload on save.
 | `max_branch_history` | whole number | `10` | How many branch rows a workspace that has held several branches shows. Older rows drop off the list; the branches stay. Global only. See [`max_branch_history`](#max_branch_history). |
 | `prewarm` | bool | `true` | Keep off-screen sidebars warm so switching sessions doesn't flash a stale tree. `false` restores full dormancy (no off-screen work). See [`prewarm`](#prewarm). |
 | `sidebar_mouse` | bool | `true` | With tmux's own `mouse` on, a left click on a sidebar row selects it, and a click on the highlighted row (or a double-click) does what `↵` does there. `false` keeps the sidebar out of the mouse (its text selects natively) while the rest of tmux keeps it. Global only. See [Clicking a row](explanation-sidebar-views.md#clicking-a-row). |
+| `home_tank` | bool | `true` | Home's work pane runs the aquarium (`switchboard tank`), where every workspace is a creature that moves the way its dot reads. `false` gives home a plain shell; run `switchboard reload-sidebars` to turn a running tank back into one. Global only. See [The home tank](explanation-sidebar-views.md#the-home-tank-aquarium). |
 | `remote_link_stale_after` | minutes or `false` | `120` | How long a `/remote-control`-linked Claude session can sit idle before its `⇅` turns grey and it counts as an **idle link**. `false` or `0` turns that off; anything else invalid uses 120. Global only. See [`remote_link_stale_after`](#remote_link_stale_after). |
 | `update_check` | bool | `true` | Homebrew installs: check for a newer release in the background (one `git ls-remote` of switchboard's public release tags every 4 hours, nothing else sent) and show `↑ 0.58.0 available · switchboard upgrade` under the wordmark. `false` stops the check and hides the line; `SWITCHBOARD_NO_UPDATE_CHECK=1` in the environment stops the check too. Clone and `--HEAD` installs never check. Global only. |
 | `sync_session_name` | bool | `true` | After a rename, give the workspace's live Claude session the new name too (what the phone's session list and the resume picker show). Per-project override wins. See [`sync_session_name`](#sync_session_name). |
@@ -72,6 +73,7 @@ count_indicator: true                    # show a half-typed count (the 3 of 3j)
 max_branch_history: 10                   # branch rows per workspace; older rows drop off the list
 prewarm: true                            # keep off-screen sidebars warm (false = full dormancy)
 sidebar_mouse: true                      # with tmux mouse on, click selects a row, a click on the highlight acts like ↵
+home_tank: true                          # home's work pane is the aquarium (false: a shell, then reload-sidebars)
 remote_link_stale_after: 120             # minutes before an idle /rc link's ⇅ turns grey
 update_check: true                       # Homebrew: a line under the wordmark when a newer release is out
 sync_session_name: true                  # a rename renames the live Claude session too
@@ -389,6 +391,7 @@ top level does nothing`) and names the parent it belongs under.
 | | | `phone_link` | `p` |
 | | | `move_row_down` | `J` |
 | | | `move_row_up` | `K` |
+| | | `go_home` | `~` (quote it: `go_home: "~"`; a bare `~` is YAML's null) |
 
 Each value is a **single printable character** (`0x20`–`0x7E`). That rule reserves
 every structural key for free — `↵`, `Esc`, `Backspace`, the arrows, the resize
@@ -535,6 +538,8 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Full-header toggle (`H`) | `$XDG_STATE_HOME/switchboard/full_header` → `~/.local/state/switchboard/full_header` | `$SWITCHBOARD_FULL_HEADER_FILE` (a file path) |
 | Branch-fold toggle (`z`) | `$XDG_STATE_HOME/switchboard/branch_fold` → `~/.local/state/switchboard/branch_fold` | `$SWITCHBOARD_BRANCH_FOLD_FILE` (a file path) |
 | Sidebar width (`←`/`→`) | `$XDG_STATE_HOME/switchboard/width` → `~/.local/state/switchboard/width` | `$SWITCHBOARD_WIDTH_FILE` (a file path) |
+| The home tank's snapshot (one per tmux server) | `$XDG_STATE_HOME/switchboard/tank-<server>.json` → `~/.local/state/switchboard/tank-<server>.json` | `$SWITCHBOARD_TANK_FILE` (a file path) |
+| The home tank's log | `$XDG_STATE_HOME/switchboard/tank.log` → `~/.local/state/switchboard/tank.log` | `$SWITCHBOARD_TANK_LOG` (a file path) |
 | Workspace names (what you renamed each workspace to; **back this up**) | `$XDG_STATE_HOME/switchboard/names` → `~/.local/state/switchboard/names` | `$SWITCHBOARD_NAMES_DIR` |
 | Session-name sync outcomes (what `doctor` lists) | `$XDG_STATE_HOME/switchboard/session-name` → `~/.local/state/switchboard/session-name` | `$SWITCHBOARD_SESSION_NAME_DIR` |
 | `restart-stale` outcomes, worker state, requests, Remote Control progress and unrecognized-menu captures (what `doctor` and `--status` list) | `$XDG_STATE_HOME/switchboard/restart` → `~/.local/state/switchboard/restart` | `$SWITCHBOARD_RESTART_DIR` |
@@ -544,6 +549,9 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Agent-state reporter script | `$XDG_DATA_HOME/switchboard/sb-agent-hook` → `~/.local/share/switchboard/sb-agent-hook` | `$XDG_DATA_HOME` |
 | Synthesized sound WAVs | `$XDG_DATA_HOME/switchboard/sounds` → `~/.local/share/switchboard/sounds` | `$XDG_DATA_HOME` |
 | PATH symlinks (`switchboard`, `sb`) | `~/.local/bin` | `$SWITCHBOARD_BIN_DIR` |
+
+`SWITCHBOARD_NO_TANK=1` keeps home's work pane a plain shell for that process tree,
+whatever the config says (the test suites and debugging use it).
 
 The data-dir paths (reporter script, sound WAVs) are deliberately install-independent,
 so they survive a `git pull` upgrade or a `brew upgrade`. Both self-heal, by
@@ -574,6 +582,7 @@ A few more files and behaviors can be redirected the same way:
 | How long `restart-stale` keeps trying to restart a session whose Remote Control it turned off, before turning it back on | 30 minutes | `$SWITCHBOARD_RESTART_RC_RESTART_CEILING` (seconds) |
 | How long before a Remote Control session that won't reconnect stops `restart-stale` touching other Remote Control sessions | 15 minutes | `$SWITCHBOARD_RESTART_RC_RECONNECT` (seconds) |
 | How long `restart-stale` keeps trying to turn Remote Control back on before reporting it left off | 4 hours | `$SWITCHBOARD_RESTART_RC_LEFT_OFF` (seconds) |
+| The hour the home tank draws (its scenery dims from 19:00 to 07:00) | the clock's | `$SWITCHBOARD_TANK_HOUR` (a whole hour, 0 to 23, read by the tank; to see the night tank by day) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.

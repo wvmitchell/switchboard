@@ -248,7 +248,8 @@ module Switchboard
       return unless Installer.installed_bin?
 
       counts = CodeReload.reload_all or return
-      CodeReload.describe(counts).each { |kind, line| Installer.public_send(kind, line) }
+      tanks = HomeTank.describe(HomeTank.respawn_tanks)
+      (CodeReload.describe(counts) + tanks).each { |kind, line| Installer.public_send(kind, line) }
     end
 
     # Cheap local checks for setup an upgrade should have done.
