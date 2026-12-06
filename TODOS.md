@@ -757,6 +757,30 @@ safe today; each is narrow).
 
 ## Resume after restart follow-ups
 
+- **Start switchboard at login, so a reboot or power cut restores on its own.** *Why:* the
+  restore after a crash, reboot or power cut runs when the first sidebar starts, and after a
+  boot nothing starts one until someone runs `switchboard`, so monitors stay down until you're
+  at a terminal. Aimed at an always-on Mac mini.
+  *What:*
+  1. `switchboard install --at-login` (and `uninstall` removing it) writes a LaunchAgent
+     (`~/Library/LaunchAgents`, `RunAtLoad`) running a headless start: the home session
+     detached with its sidebar, no client attached. The sidebar's normal start then triggers
+     `resume-all`.
+  2. A bounded network wait (a couple of minutes) before that start restores. Starlink takes a
+     while after a cold boot, and agents resumed offline start their first turn without the
+     API, and Remote Control fails to connect.
+  3. Optional: `doctor` checks the chain switchboard doesn't own, explaining rather than
+     changing anything:
+     - auto-start after power failure (`pmset -g`, `autorestart`);
+     - FileVault (on means a cold boot waits for the password; state the trade-off, never
+       advise turning it off);
+     - automatic login;
+     - the login item.
+  *Watch for:* launchd's environment (PATH for `claude`/`codex`/`tmux`, a UTF-8 locale) and
+  how macOS treats a background tmux started at login. Homebrew installs only (the
+  clone-install rule). Outside switchboard: a battery (UPS, or a power station with
+  pass-through) carrying the mini and the Starlink dish together, so the network survives
+  short outages too. **Priority:** P2.
 - **A per-row "resuming" glyph while a restored session boots.** *Why:* the status line says
   "resuming N", but not which workspaces are still coming back. *Start in:* the sidebar row
   renderer, reading `resume-all`'s progress. **Priority:** P3.
