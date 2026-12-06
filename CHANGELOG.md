@@ -10,7 +10,7 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
-## [0.89.0] — Projects with no git, for agents that don't work on code (2026-12-06)
+## [0.90.0] — Projects with no git, for agents that don't work on code (2026-12-06)
 
 ### Added
 - **Folder projects.** `switchboard create --folder ops` (or `a`, then `f`, in the sidebar)
@@ -37,6 +37,13 @@ refer to the project's earlier, private repository; the public tracker starts at
 - Project names that would share a folder or tmux sessions with one already registered
   (`Ops` beside `ops`, `a.b` beside `a-b`) are refused when you add, clone or create.
 - Delete output escapes tabs and newlines in file names, so a name can't fake extra lines.
+
+## [0.89.1] — Working crabs kick up sand (2026-12-06)
+
+### Fixed
+- In the home tank, a crab whose agent is working now kicks up sand as it scuttles, the
+  way a working fish trails bubbles. Before, a working crab left no trail, so counting the
+  creatures with a trail undercounted your running agents.
 
 ## [0.88.1] — Tank creatures spread out when the pane grows (2026-12-06)
 
