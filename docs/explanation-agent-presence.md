@@ -1200,6 +1200,15 @@ declared a [`∞`](#background-monitors-the-)) is told so in one line and picks 
 Claude brings back a fixed-interval `/loop` on resume but not a self-paced one, and a
 Codex loop lives in its turn, so the agent is asked rather than assumed.
 
+The same goes for anything else a restart cuts short. An agent that was in the middle of a
+turn (its dot was thinking) is told the turn was cut off and to check where it got to and
+carry on. One that was waiting for you to approve something is told to ask again rather than
+go ahead. And one that had left a background agent or shell running (the
+[`◷`](#waiting-on-background-work-the-)) is told that work was stopped, so it can start it
+again if it's still needed. Several of these become one message. `q` notes what it's about to
+cut short before it closes anything; after a crash or a reboot, the dots' files and the `◷`
+hold are still on disk to say the same.
+
 ### What gets recorded, and when it's forgotten
 
 The agent's own `SessionStart` hook (the `monitoring-nudge` entry both agents already

@@ -97,6 +97,29 @@ module Switchboard
       end
     end
 
+    # Value: protects=q notes who was mid-turn or running background work, and the next start tells them; fails_when=before_quit skips the note or the restore drops the prompt; why_new=new; seam=fake tmux, sessions stubbed; no_claim=real agents acting on it
+    def test_q_notes_what_it_cuts_short_and_the_restore_says_so
+      record("ws1")
+      record("ws2")
+      FileUtils.mkdir_p(AgentState.state_dir)
+      File.write(File.join(AgentState.state_dir, "a"), "thinking\t#{@wts['ws1'].path}\t#{Time.now.to_i}\n")
+      ws2 = @wts["ws2"].path
+      tmux do
+        session!("ws1")
+        session!("ws2")
+        stub_method(ClaudeSessions, :scan, ->(*) { { ws2 => [{ status: "busy", session_id: "x" }] } }) do
+          Restore.before_quit(@config, @wts.values)
+        end
+        AgentState.clear_all if AgentState.respond_to?(:clear_all) # what quit_all does next
+        @live.clear
+        @server = "300-400"
+        run_restore
+        prompts = @created.to_h { |name, _, cmd| [name.split("/").last, Shellwords.split(cmd).last] }
+        assert_equal Resume.prompt_for({ "interrupted" => ["turn"] }), prompts["ws1"]
+        assert_equal Resume.prompt_for({ "interrupted" => ["background"] }), prompts["ws2"]
+      end
+    end
+
     def test_q_on_a_server_that_stays_up_still_counts_as_a_restart
       record("ws1")
       tmux do

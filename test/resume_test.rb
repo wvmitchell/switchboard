@@ -274,6 +274,54 @@ module Switchboard
       end
     end
 
+    def hook_report(state, cwd = @wt_path)
+      FileUtils.mkdir_p(AgentState.state_dir)
+      File.write(File.join(AgentState.state_dir, "r#{rand(1 << 30)}"), "#{state}\t#{cwd}\t#{Time.now.to_i}\n")
+    end
+
+    # Value: protects=one message names everything the restart cut short, and a plain monitor keeps its exact carry-on text; fails_when=reasons are dropped, duplicated or split into several prompts; why_new=new prompts; seam=none; no_claim=how agents act on it
+    def test_the_prompt_names_what_was_cut_short
+      assert_nil Resume.prompt_for({})
+      assert_equal Resume::CARRY_ON, Resume.prompt_for({ "monitoring" => true, "interrupted" => [] })
+      both = Resume.prompt_for({ "monitoring" => true, "interrupted" => %w[turn background] })
+      assert both.start_with?(Resume::RESUMED)
+      [Resume::INTERRUPTED["turn"], Resume::INTERRUPTED["background"], Resume::LOOP].each { |part| assert_includes both, part }
+      assert_includes Resume.prompt_for({ "interrupted" => ["waiting"] }), "Ask again"
+      assert_nil Resume.prompt_for({ "interrupted" => ["unknown"] })
+    end
+
+    # Value: protects=a turn or background work cut short is seen from the dots' files and the session status (crash: the ◷ hold); fails_when=a subfolder's report or a held chime is missed, or a done reads as cut off; why_new=new; seam=none; no_claim=Claude's status values (checked live earlier)
+    def test_cut_short_reads_the_last_report_and_background_work
+      assert_empty Resume.cut_short(@wt)
+      hook_report("done")
+      assert_empty Resume.cut_short(@wt)
+      FileUtils.rm_rf(AgentState.state_dir)
+      sub = File.join(@wt_path, "svc")
+      FileUtils.mkdir_p(sub)
+      hook_report("thinking", sub)
+      assert_equal ["turn"], Resume.cut_short(@wt)
+      FileUtils.rm_rf(AgentState.state_dir)
+      hook_report("waiting")
+      assert_equal ["waiting"], Resume.cut_short(@wt)
+      assert_equal %w[waiting background], Resume.cut_short(@wt, sessions: { @wt_path => [{ status: "shell" }] })
+      FileUtils.rm_rf(AgentState.state_dir)
+      OffstageHold.hold(@wt_path, pid: 1)
+      assert_equal ["background"], Resume.cut_short(@wt), "after a crash, the held chime says so"
+    end
+
+    # Value: protects=after a crash the resume says the turn was cut off, but after a q only what q noted counts; fails_when=for_open ignores the dots' files or overrides quit's note; why_new=new; seam=ProcessIdentity stubbed; no_claim=none
+    def test_open_after_a_crash_tells_the_agent_its_turn_was_cut_off
+      seed
+      hook_report("thinking")
+      stub_method(ProcessIdentity, :identity, ->(*) { :different }) do
+        cmd, = Resume.for_open(@config, @wt)
+        assert_equal Resume.prompt_for({ "interrupted" => ["turn"] }), Shellwords.split(cmd).last
+        seed("interrupted" => [])
+        cmd, = Resume.for_open(@config, @wt)
+        assert_equal "claude --resume #{ID}", cmd, "q noted nothing cut short"
+      end
+    end
+
     def test_codex_subcommands
       assert_nil Resume.codex_subcommand(%w[-m o3 --search])
       assert_nil Resume.codex_subcommand(["fix the bug"])
