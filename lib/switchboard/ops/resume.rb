@@ -243,9 +243,20 @@ module Switchboard
       when :same then return [nil, :agent_alive]
       when :unknown then return [nil, :agent_unknown]
       end
-      command(rec, config.session_command_for(wt.project))
+      cmd, reason = command(rec, config.session_command_for(wt.project))
+      [cmd && in_cwd(cmd, rec, wt), reason]
     rescue StandardError
       [nil, :no_record]
+    end
+
+    # A workspace's session opens at its root, but agents key a conversation by the folder they
+    # ran in, so one started in a subfolder resumes from there.
+    def in_cwd(cmd, rec, wt)
+      root = Paths.real_or_self(wt.path)
+      cwd = rec["cwd"]
+      return cmd if cwd == root || !cwd.start_with?("#{root}/") || !File.directory?(cwd)
+
+      "cd #{Shellwords.escape(cwd)} && #{cmd}"
     end
 
     # The line doctor and the sidebar show for a reason code.

@@ -10,6 +10,22 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.92.0] — Workspaces come back on their own after a restart (2026-12-06)
+
+### Added
+- When switchboard starts again after `q`, a crash, a reboot or a dead tmux server, every
+  workspace whose session was running comes back on its own, its agent resuming the
+  conversation it was in, with no workspace opened by hand. Monitors come back first and are
+  told to pick their loop back up. A session you closed by hand stays closed until you open
+  it.
+- `q` and `switchboard quit` say how many agents will come back, and name any running
+  workspace that won't, with the reason.
+- `switchboard resume-all --dry-run` shows what would come back. The sidebar's footer reads
+  "resuming 2 of 5" while a restore runs, and `doctor` reports a restore that failed.
+
+### Changed
+- An agent whose conversation started in a subfolder of its workspace resumes there.
+
 ## [0.91.0] — Opening a workspace resumes its agent's conversation (2026-12-06)
 
 ### Added

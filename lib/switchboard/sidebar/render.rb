@@ -132,6 +132,7 @@ module Switchboard
         # ws AND br both open the worktree session, so they read alike (NAV_WS).
         nav = current.kind == "proj" ? NAV_PROJ : NAV_WS
         lead = @home ? HOME_TITLE : nav
+        lead = "resuming #{@restore_progress[0] + 1} of #{@restore_progress[1]}" if @restore_progress # a restore after a restart
         lead = "#{@count}…" if @count && @config.count_indicator? # a pending 3j, like vim's showcmd
         ["#{lead} · #{help_hint}"]
       end

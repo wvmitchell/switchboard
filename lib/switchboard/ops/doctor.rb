@@ -142,6 +142,8 @@ module Switchboard
       Resume.blocked(config).each do |wt, reason|
         puts "  #{Marks.note} resume: #{wt.project}/#{wt.display_name} won't resume: #{Resume.describe(reason)}"
       end
+      last = Restore.last_run
+      puts "  #{Marks.note} resume: the last restore at start failed (#{last['error']}); details in #{Restore.last_file}" if last&.dig("error")
       reason = Resume.unknown_reason
       return unless reason
 
