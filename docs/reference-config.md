@@ -537,7 +537,7 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Sidebar width (`←`/`→`) | `$XDG_STATE_HOME/switchboard/width` → `~/.local/state/switchboard/width` | `$SWITCHBOARD_WIDTH_FILE` (a file path) |
 | Workspace names (what you renamed each workspace to; **back this up**) | `$XDG_STATE_HOME/switchboard/names` → `~/.local/state/switchboard/names` | `$SWITCHBOARD_NAMES_DIR` |
 | Session-name sync outcomes (what `doctor` lists) | `$XDG_STATE_HOME/switchboard/session-name` → `~/.local/state/switchboard/session-name` | `$SWITCHBOARD_SESSION_NAME_DIR` |
-| `restart-stale` outcomes, worker state and requests (what `doctor` and `--status` list) | `$XDG_STATE_HOME/switchboard/restart` → `~/.local/state/switchboard/restart` | `$SWITCHBOARD_RESTART_DIR` |
+| `restart-stale` outcomes, worker state, requests, Remote Control progress and unrecognized-menu captures (what `doctor` and `--status` list) | `$XDG_STATE_HOME/switchboard/restart` → `~/.local/state/switchboard/restart` | `$SWITCHBOARD_RESTART_DIR` |
 | Which Claude process declared each `∞` (so an in-place `/restart` keeps it) | `$XDG_STATE_HOME/switchboard/monitoring-owner` → `~/.local/state/switchboard/monitoring-owner` | `$SWITCHBOARD_MONITORING_OWNER_DIR` |
 | Background-create records (`n` and `switchboard new` dispatches) | `$XDG_STATE_HOME/switchboard/creation` → `~/.local/state/switchboard/creation` | `$SWITCHBOARD_CREATION_DIR` |
 | PR-badge cache | `$XDG_CACHE_HOME/switchboard/prs` → `~/.cache/switchboard/prs` | `$SWITCHBOARD_CACHE_DIR` |

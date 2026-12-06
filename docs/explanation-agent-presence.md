@@ -1142,8 +1142,9 @@ always the text in the box. So the worker presses Enter only when the highlighte
 exactly `/restart`, and otherwise takes its text back out.
 
 **A restart is confirmed from the sessions file, not the screen.** `/restart` keeps the same
-process, so the same pid and start time report a newer `version` within a few seconds.
-Nothing moving after two tries is reported; the process exiting is reported with the
+process, so the same pid and start time report the new `version` within a few seconds. Only
+reaching the installed version counts; a newer one that still falls short of it doesn't.
+Not reaching it after two tries is reported; the process exiting is reported with the
 `claude --resume` command that reopens its conversation.
 
 **One goes first.** Until one restart confirms, only one session is in flight (one per
