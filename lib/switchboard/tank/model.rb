@@ -58,7 +58,7 @@ module Switchboard
         old = @layout.w
         @layout = Layout.new(w, h)
         @creatures.each do |c|
-          c.x *= (w - width(c)).to_f / [old - width(c), 1].max if old != w && old > width(c)
+          c.x *= (w - width(c)).to_f / [old - width(c), 1].max
           clamp(c)
         end
       end
