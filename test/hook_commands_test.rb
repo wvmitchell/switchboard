@@ -286,13 +286,13 @@ module Switchboard
     def test_monitoring_nudge_startup_from_the_declaring_process_keeps_the_marker
       nudge_config("background_presence" => true)
       wt = monitoring_wt
-      me = { pid: 4242, proc_start: "Tue Nov 10 15:57:06 2026" }
+      me = { pid: 4242, proc_start: "Tue Nov 10 15:57:06 2026", session_id: "talk-1" }
       Monitoring.mark(wt.path)
       Monitoring.own(wt.path, me)
       stub_method(ProcessIdentity, :same?, ->(*) { true }) do
         stub_method(ClaudeSessions, :ancestor, ->(*) { me }) do
           %w[startup resume].each do |source| # /restart has reported both (2.1.336, 2.1.337)
-            run_monitoring_nudge(worktree: wt, stdin: %({"source":"#{source}","cwd":"#{wt.path}"}))
+            run_monitoring_nudge(worktree: wt, stdin: %({"source":"#{source}","session_id":"talk-1","cwd":"#{wt.path}"}))
             refute_empty Monitoring.monitored([wt.path]), "the same process restarted in place (#{source})"
           end
         end
@@ -349,6 +349,25 @@ module Switchboard
         end
       end
       assert_empty Monitoring.monitored([wt.path])
+    end
+
+    # Value: protects=an owner row from before ids were kept still clears on a resume (as it did);
+    # fails_when=a missing stored id reads as the same conversation for resume; why_new=the
+    # conversation compare; seam=ancestor stubbed; no_claim=rows written by this version
+    def test_an_owner_row_without_a_conversation_id_keeps_the_marker_only_on_startup
+      nudge_config("background_presence" => true)
+      wt = monitoring_wt
+      me = { pid: 4242, proc_start: "Tue Nov 10 15:57:06 2026" }
+      Monitoring.mark(wt.path)
+      Monitoring.own(wt.path, me) # three fields, as an older version wrote it
+      stub_method(ProcessIdentity, :same?, ->(*) { true }) do
+        stub_method(ClaudeSessions, :ancestor, ->(*) { me }) do
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"startup","session_id":"talk-2","cwd":"#{wt.path}"}))
+          refute_empty Monitoring.monitored([wt.path])
+          run_monitoring_nudge(worktree: wt, stdin: %({"source":"resume","session_id":"talk-2","cwd":"#{wt.path}"}))
+          assert_empty Monitoring.monitored([wt.path])
+        end
+      end
     end
 
     def test_monitoring_on_outside_claude_records_no_owner

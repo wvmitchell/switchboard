@@ -628,7 +628,7 @@ on the new version or has exited.
 | `[menu-unrecognized]` | The Remote Control menu didn't look as expected, so nothing was pressed and Remote Control is still on; restart it by hand. |
 | `[restart-ceiling]` | Remote Control was turned off, but no quiet moment came for the restart within half an hour, so it was turned back on. |
 | `[rc-reconnect-failed]` | Remote Control didn't come back after the restart; the run kept trying and touched no other Remote Control session. |
-| `[rc-left-off]` | Remote Control was still off four hours after the restart; type `/remote-control` in that session. While Remote Control stays off this line stands, and anything that went wrong later is added to it (`also: …`). |
+| `[rc-left-off]` | Remote Control was still off four hours after the restart; type `/remote-control` in that session. While Remote Control stays off this line stands for a day (after that, off is taken as your choice), and anything that went wrong later is added to it (`also: …`). |
 | `[rc-off-interrupted]` | A run stopped while this session's Remote Control was off; run `restart-stale` again, or type `/remote-control` there. |
 
 ### `switchboard sound [done|waiting|alert|failed]`

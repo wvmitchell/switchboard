@@ -156,6 +156,7 @@ module Switchboard
         RemoteControl.take_over
         sweep
         first = true
+        asked = false
         loop do
           requests = Requests.take(socket)
           # Spawned for a request that's gone (its caller gave up waiting) and no RC session to
@@ -163,6 +164,7 @@ module Switchboard
           return :idle if first && requests.empty? && RemoteControl::Pending.all.none? { |r| RemoteControl::Pending.ours?(r) }
 
           first = false
+          asked ||= requests.any?
           requests.each do |r|
             scope_all ||= r["all"] == true
             initiator ||= r["initiator"]
@@ -183,6 +185,7 @@ module Switchboard
 
             halt_rc(plan, progress, clock) if @rc_halt
             @owed = plan.owed.reject { |e| progress.dig(e.key, :done) }
+            @owed.select! { |e| RemoteControl.rc_off?(e) } unless asked # nobody asked: only finish RC we turned off
             write_state(socket, @owed, progress, ceiling, closing: false)
             return :stopped if stopping?
 
@@ -277,30 +280,36 @@ module Switchboard
         list = others.empty? ? owed : others
         plain, rc = list.partition { |e| !rc_work?(e, progress) }
         plain = plain.sort_by { |e| e.label.to_s }
-        return [active] + (plain - [active]) if active
-        return plain unless plain.empty?
-        return [] if @rc_halt
-
-        [rc.min_by { |e| e.label.to_s }]
+        picked = if active then [active] + (plain - [active])
+                 elsif !plain.empty? then plain
+                 elsif @rc_halt then []
+                 else [rc.min_by { |e| e.label.to_s }]
+                 end
+        # An install's canary in flight is always in the pass (its install waits on it), even if
+        # it has since gained RC; after the RC-off session, which stays first.
+        inflight = owed.select { |e| (p = progress[e.key]) && p[:tries].to_i.positive? && !p[:done] && !confirmed?(progress, e) }
+        (picked.first(active ? 1 : 0) + inflight + picked).uniq(&:key)
       end
 
       def rc_work?(entry, progress) = entry.rc || progress.dig(entry.key, :rc_failed) ||
                                       RemoteControl::Pending.read(entry.key)&.[]("had_rc")
 
       def pass(entries, progress, ceiling, clock, socket)
+        # An install's canary in flight, wherever this pass's order put it (or left it out).
         trying = {}
-        entries.each do |e|
-          next if confirmed?(progress, e)
+        owed = Array(@owed).map(&:key)
+        progress.each do |key, p|
+          next unless owed.include?(key) && p[:tries].positive? && !p[:done] && !confirmed?(progress, p[:entry])
 
-          p = progress[e.key]
-          trying[group(e)] ||= e if p && p[:tries].positive? && !p[:done]
+          trying[p[:group]] ||= p[:entry]
         end
-        visit = entries.select { |e| confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)] == e }
+        trying = trying.to_h { |g, e| [g, entries.find { |x| x.key == e.key } || e] }
+        visit = entries.select { |e| confirmed?(progress, e) || trying[group(e)].nil? || trying[group(e)].key == e.key }
         rc_visited = false
         visit.each do |e|
           return :stopped if stopping?
           next if rc_visited && rc_work?(e, progress)
-          next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)] != e
+          next if !confirmed?(progress, e) && trying[group(e)] && trying[group(e)].key != e.key
 
           prog = progress[e.key] ||= { first: clock.call, first_at: Time.now.to_i, tries: 0, entry: e, group: group(e) }
           canary = confirmed?(progress, e)

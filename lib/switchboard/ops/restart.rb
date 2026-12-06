@@ -123,9 +123,12 @@ module Switchboard
       entry.running = parse_version(rec[:version])
       entry.binary = entry.running && binary_of(rec[:pid], workspaces.keys)
       entry.target = entry.binary && (seen[entry.binary] = probe(entry.binary, probes))
-      # Our RC-off session is owed whatever discovery says: with no target it just gets RC back.
-      entry.target ||= entry.running || Gem::Version.new("0") if rc_off
-      entry.running ||= entry.target if rc_off
+      # Our RC-off session is owed whatever discovery says, against the target it was owed when
+      # RC went off (never its own version: that would read a reconnect as a confirmed restart).
+      if rc_off
+        entry.target ||= parse_version(RemoteControl::Pending.read(entry.key)&.[]("target"))
+        entry.running ||= Gem::Version.new("0")
+      end
       return skip(out, entry, :skipped_unknown_version) unless entry.running
       return skip(out, entry, :skipped_no_binary) unless entry.target
       # On target, unless we turned its RC off: then it's owed until RC is back.
@@ -269,6 +272,7 @@ module Switchboard
         "rc_left_off" => ["Remote Control is still off after its restart", "type /remote-control in it"]
       }.freeze
       LOST_FOR = 86_400 # a lost session's row outlives its pid, for a day
+      RC_OFF_FOR = 86_400
       RC_OFF = %w[rc_left_off rc_reconnect_failed].freeze # hold while RC is off, whatever the version
 
       module_function
@@ -328,7 +332,10 @@ module Switchboard
         if RC_OFF.include?(row["kind"])
           return false if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different
 
-          return PaneKeys.current(row["pid"])&.[](:bridge_id).to_s.empty?
+          return false if now.to_i - row["at"].to_i >= RC_OFF_FOR # reported a day; then it's the owner's choice
+
+          live = PaneKeys.current(row["pid"]) or return false # unreadable: no signal
+          return live[:bridge_id].to_s.empty?
         end
         return false if ProcessIdentity.identity(row["pid"], row["proc_start"]) == :different
 

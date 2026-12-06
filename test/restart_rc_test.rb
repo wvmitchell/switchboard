@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 require_relative "test_helper"
 
 module Switchboard
@@ -73,7 +75,7 @@ module Switchboard
     # Claude in one pane, as RC sees it.
     class FakeRCPane
       attr_accessor :box, :status, :focused, :version, :bridge, :menu, :status_at, :connects, :alive, :keys, :menu_screen,
-                    :accepts_restart, :drift, :restarts, :talk, :lag, :menu_late
+                    :accepts_restart, :drift, :restarts, :talk, :lag, :menu_late, :renew
 
       def initialize
         @box = ""
@@ -133,6 +135,7 @@ module Switchboard
             if @bridge && !@accepts_restart
               @refused = true
             elsif @restarts
+              @talk = "talk-new" if @renew # an empty conversation comes back under a new id
               @version = "2.1.337"
               @bridge = nil # a restart never brings RC back
             end
@@ -682,7 +685,7 @@ module Switchboard
       ]
       plan = stubs.reverse.reduce(-> { Restart.plan({ Paths.real_or_self(ws) => wt }) }) { |inner, (recv, name, impl)| -> { stub_method(recv, name, impl, &inner) } }.call
       assert_equal [7], plan.owed.map(&:pid)
-      assert_operator plan.owed.first.running, :>=, plan.owed.first.target, "nothing to restart: it just gets RC back"
+      assert_equal NEW, plan.owed.first.target, "the target it was owed when RC went off, never its own version"
     end
 
     # Value: protects=an RC-off Outcome is reported while RC is off and cleared once it's back,
@@ -847,6 +850,133 @@ module Switchboard
       assert_equal :canary_failed, result
       refute_includes visited, 2
       assert_equal ["canary_failed"], Restart::Outcome.all.map { |o| o["kind"] }.uniq
+    end
+
+    # Value: protects=RC is never turned off where it couldn't be turned back on; fails_when=a
+    # session whose sessions file lacks its conversation id is disconnected; why_new=rc_off's id
+    # check; seam=FakeRCPane; no_claim=why the id is missing
+    def test_rc_is_left_on_when_the_conversation_id_is_unknown
+      fake = FakeRCPane.new
+      fake.talk = ""
+      with_pane(fake) { 3.times { Restart::RemoteControl.visit(entry) } }
+      refute(fake.keys.any? { |k| k == [:literal, "/remote-control"] })
+      assert_equal "bridge-1", fake.bridge
+    end
+
+    # Value: protects=an empty session restarted with RC gets RC back; fails_when=the new id
+    # /restart gives an empty conversation reads as another conversation; why_new=restarted()
+    def test_an_empty_conversation_restarted_under_a_new_id_gets_rc_back
+      fake = FakeRCPane.new
+      fake.renew = true
+      assert_equal :confirmed, cycle(fake)
+      assert_equal "bridge-2", fake.bridge
+    end
+
+    # Value: protects=a sessions file read that fails once doesn't give up on RC; fails_when=an
+    # unreadable id reports rc_left_off and drops Pending; why_new=same_talk?'s nil
+    def test_an_unreadable_session_waits_rather_than_leaving_rc_off
+      fake = FakeRCPane.new
+      fake.bridge = nil
+      fake.version = "2.1.337"
+      fake.talk = ""
+      with_pane(fake) { Pending.write(entry, ours("rc_off_at" => Time.now.to_i, "session_id" => "talk-1")) }
+      assert_equal :waiting, with_pane(fake) { Restart::RemoteControl.visit(entry) }
+      assert Pending.ours?(Pending.read(entry.key))
+      fake.talk = nil # readable again
+      assert_equal :confirmed, with_pane(fake) { Restart::RemoteControl.visit(entry) }
+      assert_equal "bridge-2", fake.bridge
+    end
+
+    # Value: protects=someone at the pane holds the reconnect without failing it (no RC halt);
+    # fails_when=a held send past RECONNECT reports rc_reconnect_failed; why_new=rc_on's held case
+    def test_a_held_reconnect_waits_instead_of_failing
+      fake = FakeRCPane.new
+      fake.bridge = nil
+      fake.version = "2.1.337"
+      now = Time.now.to_i
+      with_pane(fake) { Pending.write(entry, ours("rc_off_at" => now - 1000, "session_id" => "talk-1")) }
+      result = with_pane(fake) do
+        stub_method(Restart::Claude, :send_command, ->(*, **) { :held }) { Restart::RemoteControl.visit(entry, now: now) }
+      end
+      assert_equal :held, result
+    end
+
+    def test_no_capture_is_kept_without_a_menu_on_screen
+      fake = FakeRCPane.new
+      with_pane(fake) { Menu.capture(entry, "older output\nsome of the conversation\n") }
+      refute File.exist?(File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt"))
+    end
+
+    # Value: protects=a left-off row neither outlives its day nor holds on an unreadable file;
+    # fails_when=--check fails for the session's life, or no signal reads as RC off; why_new=holds?
+    def test_a_left_off_row_holds_a_day_and_never_on_an_unreadable_file
+      row = { "kind" => "rc_left_off", "pid" => 1, "proc_start" => "s", "at" => Time.now.to_i }
+      stub_method(ProcessIdentity, :identity, ->(*) { :same }) do
+        stub_method(PaneKeys, :current, ->(_) { { bridge_id: nil } }) do
+          assert Restart::Outcome.holds?(row)
+          refute Restart::Outcome.holds?(row.merge("at" => Time.now.to_i - 90_000)), "a day on, the owner's choice"
+        end
+        stub_method(PaneKeys, :current, ->(_) {}) { refute Restart::Outcome.holds?(row) }
+      end
+    end
+
+    # Value: protects=a worker nobody asked for only finishes RC it turned off; fails_when=a late
+    # worker restarts every stale session after the CLI said none would be; why_new=asked
+    def test_a_worker_nobody_asked_for_only_finishes_rc_it_turned_off
+      off = rc(1, "app/off")
+      other = plain(2, "app/other")
+      with_pane(FakeRCPane.new) { Pending.write(off, ours("rc_off_at" => Time.now.to_i)) }
+      visited = []
+      visit = lambda do |e, **|
+        visited << e.pid
+        Pending.delete(e.key)
+        :confirmed
+      end
+      left = [off, other]
+      t = 0.0
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, ->(*, **) { Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]) }) do
+          stub_method(Restart::Claude, :restart, visit) do
+            stub_method(Restart::RemoteControl, :visit, visit) do
+              Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {})
+            end
+          end
+        end
+      end
+      assert_equal [1], visited
+    end
+
+    # Value: protects=an install's canary in flight holds its install even after it gains RC;
+    # fails_when=order leaves it out and a peer is sent /restart before it confirms; why_new=
+    # trying from progress, inflight in order; seam=stubbed visits
+    def test_a_canary_that_gains_rc_still_holds_its_install
+      a = plain(1, "app/a")
+      b = plain(2, "app/b")
+      visited = []
+      visit = lambda do |e, on_send: nil, **|
+        visited << e.pid
+        on_send&.call
+        if e.pid == 1 && visited.count(1) == 1
+          a.rc = true # RC came on after our first try
+          next :unconfirmed
+        end
+        :confirmed
+      end
+      left = [a, b]
+      Restart::Requests.write("sock", all: false)
+      t = 0.0
+      stub_method(Restart::Outcome, :holds?, ->(*) { true }) do
+        stub_method(Restart, :plan, lambda { |*, **|
+          Restart::Plan.new(stale: left.dup, skipped: [], current: 0, outside: 0, targets: [NEW]).tap { left.reject! { |e| visited.count(e.pid) >= (e.pid == 1 ? 2 : 1) } }
+        }) do
+          stub_method(Restart::Claude, :restart, visit) do
+            stub_method(Restart::RemoteControl, :visit, visit) do
+              Timeout.timeout(20) { Restart::Worker.run("sock", workspaces: -> { {} }, clock: -> { t += 1 }, sleeper: ->(_) {}) } # a stall fails, not hangs
+            end
+          end
+        end
+      end
+      assert_equal [1, 1, 2], visited, "b waits for a, which gained RC, to confirm"
     end
   end
 end

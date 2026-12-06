@@ -72,7 +72,7 @@ module Switchboard
       # The conversation id is the hook's own; the sessions file's copy may lag a switch.
       me = ClaudeSessions.ancestor
       me = me.merge(session_id: payload["session_id"]) if me && payload["session_id"].is_a?(String)
-      if MonitoringNudge.clears_on?(source) && !Monitoring.owned_by?(wt.path, me)
+      if MonitoringNudge.clears_on?(source) && !Monitoring.owned_by?(wt.path, me, source: source)
         Monitoring.clear(wt.path)
       end
       puts MonitoringNudge.context_json if MonitoringNudge.nudges_on?(source) # + clear/compact: re-teach

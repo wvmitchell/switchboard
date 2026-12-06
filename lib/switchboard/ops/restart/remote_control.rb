@@ -81,7 +81,7 @@ module Switchboard
           # it goes back on, as if we had turned it off ourselves.
           if %i[confirmed unconfirmed].include?(result) && !rc_on?(entry)
             Pending.write(entry, "had_rc" => true, "disconnect_sent" => true, "rc_off_at" => now)
-            return result == :confirmed ? rc_on(entry, Pending.read(entry.key), now) : :waiting
+            return result == :confirmed ? rc_on(entry, restarted(entry), now) : :waiting
           end
           return result unless result == :refused
 
@@ -111,7 +111,7 @@ module Switchboard
         return back_on(entry, now, :restart_unconfirmed) if pending["restart_tries"].to_i >= 2
 
         result = Claude.restart(entry, on_send: on_send)
-        return rc_on(entry, pending, now) if result == :confirmed
+        return rc_on(entry, restarted(entry), now) if result == :confirmed
         return result unless result == :unconfirmed
 
         Pending.write(entry, "restart_tries" => pending["restart_tries"].to_i + 1)
@@ -128,7 +128,9 @@ module Switchboard
       # back) before the first key, and `disconnect_sent` before the Enter on Disconnect, so a
       # successor knows whether RC went off by our hand.
       def rc_off(entry, now)
-        return :waiting unless Pending.write(entry, "had_rc" => true, "disconnect_sent" => false)
+        sid = Claude.current(entry.pid)&.[](:session_id)
+        return :waiting unless sid.is_a?(String) && !sid.empty? # no id, no way to bring RC back: leave it
+        return :waiting unless Pending.write(entry, "had_rc" => true, "disconnect_sent" => false, "session_id" => sid)
 
         sent = Claude.send_command(entry, COMMAND, rc: true, before_enter: -> { rc_on?(entry) })
         unless sent == :sent
@@ -143,12 +145,16 @@ module Switchboard
         return done(entry) if rc_on?(entry)
 
         age = now - (pending&.[]("rc_off_at") || now).to_i
-        return :rc_left_off if age >= setting("LEFT_OFF", 14_400) || !same_talk?(entry, pending)
+        return :rc_left_off if age >= setting("LEFT_OFF", 14_400)
+
+        talk = same_talk?(entry, pending)
+        return :rc_left_off if talk == false # another conversation now: never its RC
+        return :waiting if talk.nil? # the session can't be read right now
 
         sent = Claude.send_command(entry, COMMAND, rc: true,
                                    before_enter: -> { !rc_on?(entry) && same_talk?(entry, pending) })
         return done(entry) if sent == :sent && poll { rc_on?(entry) }
-        return sent if %i[lost gone failed_send].include?(sent)
+        return sent if %i[lost gone failed_send held waiting].include?(sent) # someone at the pane isn't a failure
 
         age >= setting("RECONNECT", 900) ? :rc_reconnect_failed : :waiting
       end
@@ -161,10 +167,21 @@ module Switchboard
       def rc_on?(entry) = !Claude.current(entry.pid)&.[](:bridge_id).to_s.empty?
 
       # Still the conversation whose RC we turned off (an in-process `/resume` into another one
-      # must not get it). Unknown on either side is no.
+      # must not get it): true, false, or nil while the session can't be read.
       def same_talk?(entry, pending)
         was = pending&.[]("session_id").to_s
-        !was.empty? && Claude.current(entry.pid)&.[](:session_id).to_s == was
+        now = Claude.current(entry.pid)&.[](:session_id).to_s
+        return nil if now.empty?
+
+        !was.empty? && now == was
+      end
+
+      # Our restart confirmed: an empty conversation comes back under a new id, so the id RC
+      # goes back to is the one it has now.
+      def restarted(entry)
+        sid = Claude.current(entry.pid)&.[](:session_id)
+        Pending.write(entry, "session_id" => sid) if sid.is_a?(String) && !sid.empty?
+        Pending.read(entry.key)
       end
 
       # RC is off by our hand in this session right now.
@@ -300,7 +317,8 @@ module Switchboard
         # The bottommost menu only, with links and session ids cut: what a failed parse keeps.
         def crop(screen)
           lines = plain(screen)
-          from, to = block(lines) || [[lines.size - 12, 0].max, lines.size - 1]
+          found = block(lines) or return nil # no menu: nothing of the screen is kept
+          from, to = found
           lines[from..to].join("\n").gsub(%r{https?://\S+}, "<redacted>").gsub(/session_\w+/, "<redacted>")
         end
 
@@ -368,7 +386,8 @@ module Switchboard
 
         def capture(entry, screen)
           dir = File.join(Restart.dir, ".unrecognized")
-          MarkerBlock.atomic_write(File.join(dir, "#{entry.key}.txt"), crop(screen), mode: 0o600, follow: false)
+          text = crop(screen) or return
+          MarkerBlock.atomic_write(File.join(dir, "#{entry.key}.txt"), text, mode: 0o600, follow: false)
         rescue StandardError
           nil
         end
