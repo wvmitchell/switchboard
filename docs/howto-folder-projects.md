@@ -39,10 +39,11 @@ Trust /Users/you/switchboard/worktrees/ops once in Claude so its sessions start 
 cd /Users/you/switchboard/worktrees/ops && claude
 ```
 
-In the sidebar, the step follows on its own: creating a Claude project opens Claude in
-the folder, in a pane below the sidebar, so you can answer the dialog there. Quit Claude
-once you have, and the pane closes. It belongs to no workspace, so it shows no dot. Codex
-doesn't ask, so a Codex project opens nothing.
+In the sidebar the step follows on its own. Creating a Claude folder project opens Claude
+in the folder, full width over the work pane, the way `e` opens the config editor (the home
+tank drops to a waterline and fills back out). Answer the question, quit Claude, and every
+session in the project starts without asking. That pane belongs to no workspace, so it shows
+no dot. Codex doesn't ask, so a Codex project opens nothing.
 
 ## Start a session
 
@@ -57,8 +58,8 @@ later like any workspace. It holds a `.switchboard-session` marker that says it'
 session; the marker, not the config, is what makes a subfolder a session. The project's
 agent starts in it with the task.
 
-A folder project runs no setup by default: the global `worktree_creation_command` sets
-up checkouts, and these aren't checkouts. A project can still set its own
+A folder project runs no setup by default, because the global `worktree_creation_command`
+sets up checkouts and these aren't checkouts. A project can still set its own
 `worktree_creation_command`, which then runs as usual.
 
 Running `switchboard new .` in the project's own folder doesn't work, because that folder

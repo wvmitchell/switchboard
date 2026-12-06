@@ -253,18 +253,28 @@ module Switchboard
         sb.send(:open_trust_pane, "name" => "ops", "path" => ops)
       end
       assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
+      flashed = nil
+      ENV["TMUX_PANE"] = "%7"
+      stub_method(Tmux, :work_pane, ->(*) {}) do # a window holding only the sidebar
+        stub_method(Tmux, :run, ->(*) { flunk "the sidebar itself is never split" }) do
+          sb.send(:open_trust_pane, "name" => "ops", "path" => ops)
+        end
+      end
+      assert_equal "cd #{Shellwords.escape(ops)} && claude", flashed
+    ensure
+      ENV.delete("TMUX_PANE")
     end
 
     # Value: protects=`a` `f` makes a marked, registered folder project and, for a Claude
-    # project, opens Claude below the sidebar to answer its trust question, while a Codex
+    # project, opens Claude over the work pane (like e's editor) to answer its trust question, while a Codex
     # project (no trust question) opens nothing; fails_when=add doesn't route `f`, the pane
-    # opens beside the narrow sidebar, runs a hardcoded command, or opens for Codex;
+    # splits the narrow sidebar, runs a hardcoded command or a literal {task}, or opens for Codex;
     # why_new=the sidebar's add-folder flow was untested end to end; seam=Tmux.run,
-    # Tmux.broadcast_warm, Tmux.notify; no_claim=Claude's trust dialog itself
+    # Tmux.broadcast_warm, Tmux.notify, Tmux.work_pane, Editor.split_size; no_claim=Claude's trust dialog itself
     def test_a_then_f_makes_a_folder_project_and_opens_claude_to_trust_it
       ENV["TMUX_PANE"] = "%7"
       splits = []
-      { "notes" => "claude --model opus", "jots" => "codex --yolo" }.each do |name, cmd|
+      { "notes" => "claude --model opus {task}", "jots" => "codex --yolo" }.each do |name, cmd|
         File.write(Config.path, YAML.dump("worktree_root" => path("worktrees"), "session_command" => cmd,
                                           "projects" => Config.new.projects.map { |p| { "name" => p["name"], "path" => p["path"], "kind" => p["kind"] } }))
         sb = sidebar(nodes: [])
@@ -277,15 +287,21 @@ module Switchboard
         sb.define_singleton_method(:flash) { |msg| flunk "unexpected flash: #{msg}" }
         stub_method(Tmux, :broadcast_warm, ->(**) {}) do
           stub_method(Tmux, :run, ->(*a) { splits << a; true }) do
-            stub_method(Tmux, :notify, ->(*, **) {}) { capture_stdout { sb.send(:add) } }
+            stub_method(Tmux, :work_pane, ->(target, sidebar) { "%9" if target == "%7" && sidebar == "%7" }) do
+              stub_method(Editor, :split_size, ->(_) { ["-l", "40"] }) do
+                stub_method(Tmux, :pin, ->(*) {}) do
+                  stub_method(Tmux, :notify, ->(*, **) {}) { capture_stdout { sb.send(:add) } }
+                end
+              end
+            end
           end
         end
       end
       notes = File.join(path("worktrees"), "notes")
       assert_equal %w[folder folder], %w[notes jots].map { |n| Config.new.project(n)&.dig("kind") }
       assert FolderMarkers.project?(notes)
-      assert_equal [["split-window", "-v", "-p", "50", "-t", "%7", "-c", notes, "claude --model opus"]], splits,
-                   "Claude opens below the sidebar for notes; nothing opens for the Codex project"
+      assert_equal [["split-window", "-b", "-t", "%9", "-c", notes, "-l", "40", "claude --model opus"]], splits,
+                   "Claude (no task) opens over the work pane for notes, never splitting the sidebar; nothing for Codex"
     ensure
       ENV.delete("TMUX_PANE")
     end

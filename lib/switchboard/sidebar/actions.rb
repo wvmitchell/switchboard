@@ -388,16 +388,19 @@ module Switchboard
         open_trust_pane(entry) if entry && Creator.agent_program(@config.session_command_for(entry["name"]) || "claude") == "claude"
       end
 
-      # Below the sidebar, in its own column (half its height): a side split would get half the
-      # sidebar's width. The pane closes when the agent exits.
+      # Like `e`'s editor: above the work pane of this window, full width, so a live tank keeps
+      # a one-row waterline and fills back out when the agent exits. Never a split of the narrow
+      # sidebar. Its command is the project's agent with no task.
       def open_trust_pane(entry)
         hint = Registrar.trust_hint(@config, entry["name"], entry["path"])
         pane = ENV["TMUX_PANE"]
-        command = @config.session_command_for(entry["name"]) || "claude"
-        opened = pane && Tmux.run("split-window", "-v", "-p", "50", "-t", pane, "-c", entry["path"], command)
-        return flash(hint.last) unless opened # no client to open it in: the command to run yourself
+        target = pane && Tmux.work_pane(pane, pane)
+        command = Registrar.trust_command(@config, entry["name"])
+        opened = target && Tmux.run("split-window", "-b", "-t", target, "-c", entry["path"], *Editor.split_size(target), command)
+        return flash(hint.last) unless opened # no work pane to open it over: the command to run yourself
 
-        Tmux.notify("switchboard: answer the trust question below, then quit Claude; new sessions in #{entry['name']} won't ask")
+        Tmux.pin(pane) # the split reflows the window; keep the sidebar fixed-width
+        Tmux.notify("switchboard: answer Claude's trust question, then quit it; new sessions in #{entry['name']} won't ask")
       end
 
       # Shared tail of the add verbs: surface any error, re-read the now-grown
