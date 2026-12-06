@@ -129,6 +129,26 @@ When you're ready:
 To keep a plain shell instead, set `home_tank: false` in your config and run
 `switchboard reload-sidebars`.
 
+### Folder projects and older releases
+
+Upgrading needs nothing special. Your git projects and their workspaces carry on, and
+[folder projects](howto-folder-projects.md) work as soon as the new release runs.
+
+Going back is safe as far as 0.86.1, which knows folder projects well enough to leave them
+alone: it keeps their sessions running and refuses to make new ones until you upgrade.
+Before 0.86.1, switchboard reads a folder project as a git project. If the folder sits
+inside some repository (a home directory that's a dotfiles repo, say), `n` there makes a
+worktree and a branch of that repository inside the folder project, and `prune` stops the
+folder project's sessions as orphans. Nothing in a session is deleted. To recover, upgrade
+again; `switchboard doctor` then names the stray folder, and you remove it with git and
+prune:
+
+```sh
+git -C ~ worktree remove ~/switchboard/worktrees/ops/<name>
+git -C ~ branch -D <name>
+switchboard prune
+```
+
 ## Move from a git clone to Homebrew
 
 1. From the clone, remove its wiring (PATH symlinks, the tmux.conf line, live key
