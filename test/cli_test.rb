@@ -99,7 +99,9 @@ module Switchboard
     # actually registers.
 
     def test_create_project_warns_without_a_name
-      assert_output("", /usage: switchboard create/) { CLI.send(:create_project, []) }
+      code = nil
+      assert_output("", /\[usage\].*fix: switchboard create \[--folder\] <name>/) { code = CLI.send(:create_project, []) }
+      assert_equal 64, code
     end
 
     def test_create_project_creates_and_registers
@@ -656,6 +658,97 @@ module Switchboard
       refute_includes out, "sidebar process"
     end
 
+    # --- project commands: refusal lines and exit codes ---------------------------
+
+    def run_cli(*args)
+      CLI.instance_variable_set(:@config, nil)
+      status = 0
+      out = err = nil
+      out, err = capture_io do
+        CLI.run(args)
+      rescue SystemExit => e
+        status = e.status
+      end
+      [status, out, err]
+    end
+
+    def no_blind_sidebars(&) = stub_method(CodeReload, :folder_blind_panes, -> { [] }, &)
+
+    # Value: protects=an agent tells a refusal from success by exit code and one parseable
+    # stderr line; fails_when=a refusal exits 0 again or loses its token/changed/fix/anchor;
+    # why_new=add/clone/create printed and exited 0; seam=CodeReload.folder_blind_panes
+    def test_a_refusal_is_one_line_with_its_token_and_exit_code
+      File.write(Config.path, YAML.dump("worktree_root" => path("wt"), "projects" => []))
+      no_blind_sidebars do
+        assert_equal 0, run_cli("create", "--folder", "ops").first
+        FileUtils.mkdir_p(path("wt", "plain"))
+        status, out, err = run_cli("create", "--folder", "plain")
+        assert_equal [1, ""], [status, out]
+        assert_match(%r{\A\[exists\] already exists: \S+/plain; changed: none; fix: .+ \(reference-cli\.md#register-exists\)\n\z}, err)
+        status, _, err = run_cli("create", "--folder", "-x")
+        assert_equal 64, status
+        assert_match(/\A\[usage\]/, err)
+        status, _, err = run_cli("add", "nope", path("missing"))
+        assert_equal 1, status
+        assert_match(/\A\[not-a-repo\]/, err)
+      end
+    end
+
+    # Value: protects=a retried `create --folder ops && switchboard new ops` converges;
+    # fails_when=an exact repeat refuses again, or a repeat over a lost marker passes;
+    # why_new=repeats were refusals; seam=CodeReload.folder_blind_panes
+    def test_creating_the_same_folder_project_again_succeeds
+      File.write(Config.path, YAML.dump("worktree_root" => path("wt"), "projects" => []))
+      no_blind_sidebars do
+        2.times do
+          status, out, = run_cli("create", "--folder", "ops")
+          assert_equal 0, status
+          assert_match(/ops/, out)
+        end
+        assert_match(/already registered/, run_cli("create", "--folder", "ops")[1])
+        File.delete(path("wt", "ops", FolderMarkers::PROJECT_MARKER))
+        status, _, err = run_cli("create", "--folder", "ops")
+        assert_equal 4, status
+        assert_match(/\A\[project-unmarked\]/, err)
+      end
+    end
+
+    # Value: protects=no option or extra argument is ever taken as a name, path or base ref,
+    # and nothing changes before usage is reported; fails_when=dispatch drops or misreads
+    # arguments again (remove ops --dry-run removed ops); why_new=no arity checks;
+    # seam=none; no_claim=none beyond protects
+    def test_every_argument_is_checked_before_anything_changes
+      File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => "/repos/app" }]))
+      [%w[remove app --dry-run], %w[remove app extra], %w[add app /repos/app --force], %w[add a b c d],
+       %w[clone url name extra], %w[clone --depth 1 url], %w[create a b], %w[create --folder],
+       ["add", "app", ""], ["remove", " "], ["remove", "\xFF".b], ["clone", "https://h/\xFF".b]].each do |args|
+        status, _, err = run_cli(*args)
+        assert_equal 64, status, args.join(" ")
+        assert_match(/\A\[usage\]/, err, args.join(" "))
+      end
+      assert Config.new.project("app"), "nothing was removed"
+    end
+
+    # Value: protects=a clone can't write outside projects_root and a failure leaves nothing
+    # and leaks no credentials; fails_when=the name check, reservation cleanup or redaction
+    # goes; why_new=clone printed the raw URL; seam=none (a real failing git clone)
+    def test_a_failed_clone_leaves_nothing_and_redacts_credentials
+      File.write(Config.path, YAML.dump("projects_root" => path("projects"), "projects" => []))
+      auth = %w[user s3cret].join(":") # built, so no literal credential URL sits in the source
+      status, _, err = run_cli("clone", "https://#{auth}@127.0.0.1:9/x/repo.git?private_token=abc")
+      assert_equal 70, status
+      assert_match(/\A\[clone-failed\]/, err)
+      assert_match(%r{https://\*\*\*@127\.0\.0\.1:9/x/repo\.git\?private_token=\*\*\*}, err)
+      refute_match(/s3cret|abc/, err)
+      assert_match(/changed: none/, err)
+      refute File.exist?(path("projects", "repo"))
+      %w[../escape .hidden a/b].each do |name|
+        status, _, err = run_cli("clone", "https://example.invalid/r.git", name)
+        assert_equal [1, true], [status, err.start_with?("[invalid-name]")], name
+      end
+      refute File.exist?(path("escape"))
+    end
+
     # --- remove (unregister a project; rm alias) ------------------------------
 
     def test_remove_unregisters_a_project
@@ -687,13 +780,25 @@ module Switchboard
 
     def test_remove_warns_on_unknown_project
       Config.scaffold
-      err = capture_err { CLI.run(["remove", "ghost"]) }
-      assert_match(/no such project/, err)
+      status = nil
+      err = capture_err do
+        CLI.run(["remove", "ghost"])
+      rescue SystemExit => e
+        status = e.status
+      end
+      assert_match(/\A\[not-found\] no such project: ghost; changed: none; fix: .*switchboard delete ghost.*\(reference-cli\.md#remove-not-found\)\n\z/, err)
+      assert_equal 1, status
     end
 
     def test_remove_requires_a_name
-      err = capture_err { CLI.run(["remove"]) }
-      assert_match(/usage: switchboard remove/, err)
+      status = nil
+      err = capture_err do
+        CLI.run(["remove"])
+      rescue SystemExit => e
+        status = e.status
+      end
+      assert_match(/\[usage\].*fix: switchboard remove <name>/, err)
+      assert_equal 64, status
     end
 
     def test_rm_is_an_alias_for_remove

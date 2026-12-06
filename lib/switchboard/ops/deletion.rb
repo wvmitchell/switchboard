@@ -141,6 +141,15 @@ module Switchboard
         return refuse("not-yours", "no record #{creation} (already deleted, or never yours)", fix: "don't fall back to deleting by name; ask a human") unless rec
       end
       hits = name.to_s.empty? ? by_record(config, listed, rec) : by_name(config, listed, name)
+      lost = name.to_s.empty? ? [] : unmarked_matches(config, listed, name)
+      if lost == :unreadable
+        return refuse("listing-failed", "couldn't read every folder project to check #{name} isn't also a session there",
+                      fix: "run `switchboard doctor` to see why, then retry")
+      end
+      unless lost.empty?
+        refusal = lost_marker(name, hits, lost)
+        return refusal if refusal
+      end
       return refuse("not-found", "no workspace called #{name || creation}", fix: "check `switchboard path <project>/<name>`") if hits.empty?
       if hits.size > 1
         return refuse("ambiguous", "#{name} is in several projects", fix: "name it as <project>/<name>",
@@ -165,6 +174,44 @@ module Switchboard
       end
       target.rec = rec
       target
+    end
+
+    # A folder session that lost its marker drops out of the listing, so without these a
+    # same-named workspace in another project would be the only match. A folder an
+    # interrupted delete left (its receipt finishes it) counts toward the ambiguity too,
+    # but alone it isn't refused: the receipt's resume takes it from there.
+    Unmarked = Struct.new(:label, :interrupted) # interrupted: :receipt, :unreadable (a receipt that can't be read) or nil
+    LOST_WHY = { receipt: "an interrupted delete", unreadable: "a delete receipt that can't be read", nil => "no session marker" }.freeze
+
+    def unmarked_matches(config, listed, arg)
+      project, leaf = arg.include?("/") ? arg.split("/", 2) : [nil, arg]
+      config.projects.flat_map do |p|
+        next [] unless listed.key?(p["name"]) && (project.nil? || p["name"] == project)
+        next [] unless WorkspaceList.folder?(p["path"].to_s, p["kind"])
+
+        dirs = WorkspaceList.unmarked(p["path"]) or return :unreadable
+        dirs.filter_map do |dir|
+          real = Paths.real_or_self(dir)
+          receipt = DeleteReceipt.read(real)
+          blind = receipt.nil? && File.exist?(DeleteReceipt.file(real)) # its name can't be known: it may be the one meant
+          next unless blind || [File.basename(dir), Names.name_for(real), receipt&.dig("name")].include?(leaf)
+
+          Unmarked.new("#{p['name']}/#{File.basename(dir)}", receipt ? :receipt : (:unreadable if blind))
+        end
+      end
+    end
+
+    # nil when only an interrupted delete matched (it resumes as before), else a refusal.
+    def lost_marker(name, hits, lost)
+      if hits.size + lost.size > 1
+        details = hits.map { |t| "#{t.project}/#{t.name}" } +
+                  lost.map { |l| "#{l.label} (#{LOST_WHY.fetch(l.interrupted)})" }
+        fix = name.include?("/") ? "ask a human: more than one folder in that project goes by that name" : "name it as <project>/<name>"
+        return refuse("ambiguous", "#{name} is in several projects (one has no session marker)", fix: fix, details: details)
+      end
+      return nil if lost.first.interrupted == :receipt
+
+      refuse("not-yours", "#{lost.first.label} has no session marker, so switchboard can't tell it's a session it made", fix: "ask a human")
     end
 
     def by_name(config, listed, arg)

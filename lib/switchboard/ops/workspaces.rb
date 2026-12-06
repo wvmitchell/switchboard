@@ -69,9 +69,14 @@ module Switchboard
     def remove_folder!(repo, path, files_approved: false)
       real = Paths.real_or_self(path)
       receipt = receipt_fields(repo, path, real, nil).merge("kind" => "folder", "phase" => "claimed")
-      return "couldn't write the delete receipt" unless DeleteReceipt.write(receipt)
+      claimed = claim(receipt)
+      return claimed unless claimed == true
 
       why = wait_closed(real) ? remove_folder_files(repo, path, files_approved) : "its session didn't close"
+      if why == PARTIAL # files were removed and some are left: delete and prune finish it from the receipt
+        released = DeleteReceipt.write(receipt.merge("owner_pid" => nil, "owner_start" => nil)) # this process may live on (an inline reap)
+        return released ? why : "#{why}, and its delete receipt couldn't be released: run `switchboard delete` once this sidebar restarts"
+      end
       if why
         DeleteReceipt.delete(real)
         return why
@@ -98,7 +103,20 @@ module Switchboard
       elsif !WorkspaceList.remove_own(path)
         return "files appeared in it after the confirm"
       end
-      File.exist?(path) ? "couldn't remove all of it" : nil
+      File.exist?(path) ? PARTIAL : nil
+    end
+
+    PARTIAL = "couldn't remove all of it"
+
+    # Claim the receipt as `delete` does, under the project's lock: true, or why not. A live
+    # owner's receipt is another delete of it, and is never overwritten.
+    def claim(receipt)
+      Creation.with_project_lock(receipt["project"]) do
+        cur = DeleteReceipt.read(receipt["real"])
+        next "another delete of it is running" if cur && DeleteReceipt.owner_alive?(cur)
+
+        DeleteReceipt.write(receipt) ? true : "couldn't write the delete receipt"
+      end
     end
 
     # The sidebar kills the session after starting this (it may be the sidebar's own): wait

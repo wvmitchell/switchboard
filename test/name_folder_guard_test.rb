@@ -23,13 +23,13 @@ module Switchboard
       "cli" => 1,                      # `switchboard path` also accepts a folder name
       "ops/code_reload" => 1,          # a binary's name
       "ops/creator" => 4,              # shells and commands, not workspaces
-      "ops/deletion" => 3,             # `delete` also accepts a folder name, like `path`
+      "ops/deletion" => 5,             # `delete` also accepts a folder name, like `path`, for a session that lost its marker too
       "ops/doctor" => 5,               # the binary, a branch leaf, and the folder beside its name
       "ops/home_tank" => 1,            # the user's shell's name
       "ops/installer" => 1,            # a symlink's name
       "ops/isolated_server" => 2,      # socket dirs and the tmux binary
       "ops/leftovers" => 9,            # store files named by a pid, a key or a temp suffix, .git, the project marker
-      "ops/registrar" => 2,            # a repo's or a re-added folder project's default project name
+      "ops/registrar" => 4,            # a repo's or a re-added folder project's default project name; a planned path's parts
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
       "ops/restart" => 2,              # the argv word named claude, and a store file's key
       "ops/restore" => 1,              # a store file's own name

@@ -312,7 +312,9 @@ module Switchboard
     # about its folder): [] when none, nil when tmux couldn't say.
     def folder_blind_panes
       targets = sidebar_reload_targets
-      return (Tmux.sessions.nil? ? [] : nil) if targets.nil?
+      # Only "no server at all" means no sidebar runs; a server whose panes couldn't be
+      # listed, or tmux that couldn't be asked, could be running any (nil refuses).
+      return (Tmux.sessions_strict == [] ? [] : nil) if targets.nil?
 
       targets.reject(&:folders?).map(&:pane)
     end

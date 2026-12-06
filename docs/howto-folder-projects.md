@@ -27,6 +27,12 @@ The project's folder is made under your `worktree_root`, as `<worktree_root>/ops
 a small `.switchboard-project` marker in it. `switchboard projects` lists it with
 `(folder)` in place of a base ref.
 
+Running the same command again is safe: while the project and its marker are there, it
+prints `ok, ops is already registered` and exits 0. That lets a script (or an agent) make
+sure the project exists before starting a session in it. Every refusal exits non-zero
+with a `[token]` that says why; [the CLI reference](reference-cli.md#refusals-of-add-clone-and-create)
+lists them.
+
 ## Trust the folder once in Claude
 
 Claude asks whether to trust a folder the first time it starts in one. A folder project's
@@ -44,11 +50,16 @@ Codex project skips this.
 
 ## Start a session
 
-Press `n` on the project, or from an agent or a shell:
+Press `n` on the project, or run `switchboard new` from an agent or a shell inside
+switchboard's tmux (it opens the session on that server):
 
 ```sh
 switchboard new ops "watch the other workspaces and tell me when one is stuck"
 ```
+
+A task is handed to the agent your `session_command` starts, so set one (`claude`, say)
+before giving `new` a task. Unlike `create`, every `new` starts another session, so
+running a setup script twice makes two.
 
 Each session is a new subfolder of the project, named like any placeholder and renamed
 later like any workspace. It holds a `.switchboard-session` marker that says it's a

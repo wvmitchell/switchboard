@@ -78,12 +78,32 @@ module Switchboard
 
     # --- Registrar.name_from_url --------------------------------------------
 
+    AUTH = ["user", "s3cret"].join(":") # built, so no literal credential URL sits in the source
+
     def test_name_from_url_handles_ssh_https_and_suffixes
       assert_equal "repo", Registrar.name_from_url("git@github.com:org/repo.git")
       assert_equal "repo", Registrar.name_from_url("https://github.com/org/repo.git")
       assert_equal "repo", Registrar.name_from_url("https://github.com/org/repo")
       assert_equal "repo", Registrar.name_from_url("https://github.com/org/repo/")
       assert_equal "repo", Registrar.name_from_url("/local/path/repo")
+      # A query or fragment (a token, a ref) is never part of the name.
+      assert_equal "repo", Registrar.name_from_url("https://host/org/repo.git?private_token=abc")
+      assert_equal "repo", Registrar.name_from_url("https://host/org/repo#main")
+      # Credentials are never part of a name, even when the URL names no repo.
+      assert_equal "repo", Registrar.name_from_url("https://#{AUTH}@host/org/repo.git")
+      assert_equal "", Registrar.name_from_url("https://#{AUTH}@host")
+      assert_equal "", Registrar.name_from_url("https://#{AUTH}@host/")
+    end
+
+    # Value: protects=a clone refusal never prints a credential or a byte that breaks the
+    # line; fails_when=redact misses a signed-URL key, raises on non-UTF-8 or passes C1/bidi
+    # through; why_new=git's message is server text; seam=none; no_claim=none beyond protects
+    def test_redact_masks_secrets_and_cleans_server_text
+      line = Registrar.redact("fatal: 'https://#{AUTH}/x@h/r.git?X-Amz-Signature=deadbeef&x=1' \xFF\u009B\u202E")
+      refute_match(/s3cret|deadbeef/, line)
+      assert_includes line, "https://***@h/r.git?X-Amz-Signature=***&x=***", "a password holding / is masked whole, and every query value"
+      refute_match(/[\u0080-\u009f\u202e]/, line)
+      assert line.valid_encoding?
     end
 
     def test_name_from_url_blank_is_empty

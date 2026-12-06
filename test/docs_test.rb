@@ -164,6 +164,22 @@ module Switchboard
                            "../CLAUDE.md#upstream-contracts-last-verified instead"
     end
 
+    # Refusal tokens are a contract agents parse: every token in a command's exit table has
+    # its docs entry with the same exit code, and every entry has a token, so a token added
+    # later can't skip either side.
+    def test_every_refusal_token_is_documented_with_its_exit
+      ref = File.join(ROOT, "docs", "reference-cli.md")
+      text = File.read(ref)
+      { "delete" => Deletion::EXIT, "register" => Registrar::EXIT, "remove" => Registrar::REMOVE_EXIT }.each do |table, exits|
+        exits.each do |token, code|
+          assert_includes anchors(ref), "#{table}-#{token}", "#{table}: [#{token}] has no docs entry"
+          assert_match(/^`\[#{Regexp.escape(token)}\]`, exit #{code}\./, text[/^#+ #{table}: #{Regexp.escape(token)}\n.*$/], "#{table}: [#{token}]'s entry names exit #{code}")
+        end
+        documented = anchors(ref).filter_map { |a| a.delete_prefix("#{table}-") if a.start_with?("#{table}-") }
+        assert_empty documented - exits.keys, "#{table}: documented tokens no table has"
+      end
+    end
+
     # The docs describe how switchboard works now; deferred work lives in TODOS.md alone.
     # docs/README.md may still link the backlog from its "See also".
     def test_docs_dont_reference_todos

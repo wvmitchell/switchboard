@@ -22,10 +22,10 @@ module Switchboard
       when "upgrade"           then exit(1) unless Upgrade.run(argv.drop(1))
       when "init"              then init
       when "config", "edit"    then edit_config
-      when "add"               then add_project(argv[1], argv[2], argv[3])
-      when "remove", "rm"      then remove_project(argv[1])
-      when "clone"             then clone_project(argv[1], argv[2])
-      when "create"            then exit(64) if create_project(argv.drop(1)) == :usage
+      when "add"               then exit_on_failure(add_project(argv.drop(1)))
+      when "remove", "rm"      then exit_on_failure(remove_project(argv.drop(1)))
+      when "clone"             then exit_on_failure(clone_project(argv.drop(1)))
+      when "create"            then exit_on_failure(create_project(argv.drop(1)))
       when "refresh"           then refresh(*refresh_args(argv))
       when "reap-worktree"     then reap_worktree(argv[1], argv[2], argv[3], force_branch: argv[4] == "--force-branch",
                                                   branches: WorkspaceBranches.from_args(argv),
@@ -678,39 +678,88 @@ module Switchboard
       Installer.apply_keybindings(announce: true)
     end
 
+    # The project commands (add, clone, create, remove) answer like `delete`: an exit code
+    # per refusal class (Registrar::EXIT) and one stderr line an agent can act on.
+    REGISTER_USAGE = {
+      "add" => "switchboard add <name> <path> [base-ref] | switchboard add <folder-project-path>",
+      "clone" => "switchboard clone <git-url> [name]",
+      "create" => "switchboard create [--folder] <name>"
+    }.freeze
+
+    # Every argument checked before anything is touched: an option this release doesn't
+    # know, or one too many, is usage (64), never a name or a base ref.
+    # "" would mean "here"; bytes that aren't UTF-8 can't be a name or a URL.
+    def unusable_arg?(arg)
+      utf8 = arg.dup.force_encoding(Encoding::UTF_8)
+      !utf8.valid_encoding? || utf8.strip.empty? || utf8.start_with?("-")
+    end
+
+    def project_args(args, max:, flags: [])
+      rest = args.dup
+      found = flags.select { |f| rest.delete(f) }
+      return nil if rest.empty? || rest.size > max || rest.any? { |a| unusable_arg?(a) }
+
+      [rest, found]
+    end
+
+    def exit_on_failure(code) = code.zero? || exit(code)
+
+    def register_usage(command, what = "bad arguments")
+      report_refusal(Registrar::Refusal.new("usage", what, fix: REGISTER_USAGE.fetch(command)), "register", Registrar::EXIT)
+    end
+
+    def report_refusal(err, table, exits)
+      warn Deletion.escape("[#{err.token}] #{err}; changed: #{err.changed}; fix: #{err.fix} (reference-cli.md##{table}-#{err.token})")
+      exits.fetch(err.token)
+    end
+
+    # [entry, err, already] → an exit code, printing the outcome.
+    def report_registered(result, verb)
+      entry, err, already = result
+      return report_refusal(err, "register", Registrar::EXIT) if err
+
+      puts(already ? "ok, #{entry['name']} is already registered -> #{entry['path']}" : "#{verb} #{entry['name']} -> #{entry['path']}")
+      0
+    end
+
     # One argument re-adds a folder project's folder (named after it), as `remove` left it.
-    def add_project(name, path, base = nil)
-      name, path = nil, name if path.nil? && name && FolderMarkers.project?(File.expand_path(name))
-      return warn("usage: switchboard add <name> <path> [base-ref]") if path.nil?
+    def add_project(args)
+      parsed, = project_args(args, max: 3)
+      return register_usage("add") unless parsed
 
-      entry, err = Registrar.register(config, path, name: name, base: base)
-      return warn(err) if err
+      name, path, base = parsed
+      name, path = nil, name if path.nil? && FolderMarkers.project?(File.expand_path(name))
+      return register_usage("add", "a path is required") if path.nil?
 
-      puts "added #{entry['name']} -> #{entry['path']}"
+      report_registered(Registrar.register(config, path, name: name, base: base), "added")
     end
 
     # Drop a project from the registry — the CLI twin of the sidebar's `d` on a
     # project row, minus the tmux session teardown (a shell invocation isn't
     # inside a session, and `prune` cleans the leftovers). The repo on disk is
     # untouched; you can re-add it anytime.
-    def remove_project(name)
-      return warn("usage: switchboard remove <name>") if name.nil?
+    def remove_project(args)
+      parsed, = project_args(args, max: 1)
+      unless parsed
+        return report_refusal(Registrar::Refusal.new("usage", "bad arguments", fix: "switchboard remove <name>"), "remove", Registrar::REMOVE_EXIT)
+      end
 
+      name = parsed.first
       _, err = Registrar.unregister(config, name)
-      return warn("#{err}\nto delete a workspace: switchboard delete #{name}") if err
+      return report_refusal(err, "remove", Registrar::REMOVE_EXIT) if err
 
       puts "removed #{name} (its repo on disk is untouched)"
+      0
     end
 
     # Clone a repo under `projects_root` and register it (realizes the v2
     # roadmap item). Name defaults to the URL's basename.
-    def clone_project(url, name = nil)
-      return warn("usage: switchboard clone <git-url> [name]") if url.nil?
+    def clone_project(args)
+      parsed, = project_args(args, max: 2)
+      return register_usage("clone") unless parsed
 
-      entry, err = Registrar.clone(config, url, name: name)
-      return warn(err) if err
-
-      puts "cloned + added #{entry['name']} -> #{entry['path']}"
+      url, name = parsed
+      report_registered(Registrar.clone(config, url, name: name), "cloned + added")
     end
 
     # Create a brand-new empty repo under `projects_root` and register it — the
@@ -719,33 +768,21 @@ module Switchboard
     # `create --folder <name>` (the flag either side of the name) makes a folder project: no
     # git, its sessions are its subfolders.
     def create_project(args)
-      args = args.dup
-      folder = args.delete("--folder")
-      name = args.first
-      if name.nil? || args.size > 1 || name.start_with?("-") # an option this release doesn't know, not a name
-        warn "usage: switchboard create [--folder] <name>  (a name can't start with -)"
-        return :usage
-      end
+      parsed, flags = project_args(args, max: 1, flags: ["--folder"])
+      return register_usage("create") unless parsed
 
-      return create_folder_project(name) if folder
+      name = parsed.first
+      return report_registered(Registrar.create_folder(config, name), "created folder project") if flags.any?
 
-      entry, err = Registrar.create(config, name)
-      return warn(err) if err
-
-      puts "created + added #{entry['name']} -> #{entry['path']}"
-    end
-
-    def create_folder_project(name)
-      entry, err = Registrar.create_folder(config, name)
-      return warn(err) if err
-
-      puts "created folder project #{entry['name']} -> #{entry['path']}"
+      report_registered(Registrar.create(config, name), "created + added")
     end
 
     # Wire agent-state hooks into a single worktree's local agent settings
     # (scoped, never global). Defaults to the worktree you're standing in.
+    # The CLI reads the config anyway, so a folder project that lost every marker still
+    # resolves to it, never to a repo around it.
     def enable_hooks(path = nil)
-      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree or a folder session (pass a path)")
+      worktree = Model.hook_root(path || ".", config: config) or return warn("not inside a git worktree or a folder session (pass a path)")
 
       AgentHooks.enable(worktree) # claude, per-worktree
       # current?, not enabled?: an older release's hooks would still read as enabled after a
@@ -779,7 +816,7 @@ module Switchboard
     # The per-worktree opt-out: every new worktree gets the hooks, so this is how one goes
     # without. False (exit 1) when they're still there, since disable swallows a failed write.
     def disable_hooks(path = nil)
-      worktree = Model.hook_root(path || ".") or return warn("not inside a git worktree or a folder session (pass a path)")
+      worktree = Model.hook_root(path || ".", config: config) or return warn("not inside a git worktree or a folder session (pass a path)")
 
       AgentHooks.disable(worktree) # claude, per-worktree
       # disable leaves a file it can't parse or read untouched, and enabled? reads that as off:

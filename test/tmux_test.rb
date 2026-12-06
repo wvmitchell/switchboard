@@ -33,6 +33,26 @@ module Switchboard
       assert_empty Tmux.sb_sessions("")
     end
 
+    # Value: protects=sessions_strict reads only "no server could be there" as [] (a socket
+    # path too long to bind included) and any other connect failure as nil (couldn't ask);
+    # fails_when=the no-server match widens to every connect error, or drops the too-long
+    # case; why_new=the too-long case is new and the match was untested; seam=Open3.capture3
+    def test_sessions_strict_tells_no_server_from_couldnt_ask
+      failed = Open3.capture3("false")[2]
+      { "no server running on /tmp/tmux-1/default\n" => [],
+        "error connecting to /tmp/x (No such file or directory)\n" => [],
+        "error connecting to /tmp/#{'x' * 120} (File name too long)\n" => [],
+        "error connecting to /tmp/x (Permission denied)\n" => nil,
+        "error connecting to /tmp/x (Operation not permitted)\n" => nil }.each do |err, want|
+        stub_method(Open3, :capture3, ->(*, **) { ["", err, failed] }) do
+          want.nil? ? assert_nil(Tmux.sessions_strict, err) : assert_equal(want, Tmux.sessions_strict, err)
+        end
+      end
+      stub_method(Open3, :capture3, ->(*, **) { raise Errno::ENOENT, "tmux" }) do
+        assert_nil Tmux.sessions_strict, "no tmux on this PATH proves nothing about the server"
+      end
+    end
+
     # --- count_sidebar_panes: the pure pane-title tally (drives doctor's orphan
     # check). Counts only panes titled exactly SIDEBAR_TITLE across `list-panes -a`.
 

@@ -356,7 +356,7 @@ module Switchboard
     def test_cloning_under_an_option_like_name_clones_nothing
       entry, err = Registrar.clone(config, "file:///nowhere.git", name: "--folder")
       assert_nil entry
-      assert_match(/can't start with -/, err)
+      assert_match(/invalid name/, err)
       refute File.exist?(File.join(config.projects_root, "--folder"))
     end
   end

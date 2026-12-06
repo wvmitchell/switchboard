@@ -410,7 +410,7 @@ module Switchboard
       # re-read too (their rebuild's refresh_config picks it up), instead of the
       # project only appearing there after a sidebar respawn.
       def after_project_change(err)
-        flash(err) if err
+        flash(err.respond_to?(:fix) && err.fix ? "#{err}: #{err.fix}" : err) if err
         reload_config
         reload
         Tmux.broadcast_warm(except: ENV["TMUX_PANE"])

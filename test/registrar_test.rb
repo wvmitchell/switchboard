@@ -45,12 +45,22 @@ module Switchboard
       assert_match(/not a git repo/, err)
     end
 
-    def test_register_rejects_a_taken_name
+    # Value: protects=a retried add converges instead of failing; fails_when=the exact-repeat
+    # check is dropped (name taken again) or loosened to another path; why_new=repeats were
+    # refusals before; seam=none; no_claim=none beyond protects
+    def test_registering_the_same_repo_again_is_a_repeat_not_a_refusal
       repo = temp_git_repo("dup", origin: true)
       Registrar.register(Config.new, repo)
-      entry, err = Registrar.register(Config.new, repo) # fresh Config re-reads the now-populated file
-      assert_nil entry
+      entry, err, already = Registrar.register(Config.new, repo) # fresh Config re-reads the now-populated file
+      assert_nil err
+      assert_equal [:already, "dup"], [already, entry["name"]]
+      _, err = Registrar.register(Config.new, repo, base: "origin/other")
+      assert_equal "exists", err.token, "a different base ref isn't a silent update"
+      other = temp_git_repo("elsewhere")
+      _, err = Registrar.register(Config.new, other, name: "dup")
+      assert_equal "exists", err.token
       assert_match(/name taken/, err)
+      assert_equal 1, Config.new.projects.size
     end
 
     # --- unregister: the inverse of register ---------------------------------
@@ -109,11 +119,62 @@ module Switchboard
       end
     end
 
-    def test_create_rejects_a_taken_name
+    # Value: protects=a full disk or read-only config is a refusal naming what's left, and
+    # a remove that loses a race says so; fails_when=the write raises out, or a nil removal
+    # reads as success; why_new=outside-voice review finding; seam=Config.add_project/remove_project
+    def test_registry_write_failures_and_racing_removes_are_refusals
+      stub_method(Config, :add_project, ->(*, **) { raise Errno::EROFS, "config" }) do
+        _, err = Registrar.register(Config.new, temp_git_repo("ro"))
+        assert_equal ["create-failed", "none"], [err.token, err.changed]
+      end
+      Registrar.register(Config.new, temp_git_repo("gone"))
+      stub_method(Config, :remove_project, ->(_) {}) do
+        _, err = Registrar.unregister(Config.new, "gone")
+        assert_equal "not-found", err.token, "the lock found it already removed"
+      end
+    end
+
+    # Value: protects=a clone never prompts git's way, never buffers unbounded stderr, and
+    # never keeps a cut line (a split URL escapes redaction); fails_when=the env is dropped,
+    # the cap or drain goes, or a partial line is kept; why_new=review finding; seam=PATH
+    def test_git_clone_is_promptless_and_keeps_only_whole_lines
+      bin = path("fake-bin").tap { |d| FileUtils.mkdir_p(d) }
+      log = path("git-env")
+      File.write(File.join(bin, "git"), <<~SH)
+        #!/bin/sh
+        env > '#{log}'
+        echo 'fatal: nope' >&2
+        head -c 200000 /dev/zero | tr '\\0' x >&2
+        exit 128
+      SH
+      File.chmod(0o755, File.join(bin, "git"))
+      ENV["PATH"] = "#{bin}#{File::PATH_SEPARATOR}#{ENV['PATH']}"
+      assert_equal [false, "fatal: nope"], Git.clone("https://h/r.git", path("d"))
+      assert_match(/^GIT_TERMINAL_PROMPT=0$/, File.read(log))
+      File.write(File.join(bin, "git"), "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' x >&2\nexit 128\n")
+      assert_equal [false, nil], Git.clone("https://h/r.git", path("d")), "a line cut at the cap is dropped"
+    end
+
+    def test_a_config_that_cant_be_written_refuses_remove
+      Registrar.register(Config.new, temp_git_repo("stuck"))
+      stub_method(Config, :remove_project, ->(_) { raise Errno::EROFS, "config" }) do
+        _, err = Registrar.unregister(Config.new, "stuck")
+        assert_equal "remove-failed", err.token
+      end
+      stub_method(Config, :with_lock, ->(&) { raise Errno::ENOSPC, "lock" }) do
+        _, err = Registrar.register(Config.new, temp_git_repo("full"))
+        assert_equal "create-failed", err.token, "a lock that can't be opened refuses too"
+        _, err = stub_method(CodeReload, :folder_blind_panes, -> { [] }) { Registrar.create_folder(Config.new, "dev") }
+        assert_equal "create-failed", err.token, "and for a folder project"
+      end
+    end
+
+    def test_creating_the_same_repo_again_is_a_repeat
       Registrar.create(Config.new, "dup")
-      entry, err = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file
-      assert_nil entry
-      assert_match(/name taken/, err)
+      entry, err, already = Registrar.create(Config.new, "dup") # fresh Config re-reads the populated file
+      assert_nil err
+      assert_equal [:already, "dup"], [already, entry["name"]]
+      assert_equal 1, Config.new.projects.size
     end
 
     def test_create_rejects_an_existing_dir
@@ -141,6 +202,55 @@ module Switchboard
       assert_equal "already exists: #{dest}", err
       assert_equal %w[theirs.txt], Dir.children(dest), "never git-inited"
       refute Config.new.project("contested")
+    end
+
+    # Value: protects=a clone that succeeds registers the new checkout under projects_root;
+    # fails_when=clone misreads Git.clone's [ok, cause] pair or git_only refuses a plain
+    # repo; why_new=only failing clones were tested; seam=none (a real local git clone)
+    def test_clone_registers_the_new_checkout
+      src = temp_git_repo("src/upstream")
+      entry, err, already = Registrar.clone(Config.new, src)
+      assert_nil err
+      assert_nil already
+      dest = File.join(Config.new.projects_root, "upstream")
+      assert_equal ["upstream", File.realpath(dest)], [entry["name"], entry["path"]]
+      assert File.exist?(File.join(dest, "README.md"))
+      assert Config.new.project("upstream")
+    end
+
+    # Value: protects=cloning a repo that carries a folder-project marker never registers a
+    # folder project and says the clone was left; fails_when=clone stops passing git_only, or
+    # drops `changed: cloned to`; why_new=the refusal is new; seam=none
+    def test_cloning_a_marked_repo_refuses_and_says_what_it_left
+      src = temp_git_repo("src/marked")
+      FolderMarkers.write_project(src)
+      git(src, "add", "-A")
+      git(src, "commit", "-q", "-m", "marker")
+      entry, err = Registrar.clone(Config.new, src)
+      dest = File.join(Config.new.projects_root, "marked")
+      assert_nil entry
+      assert_equal ["marked-folder", "cloned to #{dest}"], [err.token, err.changed]
+      assert Dir.exist?(dest), "the clone is left for a human, as changed says"
+      assert_empty Config.new.projects
+    end
+
+    # Value: protects=a create whose register refuses (a racing create took the name while
+    # git init ran outside the lock) removes only the folder it made; fails_when=the cleanup
+    # goes or changed stops saying what's left; why_new=init moved outside the lock;
+    # seam=Git.init (the racing write happens during it)
+    def test_create_that_loses_the_name_while_initing_removes_its_folder
+      other = temp_git_repo("racer")
+      init = Git.method(:init)
+      racing = lambda do |dest|
+        init.call(dest).tap { Config.add_project("raced", other, nil) }
+      end
+      entry = err = nil
+      stub_method(Git, :init, racing) { entry, err = Registrar.create(Config.new, "raced") }
+      assert_nil entry
+      assert_equal ["exists", "none"], [err.token, err.changed]
+      refute Dir.exist?(File.join(Config.new.projects_root, "raced")), "its own folder is gone"
+      assert_equal other, Config.new.project("raced")["path"], "the winner's entry is untouched"
+      assert Dir.exist?(other)
     end
 
     def test_create_registers_nothing_when_init_fails

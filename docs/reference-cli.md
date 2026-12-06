@@ -147,8 +147,10 @@ the home tree.
 ### `switchboard add <name> <path> [base-ref]`
 Register an existing local git repo. `name` is the display/session name; `path`
 is the repo working dir; `base-ref` (optional) overrides the global `base` for
-that project. The repo on disk is untouched. Errors if the path isn't a git repo
-or the name is taken.
+that project. The repo on disk is untouched. Refuses if the path isn't a git repo
+or the name is taken. Adding the same repo under the same name again is not an error: it
+prints `ok, <name> is already registered` and exits 0 (a different `base-ref` is refused,
+since it would silently change the project).
 
 A folder holding a `.switchboard-project` marker (a folder project that `remove` left on
 disk) is re-added as a folder project, and then the name is optional: `switchboard add
@@ -160,6 +162,10 @@ ignores case) or the same `sb/<name>/` session prefix (`app.dev` and `app-dev`),
 whose folder under `worktree_root` is an unregistered folder project, printing the `add`
 that re-adds it.
 
+Every refusal is one stderr line in the same shape as `delete`'s,
+`[token] <what>; changed: <none or what>; fix: <what to do> (reference-cli.md#register-<token>)`,
+and the exit code says which kind it is: see [Refusals of add, clone and create](#refusals-of-add-clone-and-create).
+
 ### `switchboard remove <name>` (alias: `rm`)
 Unregister a project from the config. The repo and its worktrees on disk stay;
 re-add it any time. Unlike the sidebar's `d`, it does not tear down sessions, and `prune`
@@ -167,16 +173,44 @@ leaves them alone once the project is unregistered (unless another project's nam
 the same `sb/<name>/` prefix). To close them, re-add the project and press `d` on its
 header; `quit` closes them too, along with every other project's sessions.
 
+A refusal is one stderr line, `[token] <what>; changed: none; fix: <what to do>
+(reference-cli.md#remove-<token>)`:
+
+| Token | Exit |
+|---|---|
+| [`[not-found]`](#remove-not-found) | 1 |
+| [`[usage]`](#remove-usage) | 64 |
+| [`[remove-failed]`](#remove-remove-failed) | 70 |
+
+#### remove: not-found
+`[not-found]`, exit 1. No project by that name. Fix: check `switchboard projects`; to delete a workspace rather than a project, `switchboard delete <name>`.
+
+#### remove: usage
+`[usage]`, exit 64. No name, a blank one, or an argument it doesn't take (an option such as `--dry-run` is never ignored). Nothing changed. Fix: `switchboard remove <name>`.
+
+#### remove: remove-failed
+`[remove-failed]`, exit 70. The config couldn't be written (a full disk or a read-only config, say), so the project is still registered. Fix: fix what the message names, then retry.
+
 ### `switchboard clone <git-url> [name]`
 Clone a repo under `projects_root`, then register it. `name` defaults to the
-URL's basename (`git@host:org/repo.git` → `repo`). Errors if the name is taken or
-the destination exists.
+URL's basename (`git@host:org/repo.git` → `repo`), and must be letters, digits, `.`, `_`
+and `-` (not starting with `.` or `-`), so the clone always lands directly in
+`projects_root`. Refuses if the name is taken or the destination exists. If the clone
+fails, the folder it started is removed, and the refusal quotes git's reason with any
+password and every query value in a URL masked as `***`. A repository that commits a
+`.switchboard-project` marker is refused rather than registered as a folder project; the
+clone stays on disk, and the refusal says so.
 
 ### `switchboard create [--folder] <name>`
 Create a brand-new empty repo under `projects_root`, then register it. It starts with an
-empty initial commit, so `n` works in it right away. Errors if the name is taken, the
+empty initial commit, so `n` works in it right away. Refuses if the name is taken, the
 destination exists, or the name has anything but letters, digits, `.`, `_` and `-` (or
 starts with `.`).
+
+Running the same `create` again (the same name, already registered there) is not an
+error: it prints `ok, <name> is already registered` and exits 0, so a script can make
+sure a project exists before using it. `switchboard new` is different: every run starts
+another workspace.
 
 With `--folder` (before or after the name) it makes a folder project instead: a folder
 `<worktree_root>/<name>` holding a `.switchboard-project` marker, registered with
@@ -185,8 +219,72 @@ first one asks Claude's trust question for the whole project
 ([Trust the folder once](howto-folder-projects.md#trust-the-folder-once-in-claude)). It
 refuses while any running sidebar is on a release from before folder projects (run
 `switchboard reload-sidebars`), and refuses a folder that already exists, pointing at
-`add` when that folder is a folder project. See
-[Run agents with no repo](howto-folder-projects.md).
+`add` when that folder is a folder project. The same `create --folder` again succeeds
+while the project and its marker are still there; if the marker is gone it refuses
+`[project-unmarked]`. See [Run agents with no repo](howto-folder-projects.md).
+
+#### Refusals of add, clone and create
+
+Each is one stderr line, `[token] <what>; changed: <none or what>; fix: <what to do>
+(reference-cli.md#register-<token>)`, with control characters escaped as in `delete`.
+The exit codes follow `delete`'s classes: 1 is a name or path you can change, 4 is a
+rule or a state that something else (or a human) must settle first, 70 is a failure, and
+64 is usage. A token never changes meaning; new ones are only added.
+
+| Token | Exit |
+|---|---|
+| [`[exists]`](#register-exists) | 1 |
+| [`[name-collision]`](#register-name-collision) | 1 |
+| [`[invalid-name]`](#register-invalid-name) | 1 |
+| [`[not-a-repo]`](#register-not-a-repo) | 1 |
+| [`[marked-folder]`](#register-marked-folder) | 4 |
+| [`[inside-folder-project]`](#register-inside-folder-project) | 4 |
+| [`[holds-project]`](#register-holds-project) | 4 |
+| [`[old-sidebars]`](#register-old-sidebars) | 4 |
+| [`[tmux-unknown]`](#register-tmux-unknown) | 4 |
+| [`[project-unmarked]`](#register-project-unmarked) | 4 |
+| [`[create-failed]`](#register-create-failed) | 70 |
+| [`[clone-failed]`](#register-clone-failed) | 70 |
+| [`[usage]`](#register-usage) | 64 |
+
+##### register: exists
+`[exists]`, exit 1. The name is already a project (another path, another kind, or another base ref), or the folder it would make already exists. Fix: pick another name, or register the existing folder with `switchboard add`.
+
+##### register: name-collision
+`[name-collision]`, exit 1. The name differs from a registered project's but would share its folder (names that differ only in case, on a disk that ignores case) or its `sb/<name>/` session prefix. Fix: pick another name.
+
+##### register: invalid-name
+`[invalid-name]`, exit 1. The name has something other than letters, digits, `.`, `_` and `-`, starts with `.` or `-`, or can't be derived from the URL. Fix: pick another name.
+
+##### register: not-a-repo
+`[not-a-repo]`, exit 1. `add` was given a path that isn't in a git repo. Fix: pass the path of a git checkout.
+
+##### register: marked-folder
+`[marked-folder]`, exit 4. A folder project that isn't registered is in the way: the folder this name would use, a folder around the path, or (for `clone`) the cloned repo itself. Fix: the `switchboard add` the message names re-adds it; for a clone, ask a human.
+
+##### register: inside-folder-project
+`[inside-folder-project]`, exit 4. The path is inside a registered folder project, whose subfolders are its sessions. Fix: make sessions with `n` or `switchboard new <project>`, or pick a folder outside it.
+
+##### register: holds-project
+`[holds-project]`, exit 4. The folder project would hold a registered project. Fix: pick a folder that holds no project.
+
+##### register: old-sidebars
+`[old-sidebars]`, exit 4. A running sidebar is on a release from before folder projects and would misread one. Fix: `switchboard reload-sidebars`, then retry.
+
+##### register: tmux-unknown
+`[tmux-unknown]`, exit 4. tmux couldn't be asked which sidebars run (it didn't answer, or isn't on this PATH), so a folder project isn't made. Nothing changed. Fix: check tmux is installed and on PATH, and `tmux ls` answers, then retry.
+
+##### register: project-unmarked
+`[project-unmarked]`, exit 4. The folder project is registered, but its folder has lost its `.switchboard-project` marker. Fix: run `switchboard doctor` and follow its fix for that project.
+
+##### register: create-failed
+`[create-failed]`, exit 70. Making the folder, its marker, or the repo failed, or the config couldn't be locked or written (a full disk or a read-only config, say); the message says why, and `changed:` names anything left behind. Fix: fix what the message names, then retry.
+
+##### register: clone-failed
+`[clone-failed]`, exit 70. git couldn't clone; the message quotes git's reason with credentials masked, and `changed:` says whether a partial clone was left. Fix: fix what git said (the URL, access, the network), then retry.
+
+##### register: usage
+`[usage]`, exit 64. A name or path is missing, or there's an argument the command doesn't take (an option it doesn't know is never read as a name). Nothing changed. Fix: the usage the line shows.
 
 ### `switchboard new <project|.> ["task" | -]`
 Dispatch a new workspace the way the sidebar's `n` does: reserve a placeholder name,
@@ -414,7 +512,7 @@ workspace it dispatched, so it refuses anything that could lose work.
   [`[has-files]`](#delete-has-files). Without `--force` only switchboard's own files are
   removed, one by one, so a file written after the check keeps the folder, with its marker
   and hooks file put back. A session whose
-  marker can't be read is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
+  marker can't be read, or is gone, is [`[not-yours]`](#delete-not-yours), and one holding a git checkout
   linked to a folder outside it is [`[linked-worktree]`](#delete-linked-worktree), forced
   or not. There are no branches to remove.
 
@@ -498,7 +596,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[not-found]`, exit 1. No workspace by that name. Fix: check `switchboard path <project>/<name>`.
 
 #### delete: ambiguous
-`[ambiguous]`, exit 2. The name is in several projects; the candidates follow. Fix: name it as `<project>/<name>`.
+`[ambiguous]`, exit 2. The name is in several projects; the candidates follow, including a folder session that has lost its marker, one an interrupted delete left (matched by the name its receipt recorded too), or one whose delete receipt can't be read. So a lost marker in one project never makes a same-named workspace in another the only match. Fix: name it as `<project>/<name>`; if the name was already qualified, more than one folder in that project goes by it, so ask a human.
 
 #### delete: names-unreadable
 `[names-unreadable]`, exit 3. The names store can't be read. Fix: fix that folder's permissions, then retry.
@@ -510,7 +608,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[inside]`, exit 4. You're inside it: your current directory, your tmux pane's session, or a parent process that's one of its panes. Fix: run it from another workspace or a shell outside this one, or press `d` in the sidebar.
 
 #### delete: not-yours
-`[not-yours]`, exit 4. The `--creation` record is missing, built a different folder or project, isn't for this tree (a tree re-created at the same path), or predates `delete --creation`; or a folder session's marker can't be read. Fix: never fall back to deleting by name; ask a human.
+`[not-yours]`, exit 4. The `--creation` record is missing, built a different folder or project, isn't for this tree (a tree re-created at the same path), or predates `delete --creation`; or a folder session's marker can't be read, or is gone. Fix: never fall back to deleting by name; ask a human.
 
 #### delete: building
 `[building]`, exit 4. Its build is still in flight. Fix: retry at the next check; still building after 10 minutes, ask a human.
@@ -522,7 +620,7 @@ relying on `--creation`: an older sidebar can still collect a `new` record you'v
 `[deleting]`, exit 4. Another delete of it is running (its receipt's owner is alive). A dead owner's delete is taken over automatically. Fix: retry at the next check.
 
 #### delete: listing-failed
-`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, say), run `switchboard doctor` instead.
+`[listing-failed]`, exit 4. A project's worktree list couldn't be read, so the name can't be resolved safely. Fix: run `git worktree list` in that project to see why, then retry. For a folder project (its `.switchboard-project` marker is missing, or its subfolders couldn't be read while checking none is a same-named session that lost its marker), run `switchboard doctor` instead.
 
 #### delete: linked-worktree
 `[linked-worktree]`, exit 4. A folder session holds a git checkout linked to a folder outside it, such as a worktree of some repo elsewhere, or a repo (a bare one too) with a worktree elsewhere (named, with the `git worktree remove` to run). A submodule is part of the repo it sits in, not a link. Removing it would break the other side, so even `--force` refuses. It also refuses when part of the folder can't be read, since a checkout there would go unseen; a large folder is still checked to the end. Fix: remove or move the linked worktree first, or ask a human.

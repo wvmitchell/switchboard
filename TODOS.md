@@ -814,44 +814,63 @@ safe today; each is narrow).
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
 
-## Folder projects (v0.90.0) follow-ups
+## Folder projects follow-ups
 
-The plan's PR 1c, plus what the v0.90.0 ship reviews found and left for it. Each fails safe
-today (a refusal, or a misleading message), never by removing files.
+What's left after PR 1c (which shipped the refusal tokens and exit codes, the delete
+guard for a lost session marker, and the small fixes). Each fails safe today, never by
+removing files. Pick these up only if real use of a standing agent shows the need: there's
+no evidence yet that markers get lost (a `git clean` can't reach a folder project unless
+it sits in a repo). The reviewed designs are in the gitignored
+`thoughts/folder-projects-pr1c-plan.md`, sections 2-4 and 7, marked DEFERRED.
 
-- **Four small ones first** (the v0.90.0 ship's last review): doctor's `rm -rf` hint must
-  skip any receipt with `kind: folder` (`Leftovers.files_left`, as `resume` does); a bare
-  repository at a session's own root isn't checked for outside worktrees (`WorkspaceList.scan`
-  skips the root); `CodeReload.folder_blind_panes` should use `Tmux.sessions_strict`, so an
-  unreachable tmux refuses instead of passing; `Registrar.create_folder` should run
-  `folder_overlap` on its destination. **Priority:** P1.
-- **Exit codes and `[tokens]` for `create`/`add`/`clone` refusals.** *Why:* an agent can't
-  tell a name clash from a bad path without parsing text. Deferred from plan:
-  `thoughts/folder-projects-pr1-plan.md` (A30). **Priority:** P1.
-- **`switchboard repair-marker`, and doctor pointing at it.** *Why:* doctor prints a
-  `printf` to restore a lost project marker; a session marker has no repair at all, and a
-  repair needs a generation check (inode or birth time in the record) so it can't mark a
-  replaced folder. Deferred from plan: `thoughts/folder-projects-pr1-plan.md` (A33, A49).
-  **Priority:** P1.
+- **Lost-marker repair (1c-b).** *Why:* doctor prints a `printf` to restore a lost project
+  marker, and a lost session marker has no repair (delete refuses it as `[not-yours]`).
+  *Start in:* the plan's design: a `FolderIdentity` store outside the folder (inode, device,
+  birth time; backfilled while markers are intact), `switchboard repair-marker`, a
+  `[project-unmarked]` delete token, and `--adopt` only through a human. **Priority:** P2.
 - **A lost project marker has wide effects.** *Why:* every `switchboard delete` then refuses
-  `[listing-failed]` (fails safe, but for all projects), and `enable-hooks`/`disable-hooks` in
-  that folder fall through to the repo around it. *Start in:* `Deletion.listings` could leave
-  just that project out, as `Reconcile` does; `Model.hook_root` should consult registered
-  `kind: folder` paths before git. **Priority:** P1.
-- **A forced delete trusts the folder it checked.** *Why:* a session folder replaced while its
-  session closes would be removed as the old one; the record has no inode or birth time to
-  tell them apart (the repair-marker generation check needs the same). *Start in:*
-  `Deletion.remove_session_folder`. **Priority:** P2.
-- **Kill-path checks.** *Why:* the sidebar's project `d` kills sessions by name prefix without
-  checking each session's path is the project's (new names can't collide, an old config can).
-  *Start in:* `Tmux.kill_project_sessions`. **Priority:** P2.
-- **Smaller ones.** `Registrar.create` checks a clash outside `Config.with_lock` (register
-  re-checks, so a lost race only leaves an orphan repo folder); a scan stopped by an I/O
-  error says "over 20000 entries"; `reserve` doesn't skip a placeholder a renamed session
-  already holds in the names store; an unforced removal still has a sub-millisecond window
-  between reading and unlinking the hooks file; a forced removal that leaves files drops its
-  receipt without forgetting the name; the Stop hook's folder lookup has no rescue of its own; `Config.remove_project` doesn't take
-  `Config.with_lock`; a sidebar reap and a CLI delete of one session at once can overwrite each
-  other's receipt; a cloned repo with a committed `.switchboard-project` registers as a folder
-  project; a folder delete walks a big session twice.
+  `[listing-failed]` for all projects (fails safe). *Start in:* `Deletion.listings` leaving
+  just that project out needs the hidden-project ambiguity guard in the plan's section 3.
   **Priority:** P2.
+- **Teardown and forced-delete checks (1c-c).** *Why:* the sidebar's project `d` kills
+  sessions by name prefix without checking each session's path (new names can't collide, an
+  old config can); a forced delete trusts the folder it checked, so one replaced while its
+  session closes would go as the old one. *Start in:* the plan's sections 4 and 7 (an ops-layer
+  `Teardown` resolving ownership by membership, then deepest root; a `--folder-id` the
+  reap compares). Even with that check, a rename in the instant before `rm_rf` could swap
+  the folder; moving it into a private staging folder first, verifying it there, then
+  removing it would close that window. **Priority:** P2.
+- **`--json` output for add/clone/create/remove.** *Why:* agents can parse the tokens now,
+  but a structured result (entry, token, changed, fix) would spare them the line format.
+  **Priority:** P3.
+- **A keyed `switchboard new`.** *Why:* `create` is safe to re-run, but every `new` starts
+  another workspace, so a retried setup script makes two. A caller-supplied key would let a
+  retry find the first. **Priority:** P3.
+- **Review residuals from 1c.** Each needs an unlikely race or setup, and each fails
+  safe or was already true before 1c. *Delete:*
+  - An interrupted delete whose folder is already gone isn't counted as a candidate.
+  - A marker restored between delete's two scans hides that session from both.
+  - A registered project whose folder can't be traversed drops out of the ambiguity check.
+  - A second reaper racing a partial one can drop its recovery receipt.
+  - A bare repo whose folder also holds a project marker is listed as a folder project.
+    This one belongs with 1c-c.
+
+  *Registering:*
+  - Rollback of `create` or `clone` removes a folder another process registered in the
+    meantime (an `add` of a case-variant name).
+  - The `create` repeat check doesn't ask git: a `.git` file reads as `[exists]`, and an
+    empty `.git` directory reads as a repeat.
+  - The folder-overlap check misses a folder project whose config entry has no `kind`.
+  - A failed `git init` cleanup is reported as `changed: none`.
+
+  *Clone and tmux:*
+  - A post-checkout hook's background child keeps the clone's stderr open.
+  - ssh prompts can still reach the sidebar's terminal, and a stalled clone can't be
+    cancelled.
+  - A tmux socket path that is too long counts as no server.
+  - A sidebar left on its remove confirm can unregister a same-named replacement project.
+
+  **Priority:** P3.
+- **Smaller ones.** `reserve` doesn't skip a placeholder a renamed session already holds in
+  the names store; an unforced removal still has a sub-millisecond window between reading
+  and unlinking the hooks file; a folder delete walks a big session twice. **Priority:** P3.

@@ -117,10 +117,29 @@ module Switchboard
       ref.empty? ? nil : ref.sub(%r{\Arefs/remotes/}, "")
     end
 
-    # Clone a repo to dest (quiet; output swallowed so it never corrupts the
-    # sidebar TUI). `--` guards against a URL that looks like a flag.
+    # Clone a repo to dest (quiet; output captured so it never corrupts the sidebar TUI).
+    # `--` guards against a URL that looks like a flag. Returns [ok, git's first stderr
+    # line]: the line says why (auth, network, a bad URL); the caller redacts it.
+    # Git's own HTTPS credential prompt is off (a credential helper still answers); ssh can
+    # still ask on the terminal. stderr is read only up to CLONE_ERR_BYTES, and only whole
+    # lines are kept, so a cut never splits a URL before its credentials are redacted.
+    CLONE_ERR_BYTES = 4096
+
     def clone(url, dest)
-      system("git", "clone", "--quiet", "--", url.to_s, dest.to_s, out: File::NULL, err: File::NULL)
+      reader, writer = IO.pipe
+      pid = Process.spawn({ "GIT_TERMINAL_PROMPT" => "0", "GCM_INTERACTIVE" => "never" },
+                          "git", "clone", "--quiet", "--", url.to_s, dest.to_s, in: File::NULL, out: File::NULL, err: writer)
+      writer.close
+      head = reader.read(CLONE_ERR_BYTES).to_s
+      nil while reader.read(65_536)
+      ok = Process.wait2(pid).last.success?
+      pid = nil
+      [ok, head.lines.select { |l| l.end_with?("\n") }.map(&:strip).reject(&:empty?).first]
+    rescue SystemCallError, IOError => e
+      [false, e.message]
+    ensure
+      [reader, writer].each { |io| io&.close unless io&.closed? }
+      Process.wait(pid) if pid rescue nil # rubocop:disable Style/RescueModifier
     end
 
     # Create a fresh repo at dest with an initial (empty) commit, so it's

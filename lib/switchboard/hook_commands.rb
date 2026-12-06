@@ -117,9 +117,17 @@ module Switchboard
     def rename_nudge_stop(payload, cwd)
       leaf = stop_block_leaf(payload, cwd)
       report_stop_state(leaf ? "thinking" : "done")
-      return puts(RenameNudge.stop_json(leaf, folder: Model.resolve(Config.new, cwd).first == :session)) if leaf
+      return puts(RenameNudge.stop_json(leaf, folder: folder_session?(cwd))) if leaf
 
       stamp_first_turn(cwd)
+    end
+
+    # Only the nudge's wording depends on it, so a fault reads as a git workspace and the
+    # block's JSON still prints.
+    def folder_session?(cwd)
+      Model.resolve(Config.new, cwd).first == :session
+    rescue StandardError
+      false
     end
 
     # A dispatched task's first turn just ended (a real Stop, not the rename block —
