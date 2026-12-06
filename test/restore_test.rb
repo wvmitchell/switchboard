@@ -173,6 +173,22 @@ module Switchboard
       end
     end
 
+    # Value: protects=the dry run answers "what would my next q bring back" while everything is open, instead of saying session-exists for every workspace; fails_when=the preview applies restore's own rules to running sessions; why_new=reported live after the 0.92.0 upgrade; seam=fake tmux; no_claim=none
+    def test_dry_run_with_nothing_pending_previews_the_next_quit
+      record("ws1", "monitoring" => true)
+      record("ws2", "transcript" => path("gone"))
+      tmux do
+        %w[ws1 ws2 ws3].each { |l| session!(l) }
+        _, results, out = run_restore(dry_run: true)
+        assert_empty @created
+        assert_match(/next start would bring back/, out)
+        assert_match(%r{proj/ws1  resume claude \(told to pick its loop back up\)}, out)
+        assert_match(%r{proj/ws2  skip: transcript-gone}, out)
+        assert_match(%r{proj/ws3  skip: no-record}, out)
+        assert_equal %i[no_record resumes transcript_gone], results.map(&:code).sort
+      end
+    end
+
     # Value: protects=q during a restore stops it before the next session, and a new server mid-run too (S38, ENG-3); fails_when=the run doesn't re-check before each create; why_new=new; seam=fake tmux; no_claim=real timing
     def test_a_quit_mid_run_stops_the_restore
       record("ws1")

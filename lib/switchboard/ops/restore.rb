@@ -124,8 +124,8 @@ module Switchboard
         return [BUSY, []] unless lock.flock(File::LOCK_EX | File::LOCK_NB)
 
         _file, data = previous(gen)
-        data ||= read_live(live_file(gen)) if dry_run
-        return [0, []].tap { out.puts "nothing to restore" if dry_run } unless data
+        return [0, preview(config, out)] if dry_run && data.nil?
+        return [0, []] unless data
 
         results = restore(config, data, gen, dry_run: dry_run, out: out, sleeper: sleeper)
         finish(gen, results) unless dry_run
@@ -204,8 +204,10 @@ module Switchboard
       true # unsure: don't restore into a delete
     end
 
+    def result_label(result) = result.wt ? "#{result.wt.project}/#{result.wt.display_name}" : "(a removed workspace)"
+
     def say(out, result, dry_run)
-      label = result.wt ? "#{result.wt.project}/#{result.wt.display_name}" : "(a removed workspace)"
+      label = result_label(result)
       line = case result.code
              when :resumes then "resume #{result.agent}"
              when :resumed then "resumed #{result.agent}"
@@ -286,19 +288,35 @@ module Switchboard
     # What the next start will bring back of the workspaces running now: each with a
     # recorded conversation whose agent is running, unless something would stop it.
     def projection(config, running)
-      will = 0
-      wont = []
-      running.each do |wt|
-        rec = ResumeRecord.read(wt.path)
-        code = if rec.nil? then :no_record
-               elsif !config.resume_on_restart_for(wt.project) then :opted_out
-               elsif rec["failed"] then :resume_failed
-               elsif !File.file?(rec["transcript"]) then :transcript_gone
-               elsif Resume.command(rec, config.session_command_for(wt.project)).first.nil? then :command_not_plain
-               end
-        code ? wont << [wt, code] : will += 1
+      codes = running.map { |wt| [wt, quit_code(config, wt)] }
+      [codes.count { |_, code| code.nil? }, codes.reject { |_, code| code.nil? }]
+    end
+
+    # Why a running workspace wouldn't come back after a quit, or nil when it would.
+    def quit_code(config, wt)
+      rec = ResumeRecord.read(wt.path)
+      if rec.nil? then :no_record
+      elsif !config.resume_on_restart_for(wt.project) then :opted_out
+      elsif rec["failed"] then :resume_failed
+      elsif !File.file?(rec["transcript"]) then :transcript_gone
+      elsif Resume.command(rec, config.session_command_for(wt.project)).first.nil? then :command_not_plain
       end
-      [will, wont]
+    end
+
+    # The dry run with no restart pending: what a quit now would bring back on the next start.
+    def preview(config, out)
+      live = Tmux.sessions || []
+      running = Model.new(config, with_dirty: false).projects.flat_map(&:worktrees).reject(&:primary)
+                     .select { |wt| Tmux.session_for(wt, live) }
+      out.puts "no restart pending; after a quit, the next start would bring back:"
+      running.map do |wt|
+        rec = ResumeRecord.read(wt.path)
+        code = quit_code(config, wt) || :resumes
+        result = Result.new(wt: wt, code: code, agent: rec&.dig("agent"))
+        note = rec&.dig("monitoring") && code == :resumes ? " (told to pick its loop back up)" : ""
+        out.puts "#{result_label(result)}  #{code == :resumes ? "resume #{result.agent}#{note}" : "skip: #{Resume.code(code)}"}"
+        result
+      end
     end
 
     # ---- leftovers ----

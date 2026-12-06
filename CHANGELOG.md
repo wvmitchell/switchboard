@@ -20,6 +20,13 @@ refer to the project's earlier, private repository; the public tracker starts at
   `q` notes this before it closes anything; after a crash or a reboot, the dots' last reports
   and the ◷ hold say the same.
 
+## [0.92.1] — The dry run previews your next quit (2026-12-06)
+
+### Fixed
+- `switchboard resume-all --dry-run` with no restart pending said `skip: session-exists` for
+  every open workspace. It now shows what a `q` would bring back on the next start, and which
+  monitors would be told to pick their loop back up.
+
 ## [0.92.0] — Workspaces come back on their own after a restart (2026-12-06)
 
 ### Added
