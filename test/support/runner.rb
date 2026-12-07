@@ -206,7 +206,7 @@ module Switchboard
             loop_until_done
             handle_signals # one that landed during the last pass
             interrupt_doomed("KILL") if @doomed # members that outlived their leader
-          rescue Exception # rubocop:disable Lint/RescueException
+          rescue Exception # even SystemExit: never leave children running
             interrupt_all("KILL")
             raise
           ensure
