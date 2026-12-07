@@ -773,6 +773,27 @@ safe today; each is narrow).
   grant. *Start in:* the Local Network agent-app work (the stub and `LoginItem` shape), then
   `switchboard`'s server start; needs a live test that an ssh-launched submit is credited to
   the bundle. **Priority:** P3.
+- **Make the launcher's `--verify` step blocking.** *Why:* `formula.yml`'s rebuild-and-compare
+  is the only check tying the committed Switchboard.app to `launcher/src/main.c`; every blocking
+  check compares against MANIFEST, which the same build writes. It runs `continue-on-error`
+  until the pinned macos-26 runner shows one byte-identical rebuild. *Start in:* read that
+  step's result on a formula run, then drop `continue-on-error`. **Priority:** P1.
+- **`switchboard` from a terminal while start at login waits on Local Network.** *Why:* the
+  hint prints and the attach clears it at once, and the server it starts keeps the terminal's
+  access. *Start in:* `CLI#lan_wait_hint`: wait on BootStatus until the check settles (up to
+  `Boot::LAN_BUDGET`), then attach to the server boot starts. **Priority:** P2.
+- **A first start at login with no network never raises the prompt.** *Why:* the probe sends
+  nothing offline and the launcher exits, and a prompt is raised only while the app is alive,
+  so the grant waits for the next login or a `login-item on`. *Start in:* boot recording
+  `unchecked` with no physical address; `doctor --lan` or the status line could say to rerun
+  `login-item on` once online. Needs the post-release offline-boot check first. **Priority:** P2.
+- **Boot's smaller edges from the 0.96.0 ship reviews.** *Why:* each fails safe today. A TERM
+  outside the LAN wait leaves the record `starting` until readiness times out (trap across
+  `start`); `await_ready` can read the record just before boot's failed one lands (re-read once
+  on a non-zero exit); `LanProbe.physical_address` takes the lowest `en` address, not the default
+  route's interface; an older release's rewrite moves a bash or fish item to zsh at the next
+  upgrade without saying so. *Start in:* `Boot.run`, `LoginItem.await_ready`, `LanProbe`,
+  `LoginItem.shell_of`. **Priority:** P3.
 - **A monitors-only policy for unattended restores.** *Why:* start at login brings back every
   running workspace, so an ordinary coding agent that was mid-turn carries on with nobody there.
   *Start in:* a `resume_on_restart: monitors` value read by `resume-all --booted`. **Priority:** P3.
