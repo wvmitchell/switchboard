@@ -158,7 +158,8 @@ tracks these lines; update them when you re-verify one.
   '<prompt>'` reopen a killed conversation and deliver the prompt; `--remote-control` goes
   BEFORE `--resume` (its optional name swallows a following prompt). Claude's SessionEnd
   reason is `other` for a killed pane, tmux server or SIGTERM, and `prompt_input_exit` for
-  `/exit`, Ctrl-D, Ctrl-C twice; Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
+  `/exit`, Ctrl-D, Ctrl-C twice, `resume` for the conversation a `/resume` leaves (then SessionStart
+  source `resume` for the one it opens; checked live on 2.1.337, 2026-12-06); Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
   none on a kill or SIGTERM, and none for `/quit` of a resumed, never-prompted session. Codex's
   SessionStart fires at the first prompt. A session resumed with `--remote-control` is reachable
   from the phone (same bridge id). Verified live on Claude Code 2.1.337 and codex-cli 0.174.0

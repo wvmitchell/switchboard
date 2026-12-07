@@ -40,8 +40,9 @@ module Switchboard
     # live on 2.1.337). Anything unrecognized deletes, so a new reason can only fail toward a
     # fresh start, never a resurrected conversation.
     CLAUDE_KILLED = %w[other].freeze
-    # Every reason Claude is known to send, for doctor's canary.
-    CLAUDE_REASONS = %w[clear logout prompt_input_exit bypass_permissions_disabled other].freeze
+    # Every reason Claude is known to send, for doctor's canary. `resume` ends the conversation
+    # `/resume` switches away from; the one it opens records itself at its SessionStart.
+    CLAUDE_REASONS = %w[clear logout prompt_input_exit bypass_permissions_disabled other resume].freeze
 
     # Codex flags that take a value, so the word after them is never a subcommand.
     CODEX_VALUE_FLAGS = %w[-m --model -p --profile -s --sandbox -a --ask-for-approval -c --config -C --cd
@@ -113,8 +114,10 @@ module Switchboard
       KeyedMarkerStore.write(File.dirname(canary_file), File.basename(canary_file), reason.to_s[0, 60].gsub(/[^\w.-]/, "?"))
     end
 
+    # The last reason Claude sent that switchboard didn't know, until a release learns it.
     def unknown_reason
-      File.read(canary_file).strip
+      reason = File.read(canary_file).strip
+      reason unless CLAUDE_REASONS.include?(reason)
     rescue StandardError
       nil
     end

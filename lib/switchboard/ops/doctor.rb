@@ -364,6 +364,8 @@ module Switchboard
       authed = Pr.authenticated?
       puts row(authed, authed ? "gh authenticated" : "gh not authenticated — PR badges silently stop updating; run `gh auth login`")
       config.projects.each do |project|
+        next if WorkspaceList.folder?(project["path"].to_s, project["kind"]) # no git, no PRs: refresh skips it too
+
         age = Pr.cache_age(project["name"])
         if age.nil?
           puts "  #{Marks.note} PR badges #{project['name']}: never fetched (auto-refreshes on switch/idle)"

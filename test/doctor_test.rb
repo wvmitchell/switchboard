@@ -1309,6 +1309,21 @@ module Switchboard
 
     # Doctor.run with a config that is NOT the one at Config.path, so a row from the wrong one shows.
     # Only the probes are stubbed: gh's presence and auth, the tmux options, the prune report.
+    # Value: protects=a folder project gets no PR-badge note it can never clear (refresh skips it: no git); fails_when=doctor_prs lists every project; why_new=seen live: "never fetched" forever for a folder project; seam=gh and its auth stubbed; no_claim=none
+    def test_pr_badges_skip_folder_projects
+      FileUtils.mkdir_p([path("repo"), path("notes")])
+      File.write(path("notes", FolderMarkers::PROJECT_MARKER), JSON.generate("v" => 1))
+      config = Config.new(path("c.yml"))
+      config.instance_variable_set(:@data, { "projects" => [{ "name" => "repo", "path" => path("repo") },
+                                                            { "name" => "notes", "path" => path("notes"), "kind" => "folder" }] })
+      out = nil
+      stub_method(Doctor, :`, ->(_cmd) { "/usr/bin/gh\n" }) do
+        stub_method(Pr, :authenticated?, -> { true }) { out, = capture_io { Doctor.doctor_prs(config) } }
+      end
+      assert_includes out, "PR badges repo: never fetched"
+      refute_includes out, "PR badges notes"
+    end
+
     def doctor_run_given(given, options: {}, &on_prune)
       stub_method(Doctor, :`, ->(cmd) { cmd.include?("command -v gh") ? "/usr/bin/gh\n" : "" }) do
         stub_method(Pr, :authenticated?, -> { false }) do
