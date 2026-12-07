@@ -17,8 +17,8 @@ module Switchboard
     # Local Network check and the folder pass, injectable for tests.
     def run(origin:, out: $stdout, err: $stderr, sleeper: ->(s) { sleep s }, lan: LanProbe.method(:check),
             folders: method(:touch_folders))
-      launcher_id = ENV.delete(LoginItem::ID_KEY) # read, then kept out of every pane tmux starts
-      ENV.delete(LoginItem::OPT_OUT_KEY)
+      launcher_id = ENV.delete(LoginItem::ID_VAR) # read, then kept out of every pane tmux starts
+      ENV.delete(LoginItem::OPT_OUT_VAR)
       nonce = BootRequest.consume
       status = { "at" => Time.now.to_i, "origin" => origin.to_s, "outcome" => "starting", "nonce" => nonce }.compact
       BootStatus.write(status)

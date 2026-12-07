@@ -113,16 +113,16 @@ module Switchboard
     # (G: env markers); fails_when=it runs for an opted-out item, after ensure_session, or the
     # final write drops `lan`; why_new=new; seam=tmux faked; no_claim=the permission (live)
     def test_a_launcher_item_checks_before_the_server_starts
-      ENV[LoginItem::OPT_OUT_KEY] = "off"
+      ENV[LoginItem::OPT_OUT_VAR] = "off"
       fake_boot { assert_equal 0, boot(lan: ->(**) { flunk "no check without a launcher id" }).first }
       refute BootStatus.read.key?("lan")
-      assert_nil ENV.fetch(LoginItem::OPT_OUT_KEY, nil)
+      assert_nil ENV.fetch(LoginItem::OPT_OUT_VAR, nil)
 
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       code, out, = fake_boot { boot }
       assert_equal 0, code
       assert_equal %i[lan ensure], order
-      assert_nil ENV.fetch(LoginItem::ID_KEY, nil), "panes never inherit it"
+      assert_nil ENV.fetch(LoginItem::ID_VAR, nil), "panes never inherit it"
       rec = BootStatus.read
       assert_equal({ "outcome" => "allowed", "errno" => 0, "waited" => 2, "launcher_id" => "rev1" }, rec["lan"])
       assert_equal [0, "started"], [rec["exit"], rec["outcome"]]
@@ -133,7 +133,7 @@ module Switchboard
     # launchd; fails_when=failed rebuilds the record without `lan`, or says `switchboard boot`;
     # why_new=new; seam=tmux faked; no_claim=none beyond protects
     def test_a_failed_boot_keeps_the_lan_result_and_reruns_through_launchd
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       lan = ->(**) { { "outcome" => "undecided", "errno" => 65, "waited" => 15 } }
       code, out, err = stub_method(Tmux, :ensure_session, ->(*, **) { false }) do
         fake_boot { stub_method(Tmux, :ensure_session, ->(*, **) { false }) { boot(lan: lan) } }
@@ -149,13 +149,13 @@ module Switchboard
     # fails_when=only the home session is checked, or the resample after the wait is dropped;
     # why_new=new; seam=server identity faked; no_claim=a real race with a terminal
     def test_a_server_that_already_existed_is_found
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       fake_boot(server: "1-1") { boot }
       assert BootStatus.read["server_found"]
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       fake_boot(server: nil, servers_after: "2-2") { boot } # a terminal started one during the wait
       assert BootStatus.read["server_found"]
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       fake_boot(server: nil, servers_after: nil) { boot }
       refute BootStatus.read.key?("server_found")
     end
@@ -164,7 +164,7 @@ module Switchboard
     # forever; fails_when=the trap is missing or drops lan; why_new=Ruby's rescue never sees a
     # signal; seam=none (a real SIGTERM to a child); no_claim=launchd's timing
     def test_a_signal_during_the_check_is_recorded
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       pid = fork do
         fake_boot { boot(lan: ->(**) { sleep 30 }) }
       end
@@ -181,12 +181,12 @@ module Switchboard
     # stuck listing outlives boot (spike 9 case E); why_new=new; seam=a sleeping child;
     # no_claim=macOS's folder prompt
     def test_the_folder_pass_needs_a_watched_reload_and_is_bounded
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       calls = 0
       fake_boot { boot(folders: ->(**) { calls += 1 }) }
       assert_equal 0, calls, "no request, no folder pass"
       BootRequest.write
-      ENV[LoginItem::ID_KEY] = "rev1"
+      ENV[LoginItem::ID_VAR] = "rev1"
       fake_boot { boot(folders: ->(**) { calls += 1 }) }
       assert_equal 1, calls
       refute File.exist?(BootRequest.path), "single use"
@@ -260,10 +260,10 @@ module Switchboard
         assert_equal fresh, LoginItem.expected(fields(fresh)), "fresh launcher item"
         out = item(opted_out: true)
         assert_equal out, LoginItem.expected(fields(out)), "opted out stays out"
-        assert_equal "off", fields(LoginItem.expected(fields(out)))["EnvironmentVariables"][LoginItem::OPT_OUT_KEY]
+        assert_equal "off", fields(LoginItem.expected(fields(out)))["EnvironmentVariables"][LoginItem::OPT_OUT_VAR]
         old = item(launcher: nil)
         assert_equal fresh, LoginItem.expected(fields(old)), "pre-feature or fallback migrates"
-        changed = fresh.sub(/(#{LoginItem::ID_KEY}<\/key>\s*<string>)\h+/, '\1oldrev')
+        changed = fresh.sub(/(#{LoginItem::ID_VAR}<\/key>\s*<string>)\h+/, '\1oldrev')
         assert_equal fresh, LoginItem.expected(fields(changed)), "a new launcher revision"
         downgraded = fields(fresh)
         downgraded["ProgramArguments"] = [LAUNCHER, "-l", "-c", downgraded["ProgramArguments"].last]
@@ -285,7 +285,7 @@ module Switchboard
       assert_match(/asks at your next login/, LoginItem.lan_note(old, item, :next_login).first)
       assert_empty LoginItem.lan_note(fields(item), item, :loaded)
       changed = fields(item)
-      changed["EnvironmentVariables"][LoginItem::ID_KEY] = "oldrev"
+      changed["EnvironmentVariables"][LoginItem::ID_VAR] = "oldrev"
       refute_empty LoginItem.lan_note(changed, item, :loaded)
       assert_empty LoginItem.lan_note(old, item(opted_out: true), :loaded)
     end
@@ -300,10 +300,10 @@ module Switchboard
     # changed TMUX_TMPDIR reads current, or a format change reads stale and loops upgrades;
     # why_new=new; seam=launchctl print text; no_claim=launchd's format on every macOS
     def test_loaded_current_is_tri_state
-      data = { "ProgramArguments" => %w[/l /bin/zsh -l -c x], "EnvironmentVariables" => { "TMUX_TMPDIR" => "/t", LoginItem::ID_KEY => "r1" } }
+      data = { "ProgramArguments" => %w[/l /bin/zsh -l -c x], "EnvironmentVariables" => { "TMUX_TMPDIR" => "/t", LoginItem::ID_VAR => "r1" } }
       answer = ->(out) { stub_method(LoginItem, :launchctl, ->(*) { [out, "", Status.new(true)] }) { LoginItem.loaded_current?(data) } }
       assert_equal :current, answer.call(print_out(data["ProgramArguments"], data["EnvironmentVariables"].merge("XPC" => "1")))
-      assert_equal :stale, answer.call(print_out(data["ProgramArguments"], { "TMUX_TMPDIR" => "/other", LoginItem::ID_KEY => "r1" }))
+      assert_equal :stale, answer.call(print_out(data["ProgramArguments"], { "TMUX_TMPDIR" => "/other", LoginItem::ID_VAR => "r1" }))
       assert_equal :stale, answer.call(print_out(%w[/l /bin/bash -l -c x], data["EnvironmentVariables"]))
       assert_equal :unknown, answer.call("some new format")
     end

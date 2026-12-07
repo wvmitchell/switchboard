@@ -275,7 +275,7 @@ module Switchboard
       with_launchctl do
         LoginItem.on(Config.new, launcher: false)
         refute_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX
-        assert_includes File.read(LoginItem.plist_path), "<key>#{LoginItem::OPT_OUT_KEY}</key>"
+        assert_includes File.read(LoginItem.plist_path), "<key>#{LoginItem::OPT_OUT_VAR}</key>"
         assert_match(/opted out with --no-launcher/, CLI.login_item_status_line)
         LoginItem.on(Config.new)
         refute_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX, "a plain on keeps the opt-out"
@@ -294,7 +294,7 @@ module Switchboard
           code, _lines, problems, = LoginItem.on(Config.new)
           assert_equal [0, ["launcher-missing"]], [code, problems.map(&:token)]
           xml = File.read(LoginItem.plist_path)
-          refute_includes xml, LoginItem::OPT_OUT_KEY
+          refute_includes xml, LoginItem::OPT_OUT_VAR
           refute_includes xml, LoginItem::LAUNCHER_SUFFIX
         end
         assert LoginItem.stale?, "the app is back: the next upgrade heals it"
@@ -323,7 +323,7 @@ module Switchboard
       ENV["SWITCHBOARD_BIN"] = BIN
       with_launchctl do
         LoginItem.on(Config.new, launcher: false)
-        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub(%r{\t\t<key>#{LoginItem::OPT_OUT_KEY}</key>\n\t\t<string>off</string>\n}, ""))
+        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub(%r{\t\t<key>#{LoginItem::OPT_OUT_VAR}</key>\n\t\t<string>off</string>\n}, ""))
         assert LoginItem.refreshable?
         out, = capture_io { assert Upgrade.refresh_login_item }
         assert_match(/allow "Switchboard" if macOS asks now/, out)

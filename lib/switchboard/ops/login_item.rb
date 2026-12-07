@@ -21,8 +21,8 @@ module Switchboard
   #
   # The item starts through Switchboard.app, a frozen launcher, so macOS credits the tmux
   # server with that app's Local Network permission (a bare login shell can't hold one). The
-  # plist records which launcher bytes it was written for (ID_KEY) or that the user opted out
-  # (OPT_OUT_KEY); both are cross-version contracts.
+  # plist records which launcher bytes it was written for (ID_VAR) or that the user opted out
+  # (OPT_OUT_VAR); both are cross-version contracts.
   module LoginItem
     LABEL = "com.github.wvmitchell.switchboard"
     SHELLS = %w[zsh bash fish sh].freeze
@@ -33,9 +33,9 @@ module Switchboard
     SHELL_CHECK = 10       # seconds a login shell may take to start before install warns
     LOG_ROTATE = 1_048_576 # bytes: install moves a bigger boot.log to boot.log.1
     ORIGIN_FLAG = "--from-login-item"
-    ID_KEY = "SWITCHBOARD_LAUNCHER_ID"
-    OPT_OUT_KEY = "SWITCHBOARD_LAUNCHER"
-    IDENTITY_KEYS = [ID_KEY, OPT_OUT_KEY].freeze
+    ID_VAR = "SWITCHBOARD_LAUNCHER_ID"
+    OPT_OUT_VAR = "SWITCHBOARD_LAUNCHER"
+    IDENTITY_VARS = [ID_VAR, OPT_OUT_VAR].freeze
     LAUNCHER_SUFFIX = "Switchboard.app/Contents/MacOS/Switchboard"
     SPAWN_FAILED = "[launcher-spawn-failed]"
     READY_DEADLINE = 45 # seconds: the 15s LAN wait, the login shell, boot's settles, the sidebar
@@ -165,11 +165,11 @@ module Switchboard
     # revision) unless opted out or the app is missing, which write today's shape.
     def render(shell:, bin:, env:, log:, opted_out:, launcher: launcher_path)
       rev = launcher && !opted_out ? revision(launcher) : nil
-      ids = opted_out ? { OPT_OUT_KEY => "off" } : (rev ? { ID_KEY => rev } : {})
-      plist(shell: shell, bin: bin, env: env.reject { |k, _| IDENTITY_KEYS.include?(k) }.merge(ids), log: log, launcher: rev && launcher)
+      ids = opted_out ? { OPT_OUT_VAR => "off" } : (rev ? { ID_VAR => rev } : {})
+      plist(shell: shell, bin: bin, env: env.reject { |k, _| IDENTITY_VARS.include?(k) }.merge(ids), log: log, launcher: rev && launcher)
     end
 
-    def opted_out?(data = read) = data&.dig("EnvironmentVariables", OPT_OUT_KEY) == "off"
+    def opted_out?(data = read) = data&.dig("EnvironmentVariables", OPT_OUT_VAR) == "off"
 
     # :launcher, :opted_out, :old (the pre-feature shape, with this install's app present),
     # :missing (today's shape because the app is missing), or nil without an item.
@@ -531,8 +531,8 @@ module Switchboard
       now = after[%r{<string>([^<]*/#{Regexp.escape(LAUNCHER_SUFFIX)})</string>}, 1]
       return [] unless now
 
-      old_id = before&.dig("EnvironmentVariables", ID_KEY)
-      new_id = after[%r{<key>#{ID_KEY}</key>\s*<string>([^<]+)</string>}, 1]
+      old_id = before&.dig("EnvironmentVariables", ID_VAR)
+      new_id = after[%r{<key>#{ID_VAR}</key>\s*<string>([^<]+)</string>}, 1]
       return [] if launcher?(was) && old_id == new_id
 
       ask = { loaded: "allow \"Switchboard\" if macOS asks now (the prompt is on this Mac's own screen)",

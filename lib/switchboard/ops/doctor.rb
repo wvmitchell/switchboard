@@ -228,7 +228,7 @@ module Switchboard
                         "brew reinstall wvmitchell/switchboard/switchboard, then switchboard login-item on")
       when :launcher
         now = File.executable?(launcher.to_s) && LoginItem.revision(launcher)
-        loaded = data.dig("EnvironmentVariables", LoginItem::ID_KEY)
+        loaded = data.dig("EnvironmentVariables", LoginItem::ID_VAR)
         puts row(false, "login item: the launcher changed since it was loaded — #{upgrade} to reload it (macOS may ask again)") if now && now != loaded
       end
     end
@@ -287,7 +287,7 @@ module Switchboard
       return ["Switchboard.app is missing: brew reinstall wvmitchell/switchboard/switchboard"] if shape == :missing
       if shape == :launcher && File.executable?(args.first)
         now = LoginItem.revision(args.first)
-        return ["the launcher changed: run #{upgrade} to reload it (macOS may ask again)"] if now && now != data.dig("EnvironmentVariables", LoginItem::ID_KEY)
+        return ["the launcher changed: run #{upgrade} to reload it (macOS may ask again)"] if now && now != data.dig("EnvironmentVariables", LoginItem::ID_VAR)
       end
 
       ["if switchboard started at login: in System Settings > Privacy & Security > Local Network, switch Switchboard off " \
