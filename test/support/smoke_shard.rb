@@ -91,18 +91,20 @@ module Switchboard
       shard = "SMOKE_REQUIRE_TMUX=1 SMOKE_SHARD=#{value} #{Shellwords.join(['bin/test-smoke', '--seed', seed.to_s, *flags])}"
       ["bin/test-smoke: to rerun this shard: #{shard}"] +
         failing.map do |f|
-          "bin/test-smoke: to rerun a failing file: " \
+          "bin/test-smoke: to rerun a failing file: SMOKE_REQUIRE_TMUX=1 " \
             "#{Shellwords.join(['env', '-u', 'SMOKE_SHARD', 'bin/test-smoke', '--seed', seed.to_s, *flags, f])}"
         end
     end
 
-    # The seed given in argv (--seed N, --seed=N, -s N, -sN), or nil.
-    def seed_from(argv)
-      argv.each_with_index do |a, i|
-        return argv[i + 1] if %w[--seed -s].include?(a)
-        return Regexp.last_match(1) if a =~ /\A(?:--seed=|-s)(\d+)\z/
+    # The seed minitest will use: the LAST one in argv (--seed N, --seed=N, -s N, -sN), else
+    # a numeric SEED from env, else nil.
+    def seed_from(argv, env = {})
+      seeds = argv.each_with_index.filter_map do |a, i|
+        next argv[i + 1] if %w[--seed -s].include?(a)
+
+        Regexp.last_match(1) if a =~ /\A(?:--seed=|-s)(\d+)\z/
       end
-      nil
+      seeds.last || env["SEED"].to_s[/\A\d+\z/]
     end
 
     def without_seed(argv)
@@ -119,7 +121,7 @@ module Switchboard
     # minitest is loaded (smoke_helper loads it).
     def install_repro_reporter(value, seed, flags)
       klass = Class.new(Minitest::AbstractReporter) do
-        define_method(:initialize) { @failing = [] }
+        define_method(:initialize) { super(); @failing = [] }
         define_method(:record) { |r| @failing |= [r.source_location&.first].compact unless r.passed? || r.skipped? }
         define_method(:passed?) { true }
         define_method(:report) do

@@ -34,7 +34,8 @@ unless shard.empty?
     warn "bin/test-smoke: #{e.message}"
     exit(e.is_a?(sharding::UsageError) ? 2 : 1)
   end
-  shard_seed = sharding.seed_from(ARGV) || rand(1..0xFFFF).tap { |s| ARGV.push("--seed", s.to_s) }
+  shard_seed = sharding.seed_from(ARGV) ||
+               (sharding.seed_from([], ENV) || rand(1..0xFFFF)).to_s.tap { |s| ARGV.push("--seed", s) }
 end
 
 tmux = system("command -v tmux >/dev/null 2>&1")
