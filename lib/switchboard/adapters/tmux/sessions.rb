@@ -156,14 +156,14 @@ module Switchboard
     # Returns whether THIS call created the session (false when it already existed or
     # new-session failed) — the dispatch worker fails its build on false.
     # `command` is the first pane's own argv (home's tank), never typed keys.
-    def ensure_session(name, dir, start = nil, command: nil)
+    def ensure_session(name, dir, start = nil, command: nil, size: nil)
       return false if has_session?(name)
 
       # Gate the start command on new-session actually succeeding. If a racing
       # process (a CLI switch and a sidebar in another pane are separate
       # processes) created the session first, new-session fails — and we must
       # NOT type the command into a session we didn't create, or it lands twice.
-      created = system(*new_session_cmd(name, dir, command), out: File::NULL, err: File::NULL)
+      created = system(*new_session_cmd(name, dir, command, size: size), out: File::NULL, err: File::NULL)
       system("tmux", "-u", "rename-window", "-t", name, "work", out: File::NULL, err: File::NULL)
       # Record the first-creation default (on) explicitly, so new windows in this
       # session inherit a sidebar via the after-new-window hook. Gated on `created`
@@ -186,9 +186,9 @@ module Switchboard
     # smoke client) makes `new-session -x 0` fail outright ("width too small"),
     # which would turn a create that used to succeed at the 80x24 default into a
     # no-op; fall back to that default instead.
-    def new_session_cmd(name, dir, command = nil)
+    def new_session_cmd(name, dir, command = nil, size: nil)
       cmd = ["tmux", "-u", "new-session", "-d", "-s", name, "-c", dir]
-      w, h = current_window_size
+      w, h = size || current_window_size
       cmd.push("-x", w.to_s, "-y", h.to_s) if w&.positive? && h&.positive?
       cmd.concat(command) if command
       cmd

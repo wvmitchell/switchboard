@@ -42,9 +42,11 @@ module Switchboard
       assert_includes frag, '#{window_id}'
     end
 
-    def test_hook_slots_lists_all_three_indexed_hooks
-      assert_equal 3, Installer::HOOK_SLOTS.size
-      assert_includes Installer::HOOK_SLOTS, "session-window-changed[99]"
+    # Value: protects=every hook the fragment sets is one uninstall clears and doctor checks live; fails_when=a hook is added to the fragment but not HOOK_SLOTS; why_new=the restore hooks made five; seam=the fragment's text; no_claim=the live server
+    def test_hook_slots_match_the_fragments_hooks
+      frag = File.read(Installer.fragment_path)
+      assert_equal frag.scan(/set-hook -g '([^']+)'/).flatten.sort, Installer::HOOK_SLOTS.sort
+      assert_includes frag, %(run-shell -b \\"'$BIN' note-live\\")
     end
 
     # doctor reads this: which hooks are LIVE in the running server. After a `git

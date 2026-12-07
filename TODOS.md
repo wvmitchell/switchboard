@@ -757,6 +757,18 @@ safe today; each is narrow).
 
 ## Resume after restart follow-ups
 
+- **doctor checks for the macOS power-cut chain.** *Why:* start at login brings everything back
+  only once macOS reaches a login session; after a power cut that needs "start up automatically
+  after a power failure" and automatic login (which needs FileVault off), and nothing tells you
+  which link is missing. *Start in:* doctor reading `pmset -g` (autorestart), `fdesetup status`,
+  and the auto-login setting, explaining each without advising FileVault off. **Priority:** P2.
+- **Tell you when a boot-time restore finishes.** *Why:* on an unattended Mac nobody runs doctor;
+  a notification (or a line a phone sees) saying "restored 9, 1 monitor not looping" makes the
+  outcome visible. *Start in:* `resume-all --booted`'s finish, `osascript` notification;
+  needs notification-permission testing. **Priority:** P3.
+- **A monitors-only policy for unattended restores.** *Why:* start at login brings back every
+  running workspace, so an ordinary coding agent that was mid-turn carries on with nobody there.
+  *Start in:* a `resume_on_restart: monitors` value read by `resume-all --booted`. **Priority:** P3.
 - **A per-row "resuming" glyph while a restored session boots.** *Why:* the status line says
   "resuming N", but not which workspaces are still coming back. *Start in:* the sidebar row
   renderer, reading `resume-all`'s progress. **Priority:** P3.

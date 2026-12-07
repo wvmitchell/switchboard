@@ -18,7 +18,7 @@ module Switchboard
       def socket
         s = ENV["TMUX"].to_s.split(",").first.to_s
         s = File.join(ENV["TMUX_TMPDIR"].to_s.empty? ? "/tmp" : ENV["TMUX_TMPDIR"], "tmux-#{Process.uid}", "default") if s.empty?
-        Paths.real_or_self(s)
+        Paths.real_prefix(s)
       end
 
       def prefix(socket) = KeyedMarkerStore.key(socket)

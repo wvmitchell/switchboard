@@ -205,8 +205,19 @@ module Switchboard
       hooks_ok = Installer.refresh_wiring
       codex_ok = refresh_codex
       tmux_ok = reload_tmux
+      login_ok = refresh_login_item
       reload_sidebars if from
-      hooks_ok && codex_ok && tmux_ok
+      hooks_ok && codex_ok && tmux_ok && login_ok
+    end
+
+    # Point an existing login item at this version's binary, keeping the shell and settings
+    # it was written with; only from the installed binary, and never adding one.
+    def refresh_login_item
+      return true unless Installer.installed_bin? && LoginItem.stale?
+
+      ok, line = LoginItem.reensure
+      ok ? Installer.ok("login item: #{line}") : Installer.bad("login item: #{line}")
+      ok
     end
 
     # Re-ensure the global codex block only if the user already opted in — never prompt —
@@ -257,7 +268,8 @@ module Switchboard
       ours = Installer.installed_bin? # only the installed binary may rewrite hooks or the reporter
       (ours && (reporter_stale? || !Installer.stale_worktrees.empty?)) ||
         tmux_stale? ||
-        (ours && CodexHook.installed? && CodexHook.block_state == :stale)
+        (ours && CodexHook.installed? && CodexHook.block_state == :stale) ||
+        (ours && LoginItem.stale?)
     end
 
     # Another release's reporter, or none at all while something still runs it.

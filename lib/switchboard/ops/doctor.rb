@@ -44,6 +44,7 @@ module Switchboard
       doctor_session_names(index)
       doctor_restarts
       doctor_resume(config)
+      doctor_login_item(config)
       doctor_orphan_sidebars
       doctor_reload_failures
     end
@@ -144,11 +145,82 @@ module Switchboard
       end
       last = Restore.last_run
       puts "  #{Marks.note} resume: the last restore at start failed (#{last['error']}); details in #{Restore.last_file}" if last&.dig("error")
+      doctor_pending_restore(last)
       reason = Resume.unknown_reason
       return unless reason
 
       puts "  #{Marks.note} resume: Claude ended a session with reason #{reason.inspect}, which switchboard doesn't know; " \
            "it forgets that conversation (fails toward a fresh start)"
+    end
+
+    # Workspaces a restore couldn't settle yet (provider unreachable, projects unreadable), with
+    # why, while no run is working on them.
+    def doctor_pending_restore(last)
+      waiting = Restore.pending.keys
+      return if waiting.empty? || Restore.in_progress
+
+      why = (last&.dig("results") || []).select { |r| waiting.include?(r["workspace"]) }.map { |r| Resume.code(r["code"]) }.uniq
+      puts "  #{Marks.note} resume: #{waiting.size} workspace#{'s' unless waiting.size == 1} still waiting to come back after a restart" \
+           "#{" (#{why.join(', ')})" unless why.empty?}; `switchboard resume-all` tries again now"
+    end
+
+    # Start at login: the item's state, what the last start at login did, and (in
+    # doctor_restored_monitors) whether the monitors it brought back are looping again.
+    # Silent when there's no item.
+    def doctor_login_item(config)
+      state = LoginItem.status
+      return if state == :absent
+
+      data = LoginItem.read
+      bin = LoginItem.started_bin(data)
+      shell = data&.dig("ProgramArguments")&.first
+      if shell && !File.executable?(shell)
+        puts row(false, "login item: starts through #{shell}, which is gone — run `switchboard login-item on` from your current shell")
+      elsif bin && !File.executable?(bin)
+        puts row(false, "login item: starts #{bin}, which is gone — run `switchboard login-item off`, or `switchboard install --at-login` from the switchboard you use")
+      else
+        puts login_item_row(state)
+      end
+      job = launchd_job
+      puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input; test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}" if job[:state] == "running"
+      puts row(false, "login item: its last run exited #{job[:exit]}; log: #{LoginItem.log_path}") if job[:exit] && job[:exit] != "0" && job[:exit] != "(never exited)"
+      doctor_restored_monitors(config)
+    end
+
+    def login_item_row(state)
+      boot = BootStatus.last_login
+      last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : "; no start at login yet"
+      last += " (#{boot['error']}; retry with `switchboard boot`)" if boot&.dig("outcome") == "failed"
+      case state
+      when :loaded then row(boot&.dig("outcome") != "failed", "login item: on (starts switchboard at login)#{last}")
+      when :not_loaded then "  #{Marks.note} login item: written, loads at your next login#{last}"
+      else row(false, "login item: switched off in System Settings > General > Login Items — switch it on, then rerun `switchboard login-item on`")
+      end
+    end
+
+    # launchd's view of the job: its state and last exit code, from `launchctl print`.
+    def launchd_job
+      out, _err, st = LoginItem.launchctl("print", LoginItem.service)
+      return {} unless st&.success?
+
+      { state: out[/^\s*state = (\S+)/, 1], exit: out[/^\s*last exit code = (.+)$/, 1]&.strip }
+    end
+
+    # Monitors the last restore brought back that haven't declared their loop (∞) since.
+    def doctor_restored_monitors(config)
+      last = Restore.last_run or return
+      monitors = (last["results"] || []).select { |r| r["monitor"] && r["code"] == "resumed" }
+      return if monitors.empty?
+
+      looping = Monitoring.monitored(monitors.map { |r| r["workspace"] })
+      names = Model.new(config, with_dirty: false).projects.flat_map(&:worktrees)
+                   .to_h { |wt| [Paths.real_or_self(wt.path), "#{wt.project}/#{wt.display_name}"] }
+      quiet = monitors.reject { |r| looping.include?(r["workspace"]) }.map { |r| names.fetch(r["workspace"], "(a removed workspace)") }
+      if quiet.empty?
+        puts row(true, "restored monitors: all #{monitors.size} looping again")
+      else
+        puts "  #{Marks.note} restored monitors not looping yet: #{quiet.join(', ')} (resumed #{Time.at(last['at'].to_i).strftime('%b %-d %H:%M')}; open them to check)"
+      end
     end
 
     # What `switchboard restart-stale` couldn't do, one line per session that still needs it

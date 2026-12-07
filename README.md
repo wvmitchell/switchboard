@@ -73,7 +73,9 @@ history stays put; `switchboard path <name>` prints a workspace's folder.
 
 Quitting switchboard, a reboot or a crash doesn't lose the conversation either: opening the
 workspace again resumes it, Remote Control and monitors included
-([try it](docs/explanation-agent-presence.md#try-it)).
+([try it](docs/explanation-agent-presence.md#try-it)). On macOS, `switchboard install --at-login`
+starts switchboard at login too, so after a reboot everything comes back with no terminal open
+([how](docs/howto-install-and-upgrade.md#start-switchboard-at-login)).
 
 ## Start your agent automatically
 

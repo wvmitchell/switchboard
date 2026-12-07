@@ -755,7 +755,7 @@ module Switchboard
         @pending_delete.add(path)
         args = [bin, "reap-worktree", repo, path, "", Workspaces::FOLDER_REAP]
         args << Workspaces::FILES_APPROVED if files_approved
-        Process.detach(Process.spawn(*args, in: File::NULL, out: File::NULL, err: File::NULL))
+        Process.detach(Process.spawn(*args, pgroup: true, in: File::NULL, out: File::NULL, err: File::NULL))
       rescue SystemCallError
         PendingDelete.clear(path)
         @pending_delete.delete(path)
@@ -776,7 +776,9 @@ module Switchboard
         args = [bin, "reap-worktree", repo, path, branch.to_s]
         args << "--force-branch" if force_branch
         args.concat(WorkspaceBranches.to_args(branches)) if branches
-        Process.detach(Process.spawn(*args, in: File::NULL, out: File::NULL, err: File::NULL))
+        # Its own process group: the session kill that follows hangs up this pane's group, and
+        # would take the reaper with it if it hadn't daemonized yet.
+        Process.detach(Process.spawn(*args, pgroup: true, in: File::NULL, out: File::NULL, err: File::NULL))
       rescue SystemCallError
         PendingDelete.clear(path)     # spawn failed: un-hide and remove synchronously instead
         @pending_delete.delete(path)

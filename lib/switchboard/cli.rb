@@ -17,8 +17,10 @@ module Switchboard
       when nil                 then start
       when "toggle-sidebar"    then toggle_sidebar
       when "home"              then Tmux.go_home
-      when "install"           then exit(1) if install(argv.drop(1)) == false
-      when "uninstall"         then exit(1) unless uninstall(argv.drop(1))
+      when "install"           then (code = install(argv.drop(1))).zero? || exit(code)
+      when "uninstall"         then (code = uninstall(argv.drop(1))).zero? || exit(code)
+      when "login-item"        then exit(login_item(argv.drop(1)))
+      when "boot"              then exit(boot(argv.drop(1)))
       when "upgrade"           then exit(1) unless Upgrade.run(argv.drop(1))
       when "init"              then init
       when "config", "edit"    then edit_config
@@ -48,7 +50,8 @@ module Switchboard
       when "monitoring"        then monitoring(argv[1], argv[2])
       when "monitoring-nudge"  then HookCommands.monitoring_nudge(argv.drop(1))
       when "resume-check"      then resume_check(argv[1], argv[2])
-      when "resume-all"        then exit(Restore.run(config, dry_run: argv.include?("--dry-run")).first)
+      when "resume-all"        then exit(resume_all(argv.drop(1)))
+      when "note-live"         then Restore.note_live_now(config)
       when "sound"             then play_sound(argv[1])
       when "sidebar"           then argv[1] == "--check" ? exit(Sidebar.check ? 0 : 1) : Sidebar.run
       when "tank"              then exit(Tank.main(argv.drop(1)))
@@ -97,13 +100,82 @@ module Switchboard
     # Stand switchboard up from a fresh clone: PATH symlink + tmux wiring + an
     # empty config. `--no-tmux` skips the tmux.conf edit; `--print-tmux` prints
     # the line instead of writing it; `--tmux-conf PATH` targets a specific conf.
+    INSTALL_FLAGS = %w[--no-tmux --print-tmux --codex-hooks --no-codex-hooks --at-login].freeze
+
+    # Exit code. Every flag is checked before anything is touched: a typo never installs
+    # (or uninstalls) something other than what was asked.
     def install(args)
-      Installer.install(
+      return 2 if unknown_flags?("install", args, INSTALL_FLAGS, "switchboard install [--at-login] [--no-tmux] [--print-tmux] " \
+                                                                 "[--tmux-conf <file>] [--codex-hooks|--no-codex-hooks]")
+
+      ok = Installer.install(
         no_tmux: args.include?("--no-tmux"),
         print_tmux: args.include?("--print-tmux"),
         conf: flag_value(args, "--tmux-conf"),
         codex_hooks: codex_hooks_flag(args)
       )
+      login = args.include?("--at-login") ? login_item_on("the rest of install completed; only start at login was skipped") : 0
+      ok == false || login != 0 ? 1 : 0
+    end
+
+    # `--tmux-conf <file>` takes the next word; anything else not in `known` is refused.
+    def unknown_flags?(verb, args, known, usage)
+      words = args.each_with_index.reject { |a, i| known.include?(a) || a == "--tmux-conf" || (i.positive? && args[i - 1] == "--tmux-conf") }
+      return false if words.empty? && (!args.include?("--tmux-conf") || flag_value(args, "--tmux-conf"))
+
+      bad = words.map(&:first)
+      bad = ["--tmux-conf (with no file)"] if bad.empty?
+      warn "[unknown-flag] #{verb} doesn't take #{bad.join(' ')}; changed: nothing; fix: #{usage} (reference-cli.md#start-at-login-unknown-flag)"
+      true
+    end
+
+    # `login-item on|off|status`: switchboard starting at login (macOS).
+    def login_item(args)
+      case args
+      when ["on"] then login_item_on("nothing")
+      when ["off"]
+        _code, lines = LoginItem.off
+        lines.each { |l| puts l }
+        0
+      when ["status"], []
+        puts login_item_status_line
+        0
+      else
+        warn "[unknown-flag] login-item doesn't take #{args.join(' ')}; changed: nothing; fix: switchboard login-item on|off|status " \
+             "(reference-cli.md#start-at-login-unknown-flag)"
+        2
+      end
+    end
+
+    def login_item_on(changed_on_refusal)
+      code, lines, problems, changed = LoginItem.on(config)
+      lines.each { |l| puts l }
+      problems.each { |p| warn LoginItem.line(p, p.token == "login-item-load-failed" ? "the item is written" : changed_on_refusal) }
+      return code unless code.zero?
+
+      puts LoginItem.macos_chain_note if changed
+      puts "Check it with `switchboard doctor`."
+      0
+    end
+
+    def login_item_status_line
+      state = LoginItem.status
+      what = { absent: "off", loaded: "on (loaded; starts switchboard at login)", not_loaded: "on, but not loaded yet (loads at your next login)",
+               disabled: "switched off in System Settings > General > Login Items" }.fetch(state)
+      boot = BootStatus.last_login
+      last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : ""
+      "login item: #{what}#{last unless state == :absent}"
+    end
+
+    # `boot [--from-login-item]`: start without attaching. The flag is the plist's, saying who ran it.
+    def boot(args)
+      unless (args - [LoginItem::ORIGIN_FLAG]).empty?
+        warn "[unknown-flag] boot doesn't take #{(args - [LoginItem::ORIGIN_FLAG]).join(' ')}; changed: nothing; fix: switchboard boot " \
+             "(reference-cli.md#start-at-login-unknown-flag)"
+        return 2
+      end
+
+      Boot.run(origin: args.include?(LoginItem::ORIGIN_FLAG) ? :login_item : :manual)
     end
 
     # --codex-hooks ⇒ yes, --no-codex-hooks ⇒ skip, neither ⇒ prompt (Installer decides).
@@ -117,7 +189,9 @@ module Switchboard
     end
 
     def uninstall(args)
-      Installer.uninstall(conf: flag_value(args, "--tmux-conf"))
+      return 2 if unknown_flags?("uninstall", args, [], "switchboard uninstall [--tmux-conf <file>]")
+
+      Installer.uninstall(conf: flag_value(args, "--tmux-conf")) ? 0 : 1
     end
 
     # Value following a `--flag` in args, or nil.
@@ -572,6 +646,24 @@ module Switchboard
       puts(killed.empty? ? "no switchboard sessions to close" : "closed #{killed.size} switchboard session(s)")
     end
 
+    RESUME_ALL_FLAGS = %w[--dry-run --no-wait].freeze
+    RESUME_ALL_STARTERS = { "sidebar" => :sidebar, "boot" => :booted }.freeze
+
+    # `resume-all [--dry-run] [--no-wait]`. `--started-by=sidebar|boot` is private: who
+    # started the run decides how long it waits for the network (Restore::WAITS).
+    def resume_all(args)
+      starter = args.filter_map { |a| a.delete_prefix("--started-by=") if a.start_with?("--started-by=") }.last
+      unknown = args.reject { |a| RESUME_ALL_FLAGS.include?(a) || a.start_with?("--started-by=") }
+      unless unknown.empty? && (starter.nil? || RESUME_ALL_STARTERS.key?(starter))
+        warn "[unknown-flag] resume-all doesn't take #{(unknown.empty? ? ["--started-by=#{starter}"] : unknown).join(' ')}; " \
+             "changed: nothing; fix: switchboard resume-all [--dry-run] [--no-wait] (reference-cli.md#start-at-login-unknown-flag)"
+        return 2
+      end
+
+      mode = args.include?("--no-wait") ? :none : RESUME_ALL_STARTERS.fetch(starter, :manual)
+      Restore.run(config, dry_run: args.include?("--dry-run"), mode: mode).first
+    end
+
     # `monitoring on [ttl] | off` (bare = status): declare or clear that a background
     # monitor / recurring loop is running in THIS worktree, so the sidebar shows a steady
     # ∞ instead of reading as done/idle. Agent- or human-invoked; resolves the worktree
@@ -594,6 +686,7 @@ module Switchboard
         Monitoring.mark(wt.path, ttl: ttl)
         Monitoring.own(wt.path, ClaudeSessions.ancestor)
         Resume.monitoring_on(wt.path)
+        Restore.note_seen(wt.path)
         puts "monitoring on#{" (ttl #{ttl}s)" if ttl}: #{leaf}"
       when "off"
         Monitoring.clear(wt.path)
@@ -1027,8 +1120,10 @@ module Switchboard
           sb                       alias for `switchboard` (installed on PATH)
           switchboard home         attach to the persistent home session (anchor + settings)
           switchboard install      symlink onto PATH + wire tmux bindings + empty config
-                                     (--no-tmux | --print-tmux | --tmux-conf PATH)
-          switchboard uninstall    reverse install (symlink + tmux bindings)
+                                     (--no-tmux | --print-tmux | --tmux-conf PATH | --at-login: also start at login, macOS)
+          switchboard uninstall    reverse install (symlink + tmux bindings + the login item)
+          switchboard login-item on|off|status   start switchboard at login (macOS, Homebrew), and bring back what was running
+          switchboard boot         start switchboard without attaching a terminal (the login item runs this)
           switchboard upgrade      update to the newest release (Homebrew, or a fast-forward pull in a clone) and re-wire tmux + hooks
           switchboard init         create an empty config (no projects yet)
           switchboard config       edit config.yml in $EDITOR (per-project settings)
@@ -1055,7 +1150,7 @@ module Switchboard
           switchboard reload-sidebars  every running sidebar swaps in its switchboard's current code, in place (upgrade does this itself)
           switchboard tank         home's aquarium: every workspace a creature that moves like its dot (home runs it; ↵ in it gives a shell)
           switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too); their agents resume the next time switchboard starts
-          switchboard resume-all [--dry-run]  bring back the workspaces that were running before switchboard last went down (runs on its own at start; --dry-run: say what would come back)
+          switchboard resume-all [--dry-run] [--no-wait]  bring back the workspaces that were running before switchboard last went down (runs on its own at start; waits up to 2 min for the network unless --no-wait; --dry-run: say what would come back)
           switchboard doctor       check dependencies + config
           switchboard help         show this help
 

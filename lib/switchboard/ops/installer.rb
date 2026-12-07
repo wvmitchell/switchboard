@@ -41,7 +41,9 @@ module Switchboard
     HOOK_SLOTS = [
       "client-session-changed[99]", # poke the now-visible sidebar on a session switch
       "after-new-window[99]",       # give a new window its own sidebar
-      "session-window-changed[99]"  # poke the sidebar on a same-session window switch
+      "session-window-changed[99]", # poke the sidebar on a same-session window switch
+      "session-created[99]",        # record which workspaces are running (Restore.note_live_now)
+      "session-closed[99]"          # ...and which a hand close took away
     ].freeze
 
     # --- paths ---------------------------------------------------------------
@@ -396,6 +398,7 @@ module Switchboard
       unlink_symlink
       unwire_tmux(conf)
       teardown_live
+      LoginItem.off.last.each { |l| puts "  #{l}" } unless LoginItem.status == :absent
       done = codex == :failed ? "Done, except the codex hooks (✗ above)" : "Done"
       puts "\n#{done}. Your config (#{Config.path}) and agent state were left untouched."
       codex != :failed # the CLI exits 1, as install does for the same failure
