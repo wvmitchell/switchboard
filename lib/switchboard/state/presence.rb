@@ -53,19 +53,24 @@ module Switchboard
     #     settled idle (an Esc mid-tool fires no hook) or a session gone after a good read
     #     (the agent exited) rests it as ● silently, still answered, so it can't come back as
     #     a ◆. A failed read, an unknown status or a fresh idle keeps it at ⠹.
-    #   - closed: busy/shell beside a fresh report that was confirmed, or whose session
-    #     status was written after the report (Claude writes `busy` ~100ms after the answer,
+    #   - closed: busy/shell beside the very report the session confirmed (fresh or past
+    #     the TTL), or beside a fresh report whose session status was written after it (Claude writes `busy` ~100ms after the answer,
     #     so an approval between two scans still counts). Draw ⠹, feed :thinking, and mark it
     #     answered. A cheap scan's records skip the process check, so its own timestamp
     #     evidence draws ⠹ but marks nothing and leaves the edge input alone.
-    #   - a confirmed ◆ beside a settled idle: rejected with Esc. Rest it as ●, silently.
+    #   - a confirmed ◆ (any report while the hook still reads waiting) beside a settled
+    #     idle: rejected with Esc. Rest it as ●, silently.
     #     Only a dialog the session reported clears this way.
     #   - a ◆ kept only by AgentState's stale-waiting extension, beside a session that
     #     reads a recognized idle/busy/shell: the session wins.
     # An unknown or missing status is no evidence of a close (fail closed). A failed session
     # read (nil) changes nothing but the answered carry. Returns a Merge of new objects.
     def merge_waiting(agents:, hook_states:, stale:, sessions:, confirmed: {}, reports: {}, answered: {}, cheap: false)
-      confirmed = current(confirmed, hook_states, reports)
+      # A confirmation outlives a rewrite of its report (the ~6s Notification, or the
+      # PermissionRequest landing after a scan saw `waiting`): an idle can't sit beside an
+      # open dialog, so the Esc rest below may trust it. Only the busy close needs the
+      # exact report, since a busy can belong to the dialog before it.
+      confirmed = confirmed.select { |path, _| hook_states[path] == :waiting }
       answered = current(answered, hook_states, reports)
       return carry_answered(agents, hook_states, confirmed, answered) if sessions.nil?
 
@@ -85,6 +90,7 @@ module Switchboard
         next unless hook_states[path] == :waiting
 
         activity = ClaudeSessions.activity(recs)
+        this_dialog = confirmed.key?(path) && confirmed[path] == report
         if answered.key?(path)
           held[path] = report
           if activity == :idle || (recs.nil? || recs.empty?)
@@ -93,16 +99,15 @@ module Switchboard
           else
             merged[path] = effective[path] = :thinking
           end
-        elsif activity == :offstage && !stale.key?(path) &&
-              (confirmed.key?(path) || answered_after?(recs, report))
+        elsif activity == :offstage && (this_dialog || (!stale.key?(path) && answered_after?(recs, report)))
           merged[path] = :thinking
-          if confirmed.key?(path) || !cheap
+          if this_dialog || !cheap
             effective[path] = :thinking
             held[path] = report
           end
-          kept[path] = report if confirmed.key?(path)
+          kept[path] = report if this_dialog
         elsif confirmed.key?(path)
-          kept[path] = report
+          kept[path] = confirmed[path]
           next unless activity == :idle
 
           merged[path] = :done

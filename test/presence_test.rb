@@ -220,8 +220,17 @@ module Switchboard
       agents, _, confirmed, answered = merge_r({ "/a" => [busy_at(1_500)] }, confirmed: { "/a" => report },
                                                                            reports: { "/a" => newer })
       assert_equal({ "/a" => :waiting }, agents, "the busy predates the newer report")
-      assert_empty confirmed
+      assert_equal({ "/a" => report }, confirmed, "kept for an Esc, which can't sit beside an open dialog")
       assert_empty answered
+    end
+
+    # Value: protects=an Esc still rests a dialog whose report was rewritten after a scan saw it (the ~6s Notification, or a PermissionRequest landing after the session read waiting); fails_when=the Esc rest requires the exact report; why_new=identity keying made this fail; seam=none; no_claim=none beyond protects
+    def test_an_esc_rests_a_confirmed_dialog_whose_report_was_rewritten
+      [report, nil].each do |seen|
+        agents, hooks, = merge_r({ "/a" => [settled_idle] }, confirmed: { "/a" => seen }, reports: { "/a" => [43, report_time + 6] })
+        assert_equal({ "/a" => :done }, agents, seen.inspect)
+        assert_empty hooks, "silent"
+      end
     end
 
     def test_a_dialog_whose_own_waiting_is_read_keeps_its_diamond_beside_another_busy
@@ -300,9 +309,27 @@ module Switchboard
       end
     end
 
-    def test_a_stale_report_never_closes_by_a_new_answer
-      agents, _, _, answered = merge_r({ "/a" => [busy_at(1_500)] }, stale: { "/a" => :done }, confirmed: { "/a" => report })
+    # Value: protects=a dialog the session confirmed, answered after it outlived the TTL, turns to the spinner; fails_when=the confirmed close requires a fresh report again; why_new=three reviewers found the stale ◆ stuck; seam=none; no_claim=none beyond protects
+    def test_a_confirmed_dialog_answered_past_the_ttl_is_answered
+      agents, hooks, _, answered = merge_r({ "/a" => [busy_at(-5_000)] }, stale: { "/a" => :done }, confirmed: { "/a" => report })
+      assert_equal({ "/a" => :thinking }, agents)
+      assert_equal({ "/a" => :thinking }, hooks)
+      assert_equal({ "/a" => report }, answered)
+    end
+
+    # The timestamp close stays fresh-only: an unconfirmed stale ◆ beside a later busy takes the stale branch.
+    def test_an_unconfirmed_stale_dialog_beside_a_later_busy_rests
+      agents, hooks, _, answered = merge_r({ "/a" => [busy_at(1_500)] }, stale: { "/a" => nil })
+      assert_equal({ "/a" => :done }, agents)
+      assert_empty hooks
+      assert_empty answered
+    end
+
+    # A confirmed dialog whose session left (the agent exited with it open) keeps its ◆: no answer was seen.
+    def test_a_confirmed_dialog_whose_session_left_keeps_its_diamond
+      agents, _, confirmed, answered = merge_r({}, confirmed: { "/a" => report })
       assert_equal({ "/a" => :waiting }, agents)
+      assert_equal({ "/a" => report }, confirmed)
       assert_empty answered
     end
 

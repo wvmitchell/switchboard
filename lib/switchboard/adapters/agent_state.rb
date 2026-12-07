@@ -160,10 +160,10 @@ module Switchboard
 
     # Hook files: one line "<state>\t<cwd>\t<epoch>", keyed by the canonicalized
     # cwd as [state, age, [inode, mtime]]. Contents and stat come from one descriptor, so a
-    # reporter `mv` between two reads can't pair one report's state with another's time. A fully-formed line whose worktree no longer exists is
-    # garbage-collected so the dir can't grow without bound. Requiring all three
-    # fields keeps a torn mid-write read from ever deleting a live worktree's file
-    # — it just gets skipped for this cycle. Keying by realpath (not the raw cwd)
+    # reporter `mv` between two reads can't pair one report's state with another's time. A
+    # fully-formed line whose worktree no longer exists is garbage-collected so the dir
+    # can't grow without bound. Requiring all three fields keeps a torn mid-write read from
+    # ever deleting a live worktree's file — it just gets skipped for this cycle. Keying by realpath (not the raw cwd)
     # collapses two reports that resolve to the same dir into one entry, freshest
     # kept: a rename leaves a bridge symlink (old -> new) so a running agent's
     # frozen project dir keeps resolving, which aliases its stale pre-move file
