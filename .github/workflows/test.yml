@@ -45,16 +45,23 @@ jobs:
   # The real-tmux smoke layer (issue #104): boots an actual tmux server on an isolated
   # socket and drives the real binary through the create -> switch -> toggle -> new-window
   # -> close-pane -> quit lifecycle — the bug class the stubbed offline suite structurally
-  # can't reach (#64 is the regression guard). A separate, BLOCKING job: real-tmux is too
-  # slow for the inner loop, but a lifecycle regression should still turn the build red.
+  # can't reach (#64 is the regression guard). Four separate, BLOCKING jobs, one shard each
+  # (SMOKE_SHARD, see test/support/smoke_shard.rb): real-tmux is too slow for the inner
+  # loop, but a lifecycle regression should still turn the build red. The N in
+  # SMOKE_SHARD is a literal that test/smoke_shard_test.rb checks against the shard list.
   # SMOKE_REQUIRE_TMUX=1 so a missing tmux fails loudly instead of silently passing.
   smoke:
     runs-on: ubuntu-latest
-    name: smoke (real tmux)
+    name: smoke (real tmux) ${{ matrix.shard }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # A stalled apt mirror once hung this job; fail fast instead of GitHub's 6-hour default.
     timeout-minutes: 15
     env:
       SMOKE_REQUIRE_TMUX: "1"
+      SMOKE_SHARD: ${{ matrix.shard }}/4
       TERM: xterm-256color
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

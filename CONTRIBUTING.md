@@ -105,11 +105,14 @@ timing, attach/detach). Those live in a separate **real-tmux smoke layer** under
 
 ```sh
 bin/test-smoke                 # boots a real tmux server, drives the real binary end-to-end
+SMOKE_SHARD=2/4 bin/test-smoke # one shard of four, as CI runs it
 ```
 
 It's deliberately **out of `bin/test`** (which globs `test/*_test.rb`, non-recursive)
-so the fast offline suite stays the inner loop, and it has its own **blocking** CI
-job. `SmokeCase` (`test/smoke/smoke_helper.rb`) subclasses `SandboxTest` to reuse the
+so the fast offline suite stays the inner loop, and it runs as four **blocking** CI
+jobs, one shard each. A red shard's log ends with the command that reruns it locally
+(`SMOKE_SHARD=i/4 bin/test-smoke --seed S`) and, per failing file,
+`env -u SMOKE_SHARD bin/test-smoke --seed S <file>`. `SmokeCase` (`test/smoke/smoke_helper.rb`) subclasses `SandboxTest` to reuse the
 env wall-off verbatim, then boots an isolated server (a **short** `TMUX_TMPDIR` +
 the default socket — macOS caps unix socket paths, and bare-`tmux` must reach the
 same server inside panes and in subcommands), attaches a real client via the stdlib

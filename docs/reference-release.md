@@ -15,7 +15,7 @@ reasoning, [Explanation: distribution](explanation-distribution.md).
 | `CHANGELOG.md` | Release notes. Each version needs a `## [X.Y.Z] — title (YYYY-MM-DD)` entry. |
 | `packaging/homebrew/switchboard.rb` | The formula template. The pipeline rewrites its `url` to the release tag and its `sha256` (a placeholder in the repo) to the tarball's hash; the in-repo `url` is not kept current. |
 | `packaging/release.rb` | Pure decision + rendering logic, plus a small CLI the workflow calls. Tests: `test/release_test.rb`. |
-| `.github/workflows/test.yml` | The offline suite (Ruby 3.3 + 4.0) and the real-tmux smoke job. A release gate. |
+| `.github/workflows/test.yml` | The offline suite (Ruby 3.3 + 4.0) and the real-tmux smoke layer, split across four jobs. A release gate. |
 | `.github/workflows/formula.yml` | Installs the formula from a local tap on macOS and runs `brew audit --strict` + `brew test`. A release gate. |
 | `.github/workflows/release.yml` | Tags, creates the GitHub Release, and updates the tap. |
 

@@ -37,7 +37,7 @@ Every command and flag: [docs/reference-cli.md](docs/reference-cli.md).
 **Tests.** Every `bin/test` test runs **offline**: `SandboxTest` (`test/test_helper.rb`)
 walls off config, XDG dirs, git global, `HOME` and `TMUX` into a tmpdir, and
 `temp_git_repo` makes throwaway repos (tmux/gh shell-outs are stubbed). The smoke layer
-(`test/smoke/`, `SmokeCase`, its own blocking CI job) drives the real binary on an
+(`test/smoke/`, `SmokeCase`, four blocking CI jobs, one `SMOKE_SHARD` each) drives the real binary on an
 isolated tmux socket through a PTY client — the bug class the stubs can't reach. It stays
 out of `bin/test` so the offline suite is the inner loop. Env overrides for running
 locally without touching real state:
