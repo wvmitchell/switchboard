@@ -53,8 +53,17 @@ module Switchboard
       return "nothing_pending" unless Restore.enabled? && (!Restore.previous.nil? || !Restore.pending.empty?)
       return "running" unless Restore.lock_free?
 
+      had_previous = !Restore.previous.nil?
+      since = Time.now
       Restore.spawn(:boot)
-      settled(sleeper) { !Restore.lock_free? } ? "queued" : "spawn_failed"
+      settled(sleeper) { restore_started?(had_previous, since) } ? "queued" : "spawn_failed"
+    end
+
+    # The run holds its lock, or already did its work: a fast one can start and finish between
+    # two looks at the lock.
+    def restore_started?(had_previous, since)
+      !Restore.lock_free? || (had_previous && Restore.previous.nil?) ||
+        (File.exist?(Restore.last_file) && File.mtime(Restore.last_file) >= since)
     end
 
     def settled(sleeper)

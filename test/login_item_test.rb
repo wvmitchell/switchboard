@@ -56,7 +56,10 @@ module Switchboard
     def loaded? = @loaded
     def gui? = @gui
     def load! = (@loaded = true)
-    def unload! = !(@loaded = false)
+    def unload!
+      @loaded = false
+      true
+    end
     def disabled_out = @disabled ? %(disabled services = {\n\t"#{LoginItem::LABEL}" => disabled\n}) : "disabled services = {\n}"
 
     def plist(**opts)
@@ -89,13 +92,14 @@ module Switchboard
 
     # Value: protects=the PATH launchd starts tmux with never includes a project's or a temp folder's bin (G7, Codex security); fails_when=the installing PATH is copied whole; why_new=new; seam=a config with a project; no_claim=what .zprofile adds later
     def test_the_login_path_leaves_out_projects_temp_and_relative_entries
-      FileUtils.mkdir_p([path("proj", "bin"), path("tools")])
+      FileUtils.mkdir_p([path("proj", "bin"), path("tools"), path("scratch", "x")])
       assert_includes LoginItem.untrusted_roots(Config.new), File.realpath(path("proj"))
-      roots = [File.realpath(path("proj")), Paths.real_prefix("/tmp")] # the sandbox itself sits in a temp folder
-      login, dropped = LoginItem.login_path("#{path('proj', 'bin')}:bin::#{path('tools')}:/tmp/x:/usr/bin", roots)
+      # The sandbox itself sits in a temp folder, so a stand-in plays the temp root here.
+      roots = [File.realpath(path("proj")), File.realpath(path("scratch"))]
+      login, dropped = LoginItem.login_path("#{path('proj', 'bin')}:bin::#{path('tools')}:#{path('scratch', 'x')}:/usr/bin", roots)
       assert_equal [path("tools"), "/usr/bin"], login.split(":").first(2)
       assert_includes login.split(":"), "/opt/homebrew/bin"
-      assert_equal [path("proj", "bin"), "bin", "/tmp/x"], dropped
+      assert_equal [path("proj", "bin"), "bin", path("scratch", "x")], dropped
     end
 
     def test_only_the_variables_switchboard_reads_are_captured

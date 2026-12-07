@@ -99,6 +99,22 @@ module Switchboard
       end
     end
 
+    # Value: protects=a restore that started and finished between two looks at its lock still counts as queued (CI caught it); fails_when=boot only checks the lock; why_new=a fast run reported spawn_failed; seam=fake restore whose lock is never seen held; no_claim=none
+    def test_a_restore_that_finished_before_boot_looked_still_counts
+      @pending = true
+      s = self
+      fake do
+        stub_method(Restore, :spawn, lambda { |_mode|
+          s.order << :restore
+          s.instance_variable_set(:@pending, false) # it ran: the earlier set is spent, the lock free again
+        }) do
+          code, out, = boot
+          assert_equal 0, code
+          assert_match(/bringing back what was running/, out)
+        end
+      end
+    end
+
     def test_a_running_restore_is_left_to_finish
       @home = true
       @pending = true
