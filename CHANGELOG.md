@@ -10,6 +10,15 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.95.1] — doctor stops warning about a /resume, and about folder projects' PR badges (2026-12-06)
+
+### Fixed
+- After a `/resume` inside Claude, `doctor` no longer says Claude ended a session for a reason
+  switchboard doesn't know. The conversation it left was already forgotten, and the one it
+  opened recorded, as before; the warning from before this release goes away too.
+- `doctor` no longer lists a folder project's PR badges as "never fetched": a folder project
+  has no git, so it never has any.
+
 ## [0.95.0] — Switchboard starts at login and brings everything back (2026-12-06)
 
 ### Added

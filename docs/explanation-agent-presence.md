@@ -1219,7 +1219,8 @@ counts. Headless runs in the same folder, such as `codex exec` from a code revie
 resuming "the latest one in this folder": headless runs would usually be the latest.
 
 **An agent you end stays ended.** Its `SessionEnd` hook forgets the conversation when you
-`/exit`, press Ctrl-D, or Ctrl-C twice (Codex: `/quit`, Ctrl-C, Ctrl-D). A killed session,
+`/exit`, press Ctrl-D, or Ctrl-C twice (Codex: `/quit`, Ctrl-C, Ctrl-D). A Claude `/clear` or
+`/resume` ends the conversation it leaves too, and the one it opens is recorded in its place. A killed session,
 whether by `q`, a closed tmux session, a dead server or a reboot, reports Claude's reason
 `other` and Codex sends nothing at all, so the record survives exactly the endings that
 weren't yours. A reason switchboard doesn't know counts as an ending, so a new one can only
