@@ -7,7 +7,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Switchboard is a keyboard-first switcher/creator for git-worktree workspaces — a
 terminal-native alternative to Conductor/emdash. It's pure Ruby with **zero gem
 dependencies**: everything is stdlib plus shelling out to `tmux`, `git`, and `gh`. There
-is no Gemfile and no build step. Ruby **>= 3.3** is required (CI runs 3.3 and 4.0);
+is no Gemfile and no build step. The one compiled piece is `launcher/Switchboard.app`, a
+frozen, auditable ~60-line C launcher committed prebuilt, which the login item starts
+through so its sessions get macOS Local Network permission. Ruby **>= 3.3** is required (CI runs 3.3 and 4.0);
 `bin/switchboard` re-execs itself under a modern Ruby when launched on macOS system Ruby,
 because tmux panes run a non-interactive shell that skips rbenv.
 
@@ -62,6 +64,7 @@ locally without touching real state:
 | Workspace names (`Names`), rename that never moves a folder, `switchboard path` / `name` | [explanation-architecture § A rename never moves the folder](docs/explanation-architecture.md#a-rename-never-moves-the-folder), [reference-cli](docs/reference-cli.md) |
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
 | Resuming a workspace's conversation after a restart, and restoring live workspaces at start (`ResumeRecord`, `Resume`, `Restore`, `resume-check`, `resume-all`) | [explanation-agent-presence § Coming back after a restart](docs/explanation-agent-presence.md#coming-back-after-a-restart) |
+| Switchboard.app (the frozen launcher in `launcher/`), the Local Network check in `boot` (`LanProbe`), `doctor --lan`, rebuilding the app | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [reference-release § The launcher](docs/reference-release.md#the-launcher-switchboardapp) |
 | Start at login: `LoginItem` (the LaunchAgent), `boot`, `BootStatus`, the network wait (`NetWait`), the pending ledger, `note-live` | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [§ Coming back on its own](docs/explanation-agent-presence.md#coming-back-on-its-own) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
@@ -109,6 +112,9 @@ The ones that broke something before. Each doc above explains why.
 - **Session-name sync: at most one Enter per session per worker.** Don't add a retry.
 - **Hook commands print only JSON or nothing, and exit 0** (`rename-nudge`): a stray byte
   poisons Claude.
+- **Switchboard.app is its users' Local Network grant**: change anything in `launcher/`
+  (binary or Info.plist) only on purpose, because a changed bundle re-prompts every user,
+  and never change its bundle ID (observed on macOS 26.6.2).
 - **Cross-version contracts**: a newer sidebar accepts every older resume payload;
   `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
   `.switchboard-project`/`.switchboard-session` markers (one JSON object each, `v: 1`;
@@ -117,7 +123,12 @@ The ones that broke something before. Each doc above explains why.
   `create` and `remove`, and their exit codes, never change meaning; new ones are only
   added (`test/docs_test.rb`). New `Keymap::ACTIONS` go LAST. A tank shows
   scenery for any `tank-*.json` version it doesn't know; `@sb_tank`, the `sb-tank` title and
-  the launcher's exit codes (0 regrow, 75 shell) never change meaning.
+  the tank launcher's exit codes (0 regrow, 75 shell) never change meaning. Switchboard.app
+  almost never changes, so every Ruby release honours its interface: the argv shape
+  `[app, shell, -l, -c, …]`, the `[launcher-spawn-failed]` line with exits 127/126, and the
+  `-` fallback (an argv[1] starting with `-` runs `/bin/zsh`). The login item's
+  `SWITCHBOARD_LAUNCHER` (`off`) and `SWITCHBOARD_LAUNCHER_ID` keys, and `doctor --lan`'s
+  result tokens and exit codes, never change meaning.
 
 ## Upstream contracts, last verified
 
@@ -170,6 +181,16 @@ tracks these lines; update them when you re-verify one.
   is `projects[<path>].hasTrustDialogAccepted` in `.claude.json`: verified live on Claude
   Code 2.1.337. codex-cli 0.173.0 shows no trust dialog in a non-git folder, its global
   hooks fire there, and `codex resume --last` filters by cwd (checked live, 2026-12-04).
+- **Local Network permission** (Switchboard.app): launchd running an app's executable
+  directly makes it the responsible app, ad-hoc signing is accepted, and a tmux server
+  started under it keeps the permission after the app exits and across a reboot. The
+  permission follows the executable's LC_UUIDs and Info.plist: a rebuild is asked about
+  again, even with the same bundle ID, while a re-sign or a new path isn't. A prompt is raised
+  only while the app is alive, then waits on screen indefinitely (one per binary, however
+  often it relaunches), and an answer reaches running servers; switching a denied app off
+  and on in Settings doesn't reach a running server. The default gateway is exempt; with VM
+  bridges present an offline mDNS send returns 0; an unanswered folder prompt blocks the
+  listing call. Verified live on macOS 26.6.2 (2026-12-07).
 - **launchd and tmux at login** (start at login): a RunAtLoad LaunchAgent runs at
   `bootstrap`; the tmux server it starts daemonizes and outlives the job and a later `bootout`;
   it isn't throttled (same priority as a terminal-started server); through `zsh -l -c` its panes

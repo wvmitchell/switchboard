@@ -3,8 +3,10 @@ name: formula
 # Installs the Homebrew formula exactly as a user would (from a tap) against a
 # tarball of this commit, then runs brew audit + brew test, so a broken layout,
 # shebang rewrite, or baked Cellar path fails here instead of in a user's
-# `brew install` after release.yml has pushed the tap. macOS minutes are costly,
-# so PRs only run it when something the formula installs or tests changes.
+# `brew install` after release.yml has pushed the tap. It also runs the committed
+# launcher (launcher/Switchboard.app) and rebuilds it to compare bytes. macOS
+# minutes are costly, so PRs only run it when something the formula installs or
+# tests changes.
 on:
   pull_request:
     paths:
@@ -19,6 +21,9 @@ on:
       - lib/switchboard/cli.rb
       - lib/switchboard/state/config.rb
       - .github/workflows/formula.yml
+      - launcher/**
+      - packaging/launcher/**
+      - .gitattributes
   # Every commit that can be released gets a brew test, whatever it touched.
   push:
     branches: [main]
@@ -28,7 +33,9 @@ permissions:
 
 jobs:
   formula:
-    runs-on: macos-latest
+    # Pinned: launcher/MANIFEST's `toolchain runner` names the image whose Xcode
+    # reproduces the committed launcher's bytes.
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -39,6 +46,32 @@ jobs:
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '3.3'
+
+      # The committed binary, through its frozen interface: exit statuses, the
+      # spawn-failure line, the `-` fallback, signals (the start-up TERM race 50
+      # times), architectures, signature and LC_UUIDs.
+      - name: Run the committed launcher
+        run: packaging/launcher/check
+
+      # Not blocking yet: it becomes blocking once the first run on the pinned
+      # runner shows the rebuild is byte-identical here too (spike 8, CI half).
+      # Runs on every formula run, not only when launcher/ changes: release.yml
+      # is Linux-only and waits on this workflow, so this is the one place a
+      # pushed binary is rebuilt before it can ship.
+      - name: Rebuild the launcher and compare bytes
+        continue-on-error: true
+        run: |
+          # Select the installed Xcode whose clang MANIFEST records (exit 3 if none).
+          want="$(sed -n 's/^toolchain clang //p' launcher/MANIFEST)"
+          for xcode in /Applications/Xcode*.app; do
+            dev="$xcode/Contents/Developer"
+            if [ "$(DEVELOPER_DIR="$dev" xcrun clang --version 2>/dev/null | head -1)" = "$want" ]; then
+              export DEVELOPER_DIR="$dev"
+              echo "using $xcode"
+              break
+            fi
+          done
+          packaging/launcher/build --verify
 
       - name: Render the formula against a tarball of this commit
         run: |

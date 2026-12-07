@@ -766,6 +766,13 @@ safe today; each is narrow).
   a notification (or a line a phone sees) saying "restored 9, 1 monitor not looping" makes the
   outcome visible. *Start in:* `resume-all --booted`'s finish, `osascript` notification;
   needs notification-permission testing. **Priority:** P3.
+- **Start every tmux server through Switchboard.app, not only the login item's.** *Why:* a
+  server started over ssh (or from a terminal without Local Network permission) can't reach the
+  LAN, and no app can be granted it over ssh; if switchboard started tmux through the frozen
+  stub (for example via `launchctl asuser`/`submit`), every server would carry Switchboard's
+  grant. *Start in:* the Local Network agent-app work (the stub and `LoginItem` shape), then
+  `switchboard`'s server start; needs a live test that an ssh-launched submit is credited to
+  the bundle. **Priority:** P3.
 - **A monitors-only policy for unattended restores.** *Why:* start at login brings back every
   running workspace, so an ordinary coding agent that was mid-turn carries on with nobody there.
   *Start in:* a `resume_on_restart: monitors` value read by `resume-all --booted`. **Priority:** P3.

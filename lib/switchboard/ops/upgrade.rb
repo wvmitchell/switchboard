@@ -210,13 +210,19 @@ module Switchboard
       hooks_ok && codex_ok && tmux_ok && login_ok
     end
 
-    # Point an existing login item at this version's binary, keeping the shell and settings
-    # it was written with; only from the installed binary, and never adding one.
+    # Point an existing login item at this version's binary and launcher, keeping the shell,
+    # settings and any opt-out it was written with; only from the Homebrew install's own binary,
+    # and never adding one. The reload asks for Local Network now, while someone is here.
     def refresh_login_item
-      return true unless Installer.installed_bin? && LoginItem.stale?
+      return true unless LoginItem.refreshable?
 
-      ok, line = LoginItem.reensure
-      ok ? Installer.ok("login item: #{line}") : Installer.bad("login item: #{line}")
+      ok, line, notes = LoginItem.reensure
+      if ok
+        Installer.ok("login item: #{line}")
+        notes.each { |n| Installer.note(n) }
+      else
+        warn line
+      end
       ok
     end
 
@@ -269,7 +275,7 @@ module Switchboard
       (ours && (reporter_stale? || !Installer.stale_worktrees.empty?)) ||
         tmux_stale? ||
         (ours && CodexHook.installed? && CodexHook.block_state == :stale) ||
-        (ours && LoginItem.stale?)
+        LoginItem.refreshable?
     end
 
     # Another release's reporter, or none at all while something still runs it.

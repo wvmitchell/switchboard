@@ -1,0 +1,436 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "stringio"
+require "yaml"
+
+module Switchboard
+  # Local Network access for sessions started at login: the probe, boot's check, the login
+  # item's launcher shape and what reads it, readiness after a reload, and `doctor --lan`.
+  # The permission itself is macOS's and is checked live (the plan's spikes 7 and 9).
+  class LocalNetworkTest < SandboxTest
+    Status = Struct.new(:ok) do
+      def success? = ok
+      def exitstatus = ok ? 0 : 5
+    end
+    Ifaddr = Struct.new(:name, :addr, :flags)
+    LAUNCHER = File.expand_path("../launcher/#{LoginItem::LAUNCHER_SUFFIX}", __dir__)
+    UP = Socket::IFF_UP | Socket::IFF_RUNNING
+
+    def setup
+      super
+      File.write(Config.path, YAML.dump("worktree_root" => path("wts"), "projects" => []))
+      ENV["SWITCHBOARD_BIN"] = "/opt/homebrew/bin/switchboard"
+      @print = ""      # what `launchctl print <service>` answers
+      @loaded = false
+    end
+
+    def iface(name, ip, flags = UP) = Ifaddr.new(name, Addrinfo.ip(ip), flags)
+
+    # ---- the probe ----
+
+    # Value: protects=offline is decided from the physical interface, never from a send that
+    # a VM bridge's default route lets through (spike 9 case D); fails_when=a bridge or a
+    # link-local address counts, or a down en0 does; why_new=new; seam=getifaddrs list;
+    # no_claim=the real interface table on every Mac
+    def test_only_an_up_physical_interface_counts
+      bridge = iface("bridge100", "192.168.64.1")
+      assert_nil LanProbe.physical_address([bridge, iface("utun3", "100.64.0.1")])
+      assert_nil LanProbe.physical_address([iface("en0", "169.254.3.4")])
+      assert_nil LanProbe.physical_address([iface("en0", "10.0.0.9", Socket::IFF_UP)])
+      assert_equal "10.0.0.9", LanProbe.physical_address([bridge, iface("en0", "10.0.0.9")])
+    end
+
+    # Value: protects=the check's outcomes: offline sends nothing, 65 retries to the budget and
+    # is undecided (never "blocked"), a later 0 is allowed, offline errnos don't wait, anything
+    # else is unchecked, and nothing raises into boot; fails_when=any branch is reordered or
+    # an exception escapes; why_new=new; seam=sender and clock injected; no_claim=macOS's answers
+    def test_the_check_classifies_each_answer
+      now = 0.0
+      clock = -> { now }
+      sleeper = ->(s) { now += s }
+      check = ->(answers, address: "10.0.0.9") do
+        sent = answers.dup
+        LanProbe.check(budget: 15, address: -> { address }, sender: ->(_) { sent.shift || 65 }, clock: clock, sleeper: sleeper)
+      end
+      sent = 0
+      r = LanProbe.check(budget: 15, address: -> {}, sender: ->(_) { sent += 1 }, clock: clock, sleeper: sleeper)
+      assert_equal ["offline", 0], [r["outcome"], sent]
+      now = 0.0
+      assert_equal "undecided", check.call([]).fetch("outcome")
+      assert_operator now, :<=, 15
+      now = 0.0
+      r = check.call([65, 65, 0])
+      assert_equal ["allowed", 0], [r["outcome"], r["errno"]]
+      assert_equal "offline", check.call([Errno::ENETUNREACH::Errno])["outcome"]
+      assert_equal "unchecked", check.call([Errno::EACCES::Errno])["outcome"]
+      r = LanProbe.check(budget: 15, address: -> { raise "boom" }, clock: clock, sleeper: sleeper)
+      assert_equal "unchecked", r["outcome"]
+    end
+
+    # ---- boot ----
+
+    def fake_boot(home: false, server: nil, servers_after: nil)
+      s = self
+      @order = []
+      stub_method(Boot, :tmux_on_path?, -> { true }) do
+        stub_method(Boot, :size_windows, -> {}) do
+          stub_method(Tmux, :has_session?, ->(_n) { home }) do
+            stub_method(Tmux, :ensure_session, lambda { |*, **|
+              s.order << :ensure
+              home = true
+            }) do
+              stub_method(Tmux, :ensure_sidebar, ->(_n) {}) do
+                stub_method(Tmux, :window_sidebar_pane, ->(_n) { "%9" }) do
+                  ids = [server, servers_after]
+                  stub_method(Tmux, :server_identity, -> { home ? "9-9" : ids.shift }) do
+                    stub_method(Boot, :queue_restore, ->(_s) { "nothing_pending" }) { yield }
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    attr_reader :order
+
+    def boot(lan: nil, folders: ->(**) {})
+      out = StringIO.new
+      err = StringIO.new
+      lan ||= lambda { |budget:, sleeper:|
+        @order << :lan
+        assert_equal "waiting", BootStatus.read.dig("lan", "outcome"), "waiting is written before the send"
+        { "outcome" => "allowed", "errno" => 0, "waited" => 2 }
+      }
+      code = Boot.run(origin: :login_item, out: out, err: err, sleeper: ->(_) {}, lan: lan, folders: folders)
+      [code, out.string, err.string]
+    end
+
+    # Value: protects=the check runs only for a launcher item, before the server starts, and
+    # its result (with the launcher id) survives finish; neither plist key reaches the panes
+    # (G: env markers); fails_when=it runs for an opted-out item, after ensure_session, or the
+    # final write drops `lan`; why_new=new; seam=tmux faked; no_claim=the permission (live)
+    def test_a_launcher_item_checks_before_the_server_starts
+      ENV[LoginItem::OPT_OUT_KEY] = "off"
+      fake_boot { assert_equal 0, boot(lan: ->(**) { flunk "no check without a launcher id" }).first }
+      refute BootStatus.read.key?("lan")
+      assert_nil ENV.fetch(LoginItem::OPT_OUT_KEY, nil)
+
+      ENV[LoginItem::ID_KEY] = "rev1"
+      code, out, = fake_boot { boot }
+      assert_equal 0, code
+      assert_equal %i[lan ensure], order
+      assert_nil ENV.fetch(LoginItem::ID_KEY, nil), "panes never inherit it"
+      rec = BootStatus.read
+      assert_equal({ "outcome" => "allowed", "errno" => 0, "waited" => 2, "launcher_id" => "rev1" }, rec["lan"])
+      assert_equal [0, "started"], [rec["exit"], rec["outcome"]]
+      assert_match(/\A\[lan-allowed\] .*waited 2s, errno 0 \(reference-cli\.md#lan-check-allowed\)/, out)
+    end
+
+    # Value: protects=a failed boot still records the LAN result, and its fix reruns through
+    # launchd; fails_when=failed rebuilds the record without `lan`, or says `switchboard boot`;
+    # why_new=new; seam=tmux faked; no_claim=none beyond protects
+    def test_a_failed_boot_keeps_the_lan_result_and_reruns_through_launchd
+      ENV[LoginItem::ID_KEY] = "rev1"
+      lan = ->(**) { { "outcome" => "undecided", "errno" => 65, "waited" => 15 } }
+      code, out, err = stub_method(Tmux, :ensure_session, ->(*, **) { false }) do
+        fake_boot { stub_method(Tmux, :ensure_session, ->(*, **) { false }) { boot(lan: lan) } }
+      end
+      assert_equal 1, code
+      assert_equal %w[failed undecided 1], [BootStatus.read["outcome"], BootStatus.read.dig("lan", "outcome"), BootStatus.read["exit"].to_s]
+      assert_match(/\[lan-undecided\].*fix: answer the Local Network prompt on this Mac's screen/, out)
+      assert_match(/rerun `switchboard login-item on`/, err)
+    end
+
+    # Value: protects=panes inherit whoever started the server, so one that existed before the
+    # check finished (with or without home) is "found", never "started" under the launcher;
+    # fails_when=only the home session is checked, or the resample after the wait is dropped;
+    # why_new=new; seam=server identity faked; no_claim=a real race with a terminal
+    def test_a_server_that_already_existed_is_found
+      ENV[LoginItem::ID_KEY] = "rev1"
+      fake_boot(server: "1-1") { boot }
+      assert BootStatus.read["server_found"]
+      ENV[LoginItem::ID_KEY] = "rev1"
+      fake_boot(server: nil, servers_after: "2-2") { boot } # a terminal started one during the wait
+      assert BootStatus.read["server_found"]
+      ENV[LoginItem::ID_KEY] = "rev1"
+      fake_boot(server: nil, servers_after: nil) { boot }
+      refute BootStatus.read.key?("server_found")
+    end
+
+    # Value: protects=a bootout during the 15s wait leaves "failed" with `lan`, not "waiting"
+    # forever; fails_when=the trap is missing or drops lan; why_new=Ruby's rescue never sees a
+    # signal; seam=none (a real SIGTERM to a child); no_claim=launchd's timing
+    def test_a_signal_during_the_check_is_recorded
+      ENV[LoginItem::ID_KEY] = "rev1"
+      pid = fork do
+        fake_boot { boot(lan: ->(**) { sleep 30 }) }
+      end
+      sleep 0.05 until BootStatus.read&.dig("lan", "outcome") == "waiting"
+      Process.kill("TERM", pid)
+      _, status = Process.wait2(pid)
+      assert_equal "TERM", Signal.signame(status.termsig)
+      rec = BootStatus.read
+      assert_equal ["failed", "waiting", 143], [rec["outcome"], rec.dig("lan", "outcome"), rec["exit"]]
+    end
+
+    # Value: protects=the folder pass runs only for a watched reload of a launcher item (the
+    # nonce), and is killed at its bound; fails_when=it runs at an unattended login, or a
+    # stuck listing outlives boot (spike 9 case E); why_new=new; seam=a sleeping child;
+    # no_claim=macOS's folder prompt
+    def test_the_folder_pass_needs_a_watched_reload_and_is_bounded
+      ENV[LoginItem::ID_KEY] = "rev1"
+      calls = 0
+      fake_boot { boot(folders: ->(**) { calls += 1 }) }
+      assert_equal 0, calls, "no request, no folder pass"
+      BootRequest.write
+      ENV[LoginItem::ID_KEY] = "rev1"
+      fake_boot { boot(folders: ->(**) { calls += 1 }) }
+      assert_equal 1, calls
+      refute File.exist?(BootRequest.path), "single use"
+
+      dir = path("Documents", "proj")
+      FileUtils.mkdir_p(dir)
+      stub_method(Process, :spawn, ->(*, **) { Kernel.spawn("sleep", "30", pgroup: true) }) do
+        t = Time.now
+        Boot.touch_folders(sleeper: ->(s) { sleep s }, dirs: [dir], bound: 0.3)
+        assert_operator Time.now - t, :<, 5
+      end
+    end
+
+    # Value: protects=only folders macOS protects are listed, and never a network volume;
+    # fails_when=every project is listed or a dead SMB mount can be touched; why_new=new;
+    # seam=mount table injected; no_claim=none beyond protects
+    def test_only_protected_local_folders_are_listed
+      docs = File.join(Dir.home, "Documents", "proj")
+      code = path("code", "proj")
+      smb = "/Volumes/share/proj"
+      [docs, code].each { |d| FileUtils.mkdir_p(d) }
+      stub_method(File, :directory?, ->(d) { [docs, code, smb].include?(d) || Dir.exist?(d) }) do
+        mounts = ->(d) { !d.start_with?("/Volumes/share") }
+        dirs = Boot.protected_project_dirs([{ "path" => docs }, { "path" => code }, { "path" => smb }], mounts: mounts)
+        assert_equal [Paths.real_or_self(docs)], dirs
+      end
+    end
+
+    # ---- the item ----
+
+    # Value: protects=the revision follows the slices' LC_UUIDs (read with no tools) and
+    # Info.plist, matching MANIFEST; fails_when=the Mach-O walk breaks or Info.plist is left
+    # out; why_new=new; seam=none (the committed bundle); no_claim=macOS keys on the same bytes
+    def test_the_revision_reads_the_committed_launcher
+      skip "no launcher built" unless File.exist?(LAUNCHER)
+      manifest = File.read(File.expand_path("../launcher/MANIFEST", __dir__)).scan(/^uuid \S+ (\S+)/).flatten.map { |u| u.delete("-") }
+      assert_equal manifest.sort, LoginItem.macho_uuids(File.binread(LAUNCHER)).sort
+      assert_match(/\A\h{64}\z/, LoginItem.revision(LAUNCHER))
+      assert_empty LoginItem.macho_uuids("not a mach-o")
+    end
+
+    # Value: protects=shell_of in both shapes, and the shape an older release's rewrite leaves
+    # ([launcher, -l, -c, …]) reading as the fallback shell; fails_when=a shell named -l is
+    # rendered; why_new=new; seam=none; no_claim=none beyond protects
+    def test_shell_of_reads_both_shapes
+      assert_equal "/bin/zsh", LoginItem.shell_of(["/bin/zsh", "-l", "-c", "x"])
+      assert_equal "/opt/homebrew/bin/fish", LoginItem.shell_of(["/x/#{LoginItem::LAUNCHER_SUFFIX}", "/opt/homebrew/bin/fish", "-l"])
+      assert_equal LoginItem::FALLBACK_SHELL, LoginItem.shell_of(["/x/#{LoginItem::LAUNCHER_SUFFIX}", "-l", "-c", "x"])
+      refute LoginItem.launcher?("/x/switchboard.app/contents/macos/switchboard"), "case-sensitive"
+    end
+
+    def item(env: {}, launcher: LAUNCHER, opted_out: false)
+      LoginItem.render(shell: "/bin/zsh", bin: ENV["SWITCHBOARD_BIN"], env: env, log: "/s/boot.log", opted_out: opted_out, launcher: launcher)
+    end
+
+    def fields(xml)
+      args = xml[%r{<key>ProgramArguments</key>\s*<array>(.*?)</array>}m, 1].scan(%r{<string>(.*?)</string>}).flatten
+      env = xml[%r{<key>EnvironmentVariables</key>\s*<dict>(.*?)</dict>}m, 1].scan(%r{<key>(.*?)</key>\s*<string>(.*?)</string>}m).to_h
+      { "ProgramArguments" => args, "EnvironmentVariables" => env, "StandardOutPath" => "/s/boot.log" }
+    end
+
+    # Value: protects=the shape matrix: a fresh launcher or opted-out item isn't stale; an
+    # opted-out one stays out; a missing-app fallback and a pre-feature item migrate; a changed
+    # launcher revision is stale; the "-" shape heals (D3, D4); fails_when=expected and on
+    # render differently, or an opt-out is lost; why_new=new; seam=launcher path injected;
+    # no_claim=launchd
+    def test_expected_keeps_choices_and_migrates_the_rest
+      skip "no launcher built" unless File.exist?(LAUNCHER)
+      stub_method(LoginItem, :launcher_path, ->(*) { LAUNCHER }) do
+        fresh = item
+        assert_equal fresh, LoginItem.expected(fields(fresh)), "fresh launcher item"
+        out = item(opted_out: true)
+        assert_equal out, LoginItem.expected(fields(out)), "opted out stays out"
+        assert_equal "off", fields(LoginItem.expected(fields(out)))["EnvironmentVariables"][LoginItem::OPT_OUT_KEY]
+        old = item(launcher: nil)
+        assert_equal fresh, LoginItem.expected(fields(old)), "pre-feature or fallback migrates"
+        changed = fresh.sub(/(#{LoginItem::ID_KEY}<\/key>\s*<string>)\h+/, '\1oldrev')
+        assert_equal fresh, LoginItem.expected(fields(changed)), "a new launcher revision"
+        downgraded = fields(fresh)
+        downgraded["ProgramArguments"] = [LAUNCHER, "-l", "-c", downgraded["ProgramArguments"].last]
+        assert_equal fresh, LoginItem.expected(downgraded), "the - shape heals"
+      end
+      stub_method(LoginItem, :launcher_path, ->(*) {}) do
+        assert_equal item(launcher: nil), LoginItem.expected(fields(item(launcher: nil))), "no app: today's shape"
+        assert_equal :missing, LoginItem.shape(fields(item(launcher: nil)))
+      end
+    end
+
+    # Value: protects=the note prints for a move onto the launcher or a new revision, never for
+    # a plain bin-path rewrite, and follows the load result; fails_when=every upgrade nags;
+    # why_new=new; seam=none; no_claim=none beyond protects
+    def test_the_reload_note_prints_only_for_a_launcher_change
+      skip "no launcher built" unless File.exist?(LAUNCHER)
+      old = fields(item(launcher: nil))
+      assert_match(/allow "Switchboard" if macOS asks now/, LoginItem.lan_note(old, item, :loaded).first)
+      assert_match(/asks at your next login/, LoginItem.lan_note(old, item, :next_login).first)
+      assert_empty LoginItem.lan_note(fields(item), item, :loaded)
+      changed = fields(item)
+      changed["EnvironmentVariables"][LoginItem::ID_KEY] = "oldrev"
+      refute_empty LoginItem.lan_note(changed, item, :loaded)
+      assert_empty LoginItem.lan_note(old, item(opted_out: true), :loaded)
+    end
+
+    def print_out(args, env)
+      "#{LoginItem.service} = {\n\tstate = running\n\targuments = {\n#{args.map { |a| "\t\t#{a}" }.join("\n")}\n\t}\n\n" \
+        "\tenvironment = {\n#{env.map { |k, v| "\t\t#{k} => #{v}" }.join("\n")}\n\t}\n}\n"
+    end
+
+    # Value: protects=the loaded job is compared on arguments and the whole environment, and an
+    # unreadable print is :unknown (no signal); fails_when=a same-path launcher change or a
+    # changed TMUX_TMPDIR reads current, or a format change reads stale and loops upgrades;
+    # why_new=new; seam=launchctl print text; no_claim=launchd's format on every macOS
+    def test_loaded_current_is_tri_state
+      data = { "ProgramArguments" => %w[/l /bin/zsh -l -c x], "EnvironmentVariables" => { "TMUX_TMPDIR" => "/t", LoginItem::ID_KEY => "r1" } }
+      answer = ->(out) { stub_method(LoginItem, :launchctl, ->(*) { [out, "", Status.new(true)] }) { LoginItem.loaded_current?(data) } }
+      assert_equal :current, answer.call(print_out(data["ProgramArguments"], data["EnvironmentVariables"].merge("XPC" => "1")))
+      assert_equal :stale, answer.call(print_out(data["ProgramArguments"], { "TMUX_TMPDIR" => "/other", LoginItem::ID_KEY => "r1" }))
+      assert_equal :stale, answer.call(print_out(%w[/l /bin/bash -l -c x], data["EnvironmentVariables"]))
+      assert_equal :unknown, answer.call("some new format")
+    end
+
+    # Value: protects=only the Homebrew install's own binary refreshes, and an enabled, current
+    # item a failed migration left unloaded counts (bootout ok, bootstrap failed); fails_when=a
+    # clone takes over the item, or the unloaded item reads up to date; why_new=new;
+    # seam=installer and launchctl stubbed; no_claim=none beyond protects
+    def test_refreshable_needs_the_installed_homebrew_binary
+      FileUtils.mkdir_p(File.dirname(LoginItem.plist_path))
+      File.write(LoginItem.plist_path, "x")
+      stub_method(LoginItem, :stale?, -> { false }) do
+        stub_method(LoginItem, :status, -> { :not_loaded }) do
+          stub_method(LoginItem, :gui_session?, -> { true }) do
+            stub_method(Installer, :installed_bin?, -> { true }) do
+              stub_method(Installer, :homebrew?, -> { false }) { refute LoginItem.refreshable?, "a clone never refreshes" }
+              stub_method(Installer, :homebrew?, -> { true }) { assert LoginItem.refreshable?, "unloaded but current" }
+            end
+          end
+        end
+      end
+    end
+
+    # ---- readiness ----
+
+    def await(nonce, exit_code: nil, deadline: 45)
+      now = 0.0
+      out = exit_code ? "\tlast exit code = #{exit_code}\n" : "\tlast exit code = (never exited)\n"
+      stub_method(LoginItem, :launchctl, ->(*) { [out, "", Status.new(true)] }) do
+        LoginItem.await_ready(nonce, deadline: deadline, clock: -> { now }, sleeper: ->(s) { now += s })
+      end
+    end
+
+    # Value: protects=readiness reads this launch's record by nonce, so a job that finished
+    # before the first poll is still "started", an earlier record never counts, "started" with
+    # exit 1 is a failure, an early non-zero exit stops at once, and the deadline exits 0;
+    # fails_when=pid or time correlation returns; why_new=new; seam=launchctl and clock;
+    # no_claim=real launchd timing
+    def test_readiness_follows_this_launchs_record
+      BootStatus.write("origin" => "login_item", "outcome" => "started", "nonce" => "n1", "exit" => 0,
+                       "lan" => { "outcome" => "allowed" }, "at" => 1)
+      code, out, = await("n1")
+      assert_equal 0, code
+      assert_match(/running in the background; run `switchboard` to attach; Local Network: allowed/, out.first)
+      code, out, = await("n2", deadline: 1)
+      assert_equal 0, code
+      assert_match(/still starting/, out.first)
+      code, _out, err = await("n2", exit_code: 127)
+      assert_equal 1, code
+      assert_match(/exited 127 before switchboard started/, err.first)
+      BootStatus.write("origin" => "login_item", "outcome" => "started", "nonce" => "n3", "exit" => 1, "at" => 1)
+      code, _out, err = await("n3")
+      assert_equal 1, code
+      assert_match(/restore didn't start/, err.first)
+      BootStatus.write("origin" => "login_item", "outcome" => "already_running", "nonce" => "n4", "exit" => 0, "at" => 1)
+      assert_match(/keeps its current Local Network access/, await("n4")[1].first)
+    end
+
+    # Value: protects=a nonce is single use and expires, so a later login never mistakes an old
+    # request for its own; fails_when=consume leaves it or ignores age; why_new=new; seam=now
+    # injected; no_claim=none beyond protects
+    def test_a_boot_request_is_single_use_and_short_lived
+      nonce = BootRequest.write(now: Time.at(1000))
+      assert_equal nonce, BootRequest.consume(now: Time.at(1030))
+      assert_nil BootRequest.consume(now: Time.at(1030))
+      BootRequest.write(now: Time.at(1000))
+      assert_nil BootRequest.consume(now: Time.at(1000 + BootRequest::MAX_AGE + 1))
+    end
+
+    # ---- doctor ----
+
+    def doctor_lan(word, macos: true, server: "1-1")
+      out = nil
+      code = nil
+      stub_method(LoginItem, :macos?, -> { macos }) do
+        stub_method(Tmux, :server_identity, -> { server }) do
+          stub_method(LoginItem, :read, -> {}) do
+            out, = capture_io { code = Doctor.doctor_lan(probe: -> { word }) }
+          end
+        end
+      end
+      [code, out]
+    end
+
+    # Value: protects=`doctor --lan`'s one result token and exit code per answer, the refusal
+    # worded as observed with the restart last, and the reasons for unchecked (D: result
+    # contract); fails_when=a token or exit changes, or "refused" claims more than it saw;
+    # why_new=new; seam=probe injected; no_claim=run-shell in a real server
+    def test_doctor_lan_ends_with_one_token
+      code, out = doctor_lan("0")
+      assert_equal 0, code
+      assert_match(/may use your local network \(a test packet was allowed\).*\n\[lan-sent\]/m, out)
+      code, out = doctor_lan("65")
+      assert_equal 1, code
+      assert_match(/refused \(errno 65\); usually that's macOS Local Network permission, but a VPN route can do the same/, out)
+      assert_operator out.index("switch Switchboard off and on"), :<, out.index("restart tmux")
+      assert_match(/^\[lan-refused\]/, out)
+      assert_match(/^\[lan-unchecked\] offline/, doctor_lan("offline")[1])
+      assert_match(/^\[lan-unchecked\] no answer from the probe \(timeout\)/, doctor_lan("timeout")[1])
+      assert_match(/^\[lan-unchecked\] no tmux server running/, doctor_lan("0", server: nil)[1])
+      assert_match(/^\[lan-unchecked\] not macOS/, doctor_lan("0", macos: false)[1])
+    end
+
+    # Value: protects=exit 126/127 names the launcher only when its token is the log's last
+    # word (zsh exits 127 too); fails_when=the code alone is mapped; why_new=new; seam=log
+    # file; no_claim=none beyond protects
+    def test_spawn_failure_needs_the_launchers_token
+      FileUtils.mkdir_p(File.dirname(LoginItem.log_path))
+      File.write(LoginItem.log_path, "zsh: no such file or directory: /gone/switchboard\n")
+      out, = capture_io { Doctor.doctor_last_exit("127") }
+      refute_match(/launcher-spawn-failed/, out)
+      File.write(LoginItem.log_path, "[launcher-spawn-failed] couldn't start zsh: No such file or directory; fix: run switchboard doctor\n")
+      out, = capture_io { Doctor.doctor_last_exit("127") }
+      assert_match(/\[launcher-spawn-failed\].*`switchboard login-item on`.*--no-launcher/, out)
+    end
+
+    # ---- the cli ----
+
+    # Value: protects=conflicting or ineffective launcher flags are refused before anything is
+    # written; fails_when=install --no-launcher without --at-login is silently ignored;
+    # why_new=new; seam=none; no_claim=none beyond protects
+    def test_launcher_flags_are_checked_first
+      _out, err = capture_io { assert_equal 2, CLI.install(%w[--no-launcher]) }
+      assert_match(/\[unknown-flag\] install's --no-launcher goes with --at-login/, err)
+      _out, err = capture_io { assert_equal 2, CLI.login_item(%w[on --launcher --no-launcher]) }
+      assert_match(/\[unknown-flag\]/, err)
+      refute File.exist?(LoginItem.plist_path)
+    end
+  end
+end

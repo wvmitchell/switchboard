@@ -1,0 +1,117 @@
+#!/bin/zsh
+# Builds launcher/Switchboard.app from launcher/src/main.c and the bundle's Info.plist,
+# reproducibly, and rewrites launcher/MANIFEST. macOS credits Local Network permission to
+# the executable's bytes, so a rebuild that changes them asks every user again: run this only
+# for a deliberate launcher change, and commit the bundle and MANIFEST with it.
+#
+#   packaging/launcher/build            rebuild the committed bundle and MANIFEST
+#   packaging/launcher/build --verify   rebuild elsewhere and byte-compare with the committed bundle
+#
+# --verify exits 1 on a mismatch (naming the file) and 3 when this machine's toolchain isn't
+# the one MANIFEST records (its bytes could differ for that reason alone).
+set -euo pipefail
+
+ROOT=${0:A:h:h:h}
+LAUNCHER=$ROOT/launcher
+SRC=$LAUNCHER/src
+APP=$LAUNCHER/Switchboard.app
+MANIFEST=$LAUNCHER/MANIFEST
+BUNDLE_ID=com.github.wvmitchell.switchboard.launcher
+TARGET=13.0
+# <src> stands for the source directory, whose absolute path differs between machines.
+FLAGS='-Os -g0 -arch arm64 -arch x86_64 -ffile-prefix-map=<src>=.'
+# The GitHub runner image whose Xcode carries this toolchain (formula.yml runs --verify there),
+# and why; update both when the toolchain changes.
+RUNNER=macos-26
+RUNNER_NOTE="built with Command Line Tools 26.6, whose clang, ld and SDK Xcode 26.6 ships; macos-26 is the image that carries Xcode 26.x"
+
+die() { print -u2 -r -- "build: $2"; exit $1; }
+
+xcode_version() {
+  local v
+  if v=$(xcodebuild -version 2>/dev/null); then print -r -- ${(j: :)${(f)v}}
+  else print -r -- "CommandLineTools $(pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null | sed -n 's/^version: //p')"
+  fi
+}
+clang_version() { xcrun clang --version | head -1; }
+ld_version() { xcrun ld -v 2>&1 | head -1; }
+sdk_version() { print -r -- "$(xcrun --show-sdk-version) ($(xcrun --show-sdk-build-version))"; }
+
+# The lines whose values decide the output bytes; --verify refuses to judge without them.
+toolchain() {
+  print -r -- "toolchain clang $(clang_version)"
+  print -r -- "toolchain ld $(ld_version)"
+  print -r -- "toolchain sdk $(sdk_version)"
+  print -r -- "toolchain deployment-target $TARGET"
+  print -r -- "toolchain flags $FLAGS"
+}
+
+# build_into <dir>: a signed Switchboard.app in <dir>.
+build_into() {
+  local app=$1/Switchboard.app flags=(${=FLAGS})
+  mkdir -p $app/Contents/MacOS
+  cp $APP/Contents/Info.plist $app/Contents/Info.plist
+  MACOSX_DEPLOYMENT_TARGET=$TARGET ZERO_AR_DATE=1 \
+    xcrun clang ${flags//"<src>"/$SRC} $SRC/main.c -o $app/Contents/MacOS/Switchboard
+  codesign -f -s - -i $BUNDLE_ID $app 2>/dev/null || die 1 "codesign failed on $app"
+}
+
+bundle_files() { (cd $1 && find Switchboard.app -type f | LC_ALL=C sort); }
+
+write_manifest() {
+  local f
+  {
+    print -r -- "# launcher/Switchboard.app, written by packaging/launcher/build; don't edit by hand."
+    print -r -- "# --verify rebuilds with the toolchain below and byte-compares. The xcode line is what"
+    print -r -- "# built it; the runner is the GitHub image expected to ship the same clang, ld and SDK"
+    print -r -- "# ($RUNNER_NOTE)."
+    print -r -- "toolchain xcode $(xcode_version)"
+    toolchain
+    print -r -- "toolchain runner $RUNNER"
+    print -r -- "toolchain signing codesign -f -s - -i $BUNDLE_ID"
+    dwarfdump --uuid $APP/Contents/MacOS/Switchboard | awk '{ gsub(/[()]/, "", $3); print "uuid", $3, $2 }'
+    print -r -- "sha256 src/main.c $(shasum -a 256 $SRC/main.c | cut -d' ' -f1)"
+    for f in ${(f)"$(bundle_files $LAUNCHER)"}; do
+      print -r -- "sha256 $f $(shasum -a 256 $LAUNCHER/$f | cut -d' ' -f1)"
+    done
+  } > $MANIFEST.tmp
+  mv $MANIFEST.tmp $MANIFEST
+}
+
+verify() {
+  [[ -f $MANIFEST ]] || die 1 "no launcher/MANIFEST to verify against"
+  local recorded=$(grep -E '^toolchain (clang|ld|sdk|deployment-target|flags) ' $MANIFEST)
+  if [[ $recorded != "$(toolchain)" ]]; then
+    print -u2 -r -- "build: this toolchain isn't the one MANIFEST records, so the bytes can't be judged:"
+    { diff <(print -r -- $recorded) <(toolchain) || true; } | sed -n 's/^</  recorded:/p; s/^>/  running: /p' >&2
+    print -u2 -r -- "  select the matching Xcode (DEVELOPER_DIR or xcode-select) and run --verify again"
+    exit 3
+  fi
+  local tmp=$(mktemp -d) bad=0 f
+  trap "rm -rf ${(q)tmp}" EXIT
+  build_into $tmp
+  local built=$(bundle_files $tmp) committed=$(bundle_files $LAUNCHER)
+  for f in ${(f)"$(print -r -- "$built"$'\n'"$committed" | LC_ALL=C sort -u)"}; do
+    if [[ ! -f $LAUNCHER/$f ]]; then print -u2 -r -- "build: not committed: launcher/$f"; bad=1
+    elif [[ ! -f $tmp/$f ]]; then print -u2 -r -- "build: not rebuilt: launcher/$f"; bad=1
+    elif ! cmp -s $tmp/$f $LAUNCHER/$f; then print -u2 -r -- "build: differs from a rebuild: launcher/$f"; bad=1
+    fi
+  done
+  (( bad )) && exit 1
+  print -r -- "build: the committed bundle matches a fresh build byte for byte"
+}
+
+case ${1:-} in
+  --verify) verify ;;
+  "")
+    tmp=$(mktemp -d)
+    trap "rm -rf ${(q)tmp}" EXIT
+    build_into $tmp
+    # Keep Info.plist (the source of truth for the bundle's metadata); replace the rest.
+    rm -rf $APP/Contents/MacOS $APP/Contents/_CodeSignature
+    cp -R $tmp/Switchboard.app/Contents/MacOS $tmp/Switchboard.app/Contents/_CodeSignature $APP/Contents/
+    write_manifest
+    print -r -- "build: rebuilt launcher/Switchboard.app; commit it with launcher/MANIFEST"
+    ;;
+  *) die 2 "usage: packaging/launcher/build [--verify]" ;;
+esac

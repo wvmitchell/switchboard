@@ -12,15 +12,28 @@ module Switchboard
       stub_method(Pr, :authenticated?, -> { false }) { blk ? blk.call : Doctor.run(Config.new) }
     end
 
-    # Value: protects=the `doctor` verb reaching Doctor.run with the CLI's loaded config;
-    # fails_when=the dispatch line drops the verb or stops passing config; why_new=every other
-    # test calls Doctor directly; seam=none; no_claim=the rows themselves (tested below)
+    # Value: protects=the `doctor` verb reaching Doctor.run with the CLI's loaded config, --lan
+    # passed through and its exit code kept, an unknown flag refused; fails_when=the dispatch
+    # drops the verb, the config, the flag or the code; why_new=every other test calls Doctor
+    # directly; seam=none; no_claim=the rows themselves (tested below)
     def test_the_doctor_verb_runs_doctor_with_the_loaded_config
       File.write(Config.path, YAML.dump("worktree_root" => path("wts"), "projects" => []))
       CLI.instance_variable_set(:@config, nil)
       given = :unset
-      stub_method(Doctor, :run, ->(config) { given = config }) { CLI.run(%w[doctor]) }
-      assert_same CLI.config, given
+      code = lambda do |argv|
+        stub_method(Doctor, :run, lambda { |config, lan: false|
+          given = [config, lan]
+          lan ? 1 : 0
+        }) { assert_raises(SystemExit) { CLI.run(argv) }.status }
+      end
+      assert_equal 0, code.call(%w[doctor])
+      assert_equal [CLI.config, false], given
+      assert_equal 1, code.call(%w[doctor --lan])
+      assert_equal [CLI.config, true], given
+      given = :unset
+      _out, err = capture_io { assert_equal 2, code.call(%w[doctor --bogus]) }
+      assert_equal :unset, given
+      assert_match(/\[unknown-flag\] doctor doesn't take --bogus/, err)
     ensure
       CLI.instance_variable_set(:@config, nil)
     end
