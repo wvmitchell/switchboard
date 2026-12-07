@@ -767,14 +767,35 @@ every state:
 | blank | drifts, dimmer, in the lower half | wanders, dimmer |
 
 Everything moves, because the resting states are the common ones and a still tank would
-look dead. What needs you stands out by how it moves, and it's drawn on top: when two
-creatures overlap, the one tapping the glass is never hidden. A failed workspace simply
+look dead. What needs you stands out by how it moves, and a creature waiting on you
+comes forward to the glass, so nothing in the tank can hide it. A failed workspace simply
 leaves; the sidebar's red `✘` is where failure shows, and the tank stays placid.
 
 Moving the home sidebar's cursor onto a workspace makes its creature wiggle once in
-place, with a small bubble. That's how you learn which creature is which. It has its own
-move so it can never be mistaken for the sparkle leap, which only ever means a turn
-landed.
+place, with a small bubble, and swim to the front for a moment. That's how you learn
+which creature is which. It has its own move so it can never be mistaken for the
+sparkle leap, which only ever means a turn landed.
+
+### Fins, tails and depth
+
+Each creature has three poses, and its tail and fins swing through them as it swims. The
+tempo follows the state: a thinking creature sweeps a full stroke in about two-thirds of
+a second, one waiting on you in a second, a resting one in two, and a blank one in four.
+Every creature starts at its own point in the stroke and keeps its own pace, and a
+resting fish sometimes coasts for a moment, so the tank never beats in unison. The
+tempo is a second way to read the state, after how the creature moves.
+
+Fins, eyes, stripes and spines carry a fixed accent color per species. The body is the
+creature's own color, and it alone carries the state rules: dimmed for a blank
+workspace, bold while a finished turn is unviewed. An accent never takes its body's
+color, so a red fish still has visible fins.
+
+The tank has depth. The sign, the ship, the rock and each clump of weed sit at their own
+distance from the glass, and every creature drifts slowly nearer and farther as it
+swims, so over time it passes in front of and behind the scenery and the other
+creatures. A creature's body is solid, so whatever is in front hides what's behind it;
+only the gaps around a tail, fins or legs show the water through. Bubbles rise at the
+depth of whatever blew them.
 
 ### The sign
 
@@ -782,7 +803,8 @@ Every good aquarium has a bubbler, and this one is a town-limits sign, right of 
 fed by an air tube that comes down from the surface into its top:
 `◖═◗ Switchboard`, `pop. 21`, with a steady stream of bubbles rising off its top.
 The population is the number of workspaces in the tank, so it's the one figure the tank
-shows. Creatures swim in front of it, and it dims at night with the rest of the scenery.
+shows. Creatures pass in front of it and, now and then, behind it, and it dims at night with
+the rest of the scenery.
 
 ### Reading rules
 
@@ -798,17 +820,32 @@ know shows the scenery only, until the next reload brings the two back into agre
 ### Day, night and light terminals
 
 From 19:00 to 07:00 the scenery (surface, sand, weed, ship and rock) dims; creatures
-never do, so states stay readable. Every color the tank uses is a theme color that reads
-on a light terminal as well as a dark one, and the bubbles and marks use the terminal's
-own dim foreground rather than white, which would vanish on a white background.
+never do, so states stay readable. Resting creatures do slow down at night: their tails
+beat half again as slowly, while anything working or waiting on you keeps its pace.
+Every color the tank uses is a theme color that reads on a light terminal as well as a
+dark one, and the bubbles and marks use the terminal's own dim foreground rather than
+white, which would vanish on a white background.
 
 ### Small panes
 
 Scenery drops before anything overlaps. The sign goes first (it needs about 74 columns
 and 14 rows to hang clear of the ship and the rock), then the ship under 60 columns, the
 rock and weed under 36, and under 20 columns or 6 rows only the surface and sand are
-drawn. When
-you press `e`, the editor takes all but one row of the tank's pane, leaving a thin
+drawn.
+
+The creatures are big when there's room for them: the water has to be about three times
+the area the creatures cover, and wide and tall enough for two of the biggest side by
+side. A crowded or small tank draws every creature small instead, with the original
+one-color sprites, and switches back once there's room again, with a little slack so a single new
+workspace or a small resize doesn't flip it back and forth. All creatures share a size
+at any moment, so size never means anything about a workspace.
+
+To see the creatures without your own workspaces, run `bin/switchboard sandbox` from a
+checkout and give the tank pane about 120 by 24 cells. `SWITCHBOARD_TANK_HOUR=23` shows
+the night tank, and `SWITCHBOARD_TANK_SCALE=small` or `big` forces a size (see
+[Filesystem locations](reference-config.md#filesystem-locations)).
+
+When you press `e`, the editor takes all but one row of the tank's pane, leaving a thin
 waterline under it that says how to get back (quit the editor; `:q` for vi), and the
 tank fills back out when the editor closes. Nothing is
 killed, so nothing can go wrong with the pane while you edit.
