@@ -18,19 +18,27 @@ class Switchboard < Formula
     # Pin the interpreter: tmux panes run a non-interactive shell where
     # `env ruby` can resolve to system Ruby.
     inreplace "bin/switchboard", %r{\A#!/usr/bin/env ruby}, "#!#{formula_opt_bin("ruby")}/ruby"
-    libexec.install "bin", "lib", "switchboard.tmux"
+    libexec.install "bin", "lib", "switchboard.tmux", "launcher"
     bin.install_symlink libexec/"bin/switchboard"
     bin.install_symlink libexec/"bin/switchboard" => "sb"
   end
 
   def caveats
     <<~EOS
-      Wire switchboard into tmux (adds one line to your tmux.conf and writes
-      an empty config at ~/.config/switchboard/config.yml):
+      To start switchboard at login: `switchboard install --at-login`, allow
+      "Switchboard" when macOS asks to find devices on your local network, then
+      run `switchboard` to attach. Do this first: running `switchboard` before
+      it starts a server from your terminal, which the login item can't take over.
+
+      Otherwise, wire switchboard into tmux (adds one line to your tmux.conf
+      and writes an empty config at ~/.config/switchboard/config.yml):
         switchboard install
 
       Then run `switchboard` (or `sb`) from any shell. `switchboard doctor`
       checks the setup. To update later: `switchboard upgrade`.
+
+      After `brew upgrade switchboard`, run `switchboard upgrade`: it moves
+      start-at-login onto Switchboard.app.
 
       Moving from a git clone? Run `switchboard uninstall` from the clone
       first, then `switchboard install` here (inside tmux, or reload tmux
@@ -55,5 +63,17 @@ class Switchboard < Formula
     out = shell_output("#{bin}/switchboard install --print-tmux --no-codex-hooks")
     assert_match "#{opt_libexec}/switchboard.tmux", out
     refute_match "Cellar", out
+
+    if OS.mac?
+      # Local Network permission is credited to the launcher's per-slice LC_UUIDs; a
+      # harmless re-sign changes the file's hash but not these.
+      app = libexec/"launcher/Switchboard.app"
+      exe = app/"Contents/MacOS/Switchboard"
+      assert_predicate exe, :executable?
+      system "codesign", "-v", app
+      recorded = (libexec/"launcher/MANIFEST").read.scan(/^uuid (\S+) (\S+)$/).sort
+      actual = shell_output("dwarfdump --uuid #{exe}").scan(/^UUID: (\S+) \((\S+)\)/).map(&:reverse).sort
+      assert_equal recorded, actual
+    end
   end
 end

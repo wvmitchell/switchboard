@@ -1,0 +1,5 @@
+# The prebuilt launcher bundle: macOS credits Local Network permission to its exact bytes,
+# so git must never diff, merge or convert them (launcher/MANIFEST records their hashes).
+# src/main.c and MANIFEST stay text for review. Nothing under launcher/ is export-ignored:
+# the release tarball must carry the bundle, its exec bit and _CodeSignature.
+launcher/Switchboard.app/** binary

@@ -1363,6 +1363,42 @@ config and state live, where Claude and Codex keep theirs, and a proxy. Your `PA
 captured too, minus anything inside a project or a temporary folder: a program found there
 would run unattended at every login, chosen by whatever that folder holds.
 
+**Why it starts through Switchboard.app.** Since macOS 15, a program needs permission to reach
+devices on the local network, and macOS credits that permission to the *responsible* app: the
+one a command-line process was started from. Started from iTerm, tmux borrows iTerm's. Started
+by launchd through a login shell, it has no app at all, so every tool in a restored session
+(Homebrew's Python, a NAS client, a dev server) fails with a misleading `No route to host`
+(errno 65). So the item starts with a tiny app, `Switchboard.app`, whose only job is to start
+the login shell and wait for it. launchd running an app's executable directly makes that app
+responsible, and the tmux server started under it keeps the permission after the app exits,
+for as long as the server lives. The first time, macOS asks once, in Switchboard's name, on
+the Mac's own screen; the prompt waits there until someone answers, and the answer reaches
+sessions that are already running.
+
+Before it starts the tmux server, `boot` checks the answer by sending one mDNS query (the
+router is exempt from the permission, so it can't be the test), from the Mac's Wi-Fi or
+Ethernet interface: VM bridges keep routes when Wi-Fi is off, and a query through one would
+look allowed with no network at all. While macOS is still asking, it waits up to 15 seconds,
+so a server started right after a "yes" is born with it; it never stops `boot` from starting.
+
+macOS ties the permission to the app's exact bytes, its Mach-O UUID and its Info.plist: a
+rebuilt app is a new app, asked about again, even with the same bundle ID. So the app is built
+once and committed prebuilt, with its source and a manifest beside it, and changes only on
+purpose. When it does change, `switchboard upgrade` reloads the item while you're at the
+keyboard, so the one new prompt lands then rather than at an unattended login. The app runs
+whatever command it's given, so any program running as you could start it and borrow
+Switchboard's permissions, Local Network and any folder access you granted it, just as it
+could script a terminal app that holds them; these permissions aren't a boundary against your
+own code, and the app sits where anyone who could replace it could already replace
+`switchboard` itself. `switchboard login-item on --no-launcher` leaves it out, for a Mac
+whose policy won't run an ad-hoc signed app at login.
+
+Folder prompts change name too: a session started at login that opens a project in Documents,
+Desktop, Downloads or on an external volume is now asked about in Switchboard's name, not
+zsh's. During the reload an upgrade or `login-item on` does, `boot` lists (never reads) any of
+your projects in those places, so those prompts appear while you're there; a listing still
+waiting on an unanswered prompt is stopped after ten seconds.
+
 **What it doesn't do.** It brings switchboard back once you're logged in, so the promise is
 "at login". Coming back after a power cut with nobody there also needs macOS to start up after a
 power failure and to log in by itself, and macOS allows automatic login only with FileVault off.

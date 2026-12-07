@@ -327,6 +327,16 @@ Re-verifying one doesn't advance the others.
   tables, `send-keys`, `capture-pane`); search `lib/` for a command when in doubt. When
   the installed tmux moves, run `bin/test-smoke`, which drives the real thing.
 
+- **macOS Local Network permission**, which the login item's Switchboard.app relies on
+  ([agent presence § After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login)):
+  `sw_vers -productVersion`, and Apple's beta and release notes for "Local Network",
+  "TCC" or "privacy" changes. On each new macOS major release's **beta**, not just the final
+  release, re-run the experiment in CLAUDE.md's list: the permission credited to an app
+  launchd starts directly, keyed by its bytes, accepted ad-hoc signed, kept by a daemonized
+  tmux, and answered prompts reaching running servers. `switchboard doctor --lan` is the
+  quick detector on the maintainer's Mac. If a release starts keying the permission on a
+  signing identity, the pre-decided fix is Developer ID signing; open an issue.
+
 A drift finding proposes the follow-up: "re-verify X live, then update the 'last
 verified' line in CLAUDE.md", or "open an issue".
 

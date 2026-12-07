@@ -3,6 +3,7 @@
 require "yaml"
 require "fileutils"
 require "shellwords"
+require "timeout"
 require_relative "support/paths"
 
 module Switchboard
@@ -64,7 +65,8 @@ module Switchboard
       when "prune"             then prune(argv.drop(1))
       when "sandbox"           then Sandbox.run
       when "quit"              then quit
-      when "doctor"            then Doctor.run(config)
+      when "doctor"            then exit(doctor(argv.drop(1)))
+      when "__lan-probe"       then exit(lan_probe)
       when "version", "-v", "--version" then puts("switchboard #{VERSION}")
       when "help", "-h", "--help"       then help
       else
@@ -84,7 +86,18 @@ module Switchboard
     # command with no manual `tmux` first and no key to remember. Already inside
     # tmux it just toggles the sidebar (summon or dismiss, session-wide), like the key.
     def start
-      ENV["TMUX"] ? Tmux.toggle_sidebar : Tmux.go_home
+      ENV["TMUX"] ? Tmux.toggle_sidebar : (lan_wait_hint || Tmux.go_home)
+    end
+
+    # A server started from this terminal while start at login is still waiting on the Local
+    # Network prompt keeps the terminal's access for its whole life, so say so first.
+    def lan_wait_hint
+      rec = BootStatus.last_login
+      return nil unless rec && rec["outcome"] == "starting" && rec.dig("lan", "outcome") == "waiting" && Time.now.to_i - rec["at"].to_i < 60
+
+      warn "start at login is still checking Local Network; answer the prompt on this Mac's screen or wait a few seconds, " \
+           "so your sessions start under Switchboard (a server started now keeps this terminal's access)"
+      nil
     end
 
     # Summon or dismiss the sidebar session-wide (direction read from the current
@@ -100,13 +113,18 @@ module Switchboard
     # Stand switchboard up from a fresh clone: PATH symlink + tmux wiring + an
     # empty config. `--no-tmux` skips the tmux.conf edit; `--print-tmux` prints
     # the line instead of writing it; `--tmux-conf PATH` targets a specific conf.
-    INSTALL_FLAGS = %w[--no-tmux --print-tmux --codex-hooks --no-codex-hooks --at-login].freeze
+    INSTALL_FLAGS = %w[--no-tmux --print-tmux --codex-hooks --no-codex-hooks --at-login --no-launcher].freeze
 
     # Exit code. Every flag is checked before anything is touched: a typo never installs
     # (or uninstalls) something other than what was asked.
     def install(args)
-      return 2 if unknown_flags?("install", args, INSTALL_FLAGS, "switchboard install [--at-login] [--no-tmux] [--print-tmux] " \
+      return 2 if unknown_flags?("install", args, INSTALL_FLAGS, "switchboard install [--at-login [--no-launcher]] [--no-tmux] [--print-tmux] " \
                                                                  "[--tmux-conf <file>] [--codex-hooks|--no-codex-hooks]")
+      if args.include?("--no-launcher") && !args.include?("--at-login")
+        warn "[unknown-flag] install's --no-launcher goes with --at-login; changed: nothing; fix: switchboard install --at-login --no-launcher " \
+             "(reference-cli.md#start-at-login-unknown-flag)"
+        return 2
+      end
 
       ok = Installer.install(
         no_tmux: args.include?("--no-tmux"),
@@ -114,7 +132,7 @@ module Switchboard
         conf: flag_value(args, "--tmux-conf"),
         codex_hooks: codex_hooks_flag(args)
       )
-      login = args.include?("--at-login") ? login_item_on("the rest of install completed; only start at login was skipped") : 0
+      login = args.include?("--at-login") ? login_item_on("the rest of install completed; only start at login was skipped", launcher: args.include?("--no-launcher") ? false : nil) : 0
       ok == false || login != 0 ? 1 : 0
     end
 
@@ -129,10 +147,13 @@ module Switchboard
       true
     end
 
-    # `login-item on|off|status`: switchboard starting at login (macOS).
+    # `login-item on|off|status`: switchboard starting at login (macOS). `on` keeps an item's
+    # opt-out unless --launcher says otherwise.
     def login_item(args)
       case args
       when ["on"] then login_item_on("nothing")
+      when %w[on --launcher] then login_item_on("nothing", launcher: true)
+      when %w[on --no-launcher] then login_item_on("nothing", launcher: false)
       when ["off"]
         _code, lines = LoginItem.off
         lines.each { |l| puts l }
@@ -141,21 +162,32 @@ module Switchboard
         puts login_item_status_line
         0
       else
-        warn "[unknown-flag] login-item doesn't take #{args.join(' ')}; changed: nothing; fix: switchboard login-item on|off|status " \
-             "(reference-cli.md#start-at-login-unknown-flag)"
+        warn "[unknown-flag] login-item doesn't take #{args.join(' ')}; changed: nothing; fix: switchboard login-item " \
+             "on [--launcher|--no-launcher]|off|status (reference-cli.md#start-at-login-unknown-flag)"
         2
       end
     end
 
-    def login_item_on(changed_on_refusal)
-      code, lines, problems, changed = LoginItem.on(config)
+    def login_item_on(changed_on_refusal, launcher: nil)
+      code, lines, problems, changed, nonce = LoginItem.on(config, launcher: launcher)
       lines.each { |l| puts l }
-      problems.each { |p| warn LoginItem.line(p, p.token == "login-item-load-failed" ? "the item is written" : changed_on_refusal) }
+      problems.each { |p| warn LoginItem.line(p, changed_on(p, changed_on_refusal)) }
       return code unless code.zero?
 
+      if nonce
+        code, ready_out, ready_err = LoginItem.await_ready(nonce)
+        ready_out.each { |l| puts l }
+        ready_err.each { |l| warn l }
+        return code unless code.zero?
+      end
       puts LoginItem.macos_chain_note if changed
       puts "Check it with `switchboard doctor`."
       0
+    end
+
+    def changed_on(problem, refusal)
+      { "login-item-load-failed" => "the item is written", "launcher-missing" => "the item is written in today's shape" }
+        .fetch(problem.token, refusal)
     end
 
     def login_item_status_line
@@ -164,7 +196,40 @@ module Switchboard
                disabled: "switched off in System Settings > General > Login Items" }.fetch(state)
       boot = BootStatus.last_login
       last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : ""
-      "login item: #{what}#{last unless state == :absent}"
+      drift = state == :loaded && LoginItem.loaded_current? == :stale ? "; launchd still runs an older copy of it (`switchboard login-item on` reloads it)" : ""
+      "login item: #{what}#{"; #{login_item_shape}" unless state == :absent}#{drift}#{last unless state == :absent}"
+    end
+
+    def login_item_shape
+      { launcher: "through Switchboard.app (Local Network access)",
+        old: "today's shape, without Local Network access (`switchboard upgrade` moves it onto Switchboard.app)",
+        opted_out: "without Switchboard.app (opted out with --no-launcher)",
+        missing: "without Local Network access: Switchboard.app is missing at " \
+                 "#{File.join(Installer.repo_root, 'launcher', LoginItem::LAUNCHER_SUFFIX)} (brew reinstall wvmitchell/switchboard/switchboard)" }
+        .fetch(LoginItem.shape, "unreadable")
+    end
+
+    # `doctor [--lan]`: --lan also tests Local Network from inside the tmux server, which can
+    # make macOS ask the app that started it, so plain doctor never does.
+    def doctor(args)
+      unless (args - ["--lan"]).empty?
+        warn "[unknown-flag] doctor doesn't take #{(args - ['--lan']).join(' ')}; changed: nothing; fix: switchboard doctor [--lan] " \
+             "(reference-cli.md#doctor---lan)"
+        return 2
+      end
+
+      Doctor.run(config, lan: args.include?("--lan"))
+    end
+
+    # Hidden: run by doctor inside the tmux server. Prints one word: 0 (sent), an errno, or
+    # offline. Stops itself so a client that gave up can't leave it running.
+    def lan_probe
+      result = Timeout.timeout(3) { LanProbe.check(budget: 1.0) }
+      puts(result["outcome"] == "offline" ? "offline" : (result["errno"] || result["outcome"]).to_s)
+      0
+    rescue Timeout::Error
+      puts "timeout"
+      0
     end
 
     # `boot [--from-login-item]`: start without attaching. The flag is the plist's, saying who ran it.
@@ -1122,7 +1187,9 @@ module Switchboard
           switchboard install      symlink onto PATH + wire tmux bindings + empty config
                                      (--no-tmux | --print-tmux | --tmux-conf PATH | --at-login: also start at login, macOS)
           switchboard uninstall    reverse install (symlink + tmux bindings + the login item)
-          switchboard login-item on|off|status   start switchboard at login (macOS, Homebrew), and bring back what was running
+          switchboard login-item on|off|status   start switchboard at login (macOS, Homebrew), and bring back what was running;
+                                   it starts through Switchboard.app (Local Network access); on --no-launcher leaves it out,
+                                   on --launcher puts it back
           switchboard boot         start switchboard without attaching a terminal (the login item runs this)
           switchboard upgrade      update to the newest release (Homebrew, or a fast-forward pull in a clone) and re-wire tmux + hooks
           switchboard init         create an empty config (no projects yet)
@@ -1151,7 +1218,7 @@ module Switchboard
           switchboard tank         home's aquarium: every workspace a creature that moves like its dot (home runs it; ↵ in it gives a shell)
           switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too); their agents resume the next time switchboard starts
           switchboard resume-all [--dry-run] [--no-wait]  bring back the workspaces that were running before switchboard last went down (runs on its own at start; waits up to 2 min for the network unless --no-wait; --dry-run: say what would come back)
-          switchboard doctor       check dependencies + config
+          switchboard doctor [--lan]  check dependencies + config; --lan also tests the tmux server's Local Network access
           switchboard help         show this help
 
         in the sidebar
