@@ -1,13 +1,22 @@
 name: test
 
 on:
+  # main only: a branch gets its run from its pull request, so a PR commit runs once.
+  # release.yml gates on main's push runs.
   push:
+    branches: [main]
   pull_request:
   # Weekly, with no push needed: catches drift outside the repo (a runner image
   # retired, a new setup-ruby/Ruby build) on a quiet week. Monday 10:17 UTC,
   # just before the morning monitor check reads it.
   schedule:
     - cron: '17 10 * * 1'
+
+# A new push to a PR cancels that PR's older run. Keyed by PR number (fork branches can
+# share a name); main and scheduled runs key by run id, so none is ever cancelled.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

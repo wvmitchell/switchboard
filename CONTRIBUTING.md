@@ -166,7 +166,8 @@ without it and asserts an untrusted block writes no state (the case behind `doct
    that fails before and passes after.
 3. `bin/test` is green locally.
 4. Open a PR against `main`. CI (`.github/workflows/test.yml`) runs the suite on
-   Ruby 3.3 and 4.0.
+   Ruby 3.3 and 4.0. CI starts once the PR is open (a draft is enough; a branch push
+   alone runs nothing), and a new push cancels the PR's previous run.
 
 Keep changes focused. If you spot adjacent tech debt, note it in
 [TODOS.md](TODOS.md) (which records *what*, *why*, and *where to start* for
