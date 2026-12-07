@@ -24,7 +24,8 @@ agents: write them as readable explanation, not this file's compressed style.
 ## Commands
 
 ```sh
-bin/test                   # the offline stdlib-Minitest suite (bin/test <file> for one)
+bin/test -j 4              # the offline stdlib-Minitest suite, one process per file
+bin/test                   # the same suite serially, in one process (bin/test <file> for one)
 bin/test-smoke             # the real-tmux smoke layer (boots its own server; needs tmux)
 bin/switchboard sandbox    # dogfood THIS checkout's sidebar in a throwaway tmux, torn down on detach
 bin/switchboard doctor     # check tmux/git/gh, config, install wiring, hooks, links

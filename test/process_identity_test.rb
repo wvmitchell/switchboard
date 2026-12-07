@@ -70,7 +70,8 @@ module Switchboard
 
     # Value: protects=terminate_group is bounded: a group that ignores TERM still dies (KILL) within its grace; fails_when=the KILL escalation is dropped or the grace wait is open-ended, so a stalled fetch/add pins the worker forever; why_new=no test drives terminate_group or wait_within directly; seam=none; no_claim=which helpers a real git forks
     def test_terminate_group_escalates_to_kill_for_a_group_ignoring_term
-      pid = Process.spawn("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done", pgroup: true)
+      # Bounded (~10 s): if this test is KILLed before its ensure, the loop still ends.
+      pid = Process.spawn("sh", "-c", "trap '' TERM; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done", pgroup: true)
       sleep 0.2 # let the trap install before the TERM lands
       started = Time.now
       ProcessIdentity.terminate_group(pid, grace: 0.5)

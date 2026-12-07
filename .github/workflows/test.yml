@@ -19,17 +19,19 @@ jobs:
         # The stdlib-Minitest suite on the documented floor (3.3, the oldest Ruby
         # still getting security fixes upstream — #35) and the newest release, the
         # one Homebrew's `ruby` hands formula installs. No `bundle install` — the
-        # whole point is zero gem dependencies on a clean runner.
+        # whole point is zero gem dependencies on a clean runner. 4.0 runs one process
+        # per file (`-j 4`, fast); 3.3 stays serial in one process, so CI still catches
+        # one file's state leaking into another, which separate processes can't see.
         include:
-          - { ruby: '3.3', os: ubuntu-latest }
-          - { ruby: '4.0', os: ubuntu-latest }
+          - { ruby: '3.3', os: ubuntu-latest, jobs: '' }
+          - { ruby: '4.0', os: ubuntu-latest, jobs: '-j 4' }
     name: ruby ${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: ${{ matrix.ruby }}
-      - run: ruby bin/test
+      - run: ruby bin/test ${{ matrix.jobs }}
 
   # The real-tmux smoke layer (issue #104): boots an actual tmux server on an isolated
   # socket and drives the real binary through the create -> switch -> toggle -> new-window

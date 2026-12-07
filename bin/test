@@ -10,11 +10,29 @@
 #   bin/test                              # whole suite
 #   bin/test test/config_test.rb          # one (or several) files
 #   bin/test --seed 123 -n /sanitize/     # minitest flags pass straight through
+#   bin/test -j 4                         # split across 4 processes, one per file
 #
 # Args naming a test file are loaded; everything else (minitest flags like
 # --seed/-n/--verbose and their values) is left in ARGV for minitest to parse.
+# `-j` (and --help) hand off to test/support/runner.rb before any test loads.
 test_dir = File.expand_path("../test", __dir__)
 $LOAD_PATH.unshift(test_dir)
+
+if ARGV.any? { |a| a.match?(/\A(-j|--jobs)/) || %w[-h --help].include?(a) }
+  require_relative "../test/support/runner"
+  runner = Switchboard::TestRunner
+  begin
+    plan = runner.parse(ARGV)
+    if plan[:mode] == :help
+      puts runner::USAGE
+      exit 0
+    end
+    exit runner.run(plan) if plan[:mode] == :parallel
+  rescue runner::Error => e
+    warn "bin/test: #{e.message}"
+    exit 2
+  end
+end
 
 file_args = ARGV.select { |a| a.end_with?("_test.rb") }
 ARGV.replace(ARGV - file_args) # leave only minitest flags (--seed, -n, …) for autorun

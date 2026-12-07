@@ -38,7 +38,8 @@ up an edit without detaching.
 The suite is stdlib Minitest (it ships with Ruby), so there's nothing to install.
 
 ```sh
-bin/test                              # the whole suite
+bin/test -j 4                         # the whole suite, 4 processes, one per file
+bin/test                              # the whole suite, serially in one process
 bin/test test/config_test.rb          # one file (or several)
 bin/test --seed 123 -n /sanitize/     # minitest flags pass straight through
 ```
@@ -46,6 +47,12 @@ bin/test --seed 123 -n /sanitize/     # minitest flags pass straight through
 `bin/test` puts `test/` on the load path and loads the requested files; minitest's
 `autorun` hook runs them and sets the exit status, so CI and `&&` chains see
 failures.
+
+With `-j`, each test file runs in its own process (bare `-j` uses one per core, up
+to 8). A failing file ends with the command that reruns just that file with the
+same seed. Separate processes can't see one file leaving state behind for the
+next, so CI's Ruby 3.3 job runs serially: a failure only that job shows reproduces
+with `bin/test --seed <seed from the log>` (the whole suite, serially), not one file.
 
 ### Tests run fully offline, against a sandbox
 
