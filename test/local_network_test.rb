@@ -168,7 +168,12 @@ module Switchboard
       pid = fork do
         fake_boot { boot(lan: ->(**) { sleep 30 }) }
       end
-      sleep 0.05 until BootStatus.read&.dig("lan", "outcome") == "waiting"
+      deadline = Time.now + 10
+      until BootStatus.read&.dig("lan", "outcome") == "waiting"
+        flunk "the child exited before the check: #{BootStatus.read.inspect}" if Process.wait(pid, Process::WNOHANG)
+        flunk "the check never started" if Time.now > deadline
+        sleep 0.05
+      end
       Process.kill("TERM", pid)
       _, status = Process.wait2(pid)
       assert_equal "TERM", Signal.signame(status.termsig)
@@ -207,11 +212,24 @@ module Switchboard
       docs = File.join(Dir.home, "Documents", "proj")
       code = path("code", "proj")
       smb = "/Volumes/share/proj"
-      [docs, code].each { |d| FileUtils.mkdir_p(d) }
-      stub_method(File, :directory?, ->(d) { [docs, code, smb].include?(d) || Dir.exist?(d) }) do
-        mounts = ->(d) { !d.start_with?("/Volumes/share") }
-        dirs = Boot.protected_project_dirs([{ "path" => docs }, { "path" => code }, { "path" => smb }], mounts: mounts)
-        assert_equal [Paths.real_or_self(docs)], dirs
+      mounts = ->(d) { !d.start_with?("/Volumes/share") }
+      # Chosen by path alone: a stat could block on an unanswered folder prompt or a dead mount.
+      touch = ->(*) { flunk "selection touched the filesystem" }
+      stub_method(File, :directory?, touch) do
+        stub_method(File, :realpath, touch) do
+          dirs = Boot.protected_project_dirs([{ "path" => docs }, { "path" => code }, { "path" => smb }], mounts: mounts)
+          assert_equal [docs], dirs
+        end
+      end
+    end
+
+    # Value: protects=a probe that hangs in the server is reported as no answer within the cap,
+    # never as a crash, even if the client exits as the cap fires; fails_when=the timeout path
+    # raises ESRCH or waits forever; why_new=every other doctor --lan test injects the probe;
+    # seam=Process.spawn stubbed with a sleeper; no_claim=tmux run-shell itself (smoke)
+    def test_the_in_server_probe_times_out_cleanly
+      stub_method(Process, :spawn, ->(*, **) { Kernel.spawn("sleep", "5") }) do
+        assert_equal "timeout", Doctor.lan_probe_in_server(0.2)
       end
     end
 

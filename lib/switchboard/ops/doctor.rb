@@ -318,13 +318,20 @@ module Switchboard
         text.to_s.lines.last.to_s.strip
       end
     rescue Timeout::Error
-      Process.kill("KILL", pid)
-      Process.wait(pid)
+      reap(pid)
       "timeout"
     rescue SystemCallError
       "timeout"
     ensure
       out&.close
+    end
+
+    # The client may have exited on its own just as the cap fired.
+    def reap(pid)
+      Process.kill("KILL", pid)
+      Process.wait(pid)
+    rescue SystemCallError
+      nil
     end
 
     # launchd's view of the job: its state and last exit code, from `launchctl print`.

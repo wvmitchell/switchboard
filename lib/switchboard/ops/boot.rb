@@ -184,7 +184,7 @@ module Switchboard
     def touch_folders(sleeper:, dirs: protected_project_dirs, bound: FOLDER_BOUND)
       return if dirs.empty?
 
-      pid = Process.spawn("/bin/sh", "-c", 'for d; do ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
+      pid = Process.spawn("/bin/sh", "-c", 'for d; do [ -d "$d" ] || continue; ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
                           in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true)
       (bound * 10).ceil.times do
         return if Process.wait(pid, Process::WNOHANG)
@@ -197,11 +197,11 @@ module Switchboard
       nil
     end
 
+    # Chosen by path alone: a stat of a folder whose prompt is unanswered, or on a dead mount,
+    # would block boot itself, so only the bounded child touches the filesystem.
     def protected_project_dirs(projects = Config.new.projects, mounts: local_mounts)
-      roots = PROTECTED.map { |d| Paths.real_or_self(File.join(Dir.home, d)) }
-      projects.filter_map { |p| p["path"] }.map { |d| Paths.real_or_self(File.expand_path(d)) }.uniq.select do |dir|
-        next false unless File.directory?(dir)
-
+      roots = PROTECTED.map { |d| File.join(Dir.home, d) }
+      projects.filter_map { |p| p["path"] }.map { |d| File.expand_path(d) }.uniq.select do |dir|
         roots.any? { |r| dir == r || dir.start_with?("#{r}/") } || (dir.start_with?("/Volumes/") && mounts.call(dir))
       end
     rescue StandardError
