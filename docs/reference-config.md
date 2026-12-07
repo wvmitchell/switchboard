@@ -596,6 +596,7 @@ A few more files and behaviors can be redirected the same way:
 | How long a restore waits for an agent's provider to answer before resuming it | none when a sidebar starts it, about 2 minutes by hand, no limit at login | `$SWITCHBOARD_RESTORE_NET_WAIT` (seconds, `0` for none) |
 | The address a restore checks before resuming an agent | `api.anthropic.com:443` (Claude), `api.openai.com:443` (Codex), or the `$HTTPS_PROXY` host unless `$NO_PROXY` covers the provider | `$SWITCHBOARD_NET_PROBE` (`host:port`) |
 | The hour the home tank draws (its scenery dims from 19:00 to 07:00) | the clock's | `$SWITCHBOARD_TANK_HOUR` (a whole hour, 0 to 23, read by the tank; to see the night tank by day) |
+| The size of the home tank's creatures | big when there's room for them, small when the tank is crowded or small | `$SWITCHBOARD_TANK_SCALE` (`big` or `small`, read by the tank; `big` still gives way when the pane is too small for big creatures) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.

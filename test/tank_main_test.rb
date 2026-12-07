@@ -134,5 +134,55 @@ module Switchboard
       r&.close
       w&.close
     end
+
+    # Value: protects=recovery instructions survive a drawing fault and Enter still opens a
+    # shell; fails_when=still rescues only StandardError, or the fallback calls the renderer;
+    # why_new=the creature painter is new; seam=none; no_claim=a real terminal (IO doubles)
+    def test_a_still_frame_that_cannot_draw_says_what_to_do_and_enter_still_works
+      r, w = IO.pipe
+      out = StringIO.new
+      runner = Tank::Runner.new(pane: "%1", bin: nil, stdin: r, stdout: out)
+      result = nil
+      stub_method(TankLog, :write, ->(*, **) {}) do
+        stub_method(Tmux, :set_pane_option, ->(*) {}) do
+          stub_method(Tmux, :pane_option, ->(*) { nil }) do
+            stub_method(Tmux, :untag_tank, ->(*) {}) do
+              stub_method(runner, :draw, ->(**) { raise SystemStackError, "deep" }) do
+                t = Thread.new { result = runner.send(:still, RuntimeError.new("boom")) }
+                sleep 0.2
+                w.write("\r")
+                t.join(3)
+              end
+            end
+          end
+        end
+      end
+      assert_includes out.string, "switchboard doctor"
+      assert_includes out.string, "switchboard reload-sidebars"
+      assert_equal Tank::Runner::HANDOFF, result, "Enter hands over even after a stack overflow"
+    ensure
+      r&.close
+      w&.close
+    end
+
+    def test_a_working_tank_never_drops_to_the_idle_frame_rate
+      runner = Tank::Runner.new(pane: "%1", bin: nil, stdin: StringIO.new, stdout: StringIO.new)
+      model = runner.instance_variable_get(:@model)
+      runner.instance_variable_set(:@last_change, runner.send(:clock) - Tank::Runner::IDLE_AFTER - 1)
+      stub_method(model, :busy?, ->(_now) { true }) { refute runner.send(:idle?), "an agent is thinking" }
+      stub_method(model, :busy?, ->(_now) { false }) { assert runner.send(:idle?) }
+    end
+
+    def test_the_scale_override_reaches_the_model
+      ENV["SWITCHBOARD_TANK_SCALE"] = "small"
+      runner = Tank::Runner.new(pane: "%1", bin: nil, stdin: StringIO.new, stdout: StringIO.new)
+      model = runner.instance_variable_get(:@model)
+      model.resize(224, 67)
+      model.apply({ status: :ok, written_at: Time.now.to_f, selected: nil,
+                    fish: [{ id: "a", state: :done, sparkling: false, unviewed: false, look: 0 }] }, now: Time.now.to_f)
+      assert_equal :small, model.scale
+    ensure
+      ENV.delete("SWITCHBOARD_TANK_SCALE")
+    end
   end
 end
