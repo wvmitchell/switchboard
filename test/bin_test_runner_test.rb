@@ -129,7 +129,8 @@ module Switchboard
       out, err, st = run_bin("-j", "2", "-n", "test_b0", *files)
       assert st.success?, out + err
       assert_includes out, "1 runs, 1 assertions, 0 failures, 0 errors, 0 skips"
-      assert_includes err, "no match"
+      # minitest 6 (and late 5.x) exits 1 on a filter miss; 5.20 (Ruby 3.3's bundled one) exits 0.
+      assert_match(%r{^\[\d/2\] a_test\.rb .* (no match|ok)$}, err)
       _, _, none = run_bin("-j", "2", "-n", "test_zz", *files)
       assert_equal 1, none.exitstatus, "nothing ran anywhere"
       { "c_test.rb" => "Minitest.after_run { raise 'cleanup failed' }",

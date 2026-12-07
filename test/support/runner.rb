@@ -266,13 +266,16 @@ module Switchboard
           _, status = Process.waitpid2(pid, Process::WNOHANG)
           next unless status
 
-          rec = @running.delete(pid)
-          finish_file(rec, status)
-          # Members that outlived a doomed leader: KILL now, while they still hold the pgid.
-          ProcessIdentity.signal_group("KILL", pid) if @doomed&.include?(pid)
+          finished(pid, status)
         rescue Errno::ECHILD # its status is lost (SIGCHLD ignored): an error, never a silent drop
-          finish_file(@running.delete(pid), nil)
+          finished(pid, nil)
         end
+      end
+
+      def finished(pid, status)
+        finish_file(@running.delete(pid), status)
+        # Members that outlived a doomed leader: KILL now, while they still hold the pgid.
+        ProcessIdentity.signal_group("KILL", pid) if @doomed&.include?(pid)
       end
 
       def finish_file(rec, status)
