@@ -10,9 +10,9 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
-## [0.96.0] — a Claude ◆ clears when you answer it (2026-12-07)
+## [0.95.2] — a Claude ◆ clears when you answer it (2026-12-07)
 
-### Changed
+### Fixed
 - When you answer a Claude permission prompt or question, its `◆` turns to the spinner
   within a scan, instead of staying up until the approved command finishes. This works
   even when you answer between two of the sidebar's scans, and the finish still rings
