@@ -15,7 +15,7 @@ module Switchboard
   # with no physical address the answer is offline, and nothing is sent.
   module LanProbe
     MDNS = ["224.0.0.251", 5353].freeze
-    QUERY = ([0, 0, 0, 1, 0, 0, 0].pack("n7") + "\x05_http\x04_tcp\x05local\x00".b + [12, 1].pack("n2")).freeze
+    QUERY = ([0, 0, 1, 0, 0, 0].pack("n6") + "\x05_http\x04_tcp\x05local\x00".b + [12, 1].pack("n2")).freeze
     PHYSICAL = /\Aen\d+\z/ # Wi-Fi and Ethernet; bridges, tunnels and awdl have other names
     EHOSTUNREACH = Errno::EHOSTUNREACH::Errno
     OFFLINE = [Errno::ENETUNREACH::Errno, Errno::EADDRNOTAVAIL::Errno, Errno::ENETDOWN::Errno].freeze

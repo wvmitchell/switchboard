@@ -442,7 +442,9 @@ module Switchboard
       return :stale unless args == data["ProgramArguments"]
 
       env = print_block(out, "environment")&.to_h { |l| l.split(" => ", 2) } or return :unknown
-      (data["EnvironmentVariables"] || {}).all? { |k, v| env[k] == v } ? :current : :stale
+      want = data["EnvironmentVariables"] || {}
+      # Every key we manage, so one the new plist dropped but launchd still holds is stale too.
+      (ENV_KEYS + IDENTITY_VARS + want.keys).uniq.all? { |k| env[k] == want[k] } ? :current : :stale
     end
 
     def print_block(out, name)

@@ -187,10 +187,18 @@ module Switchboard
       pid = Process.spawn("/bin/sh", "-c", 'for d; do ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
                           in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true)
       (bound * 10).ceil.times do
-        return if Process.wait(pid, Process::WNOHANG)
+        return pid = nil if Process.wait(pid, Process::WNOHANG)
 
         sleeper.call(0.1)
       end
+    rescue SystemCallError
+      nil
+    ensure
+      # Also on a TERM mid-pass: the child has its own process group, so nothing else reaps it.
+      kill_group(pid) if pid
+    end
+
+    def kill_group(pid)
       Process.kill("KILL", -pid)
       Process.wait(pid)
     rescue SystemCallError

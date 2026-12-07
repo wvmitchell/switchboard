@@ -205,6 +205,26 @@ module Switchboard
       end
     end
 
+    # Value: protects=a TERM mid-pass still kills the listing, so an unanswered folder prompt
+    # can't keep it alive past boot; fails_when=the kill runs only after the loop; why_new=Codex
+    # and the adversarial pass both found it; seam=the sleeper raises like a signal; no_claim=launchd
+    def test_a_stopped_folder_pass_kills_its_listing
+      bin = path("slowbin")
+      FileUtils.mkdir_p(bin)
+      File.write(File.join(bin, "ls"), "#!/bin/sh\nexec sleep 30\n")
+      File.chmod(0o755, File.join(bin, "ls"))
+      ENV["PATH"] = "#{bin}:#{ENV['PATH']}"
+      pid = nil
+      spawn = Process.method(:spawn)
+      record = ->(*a, **k) { pid = spawn.call(*a, **k) }
+      stub_method(Process, :spawn, record) do
+        assert_raises(SignalException) do
+          Boot.touch_folders(sleeper: ->(_) { raise SignalException, "TERM" }, dirs: [path], bound: 5)
+        end
+      end
+      assert_raises(Errno::ESRCH) { Process.kill(0, -pid) }
+    end
+
     # Value: protects=the folder pass stops at the first folder it can't list (a denial reads
     # the same as a missing folder from inside), so a "Don't Allow" never raises the next
     # prompt in the same reload; fails_when=a failed listing is skipped; why_new=the bound test
@@ -344,6 +364,8 @@ module Switchboard
       assert_equal :current, answer.call(print_out(data["ProgramArguments"], data["EnvironmentVariables"].merge("XPC" => "1")))
       assert_equal :stale, answer.call(print_out(data["ProgramArguments"], { "TMUX_TMPDIR" => "/other", LoginItem::ID_VAR => "r1" }))
       assert_equal :stale, answer.call(print_out(%w[/l /bin/bash -l -c x], data["EnvironmentVariables"]))
+      # A managed key the new plist dropped (a removed proxy) but launchd still holds.
+      assert_equal :stale, answer.call(print_out(data["ProgramArguments"], data["EnvironmentVariables"].merge("HTTPS_PROXY" => "http://p")))
       assert_equal :unknown, answer.call("some new format")
     end
 
@@ -464,6 +486,31 @@ module Switchboard
       assert_nil BootRequest.consume(now: Time.at(1030))
       BootRequest.write(now: Time.at(1000))
       assert_nil BootRequest.consume(now: Time.at(1000 + BootRequest::MAX_AGE + 1))
+    end
+
+    # Value: protects=a second reload's request written while a boot consumes the first survives
+    # for its own boot; fails_when=consume deletes by path after reading; why_new=Codex found the
+    # read-then-delete window; seam=File.read stubbed to write mid-consume; no_claim=none
+    def test_consuming_a_request_never_takes_a_newer_one
+      first = BootRequest.write(now: Time.at(1000))
+      second = nil
+      read = File.method(:read)
+      racing = lambda do |f, *a|
+        text = read.call(f, *a)
+        second ||= BootRequest.write(now: Time.at(1010)) if f.to_s.start_with?(BootRequest.path)
+        text
+      end
+      stub_method(File, :read, racing) { assert_equal first, BootRequest.consume(now: Time.at(1010)) }
+      assert_equal second, BootRequest.consume(now: Time.at(1020))
+    end
+
+    # Value: protects=the probe is a valid mDNS question (one question, no answers), not junk on
+    # the LAN; fails_when=the header counts drift; why_new=the header once declared an answer;
+    # seam=the constant; no_claim=any responder's reply
+    def test_the_probe_is_one_well_formed_question
+      id, flags, qd, an, ns, ar = LanProbe::QUERY.unpack("n6")
+      assert_equal [0, 0, 1, 0, 0, 0], [id, flags, qd, an, ns, ar]
+      assert_equal [12, 1], LanProbe::QUERY[-4..].unpack("n2"), "PTR, class IN"
     end
 
     # ---- doctor ----

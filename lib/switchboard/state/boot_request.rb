@@ -27,12 +27,16 @@ module Switchboard
     end
 
     # The request's nonce if one is fresh, removing it either way.
+    # Claimed by a rename, so a request written meanwhile by a second reload survives.
     def consume(now: Time.now)
-      data = JSON.parse(File.read(path))
-      File.delete(path)
+      claimed = "#{path}.#{Process.pid}"
+      File.rename(path, claimed)
+      data = JSON.parse(File.read(claimed))
       data["nonce"] if data.is_a?(Hash) && (now.to_i - data["at"].to_i).between?(0, MAX_AGE)
     rescue StandardError
       nil
+    ensure
+      File.delete(claimed) if claimed && File.exist?(claimed)
     end
   end
 end
