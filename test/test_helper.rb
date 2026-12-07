@@ -121,6 +121,11 @@ module Switchboard
       ENV.delete("NO_COLOR") # Marks reads it; a developer's export must not change what tests see
       ENV.delete("GIT_SSH_COMMAND") # the clone fetch and release lookup honor a user's ssh choice
       ENV.delete("GIT_SSH")
+      # Restores never wait on the network (a test that wants the wait sets its own and
+      # stubs NetWait.probe), and a developer's proxy or probe override doesn't steer one.
+      ENV["SWITCHBOARD_RESTORE_NET_WAIT"] = "0"
+      ENV["SWITCHBOARD_NO_LAUNCHCTL"] = "1" # LoginItem.launchctl raises: a test stubs it or never reaches it
+      %w[SWITCHBOARD_NET_PROBE HTTPS_PROXY https_proxy NO_PROXY no_proxy].each { |k| ENV.delete(k) }
       ENV.delete("TMUX")
       ENV.delete("TMUX_PANE") # the developer's own pane id would name some pane on a test server
       # The CLI memoizes its config: one an earlier test's CLI.run read belongs to that test's sandbox.

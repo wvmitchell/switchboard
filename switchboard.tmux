@@ -34,5 +34,13 @@ tmux set-hook -g 'after-new-window[99]' "run-shell \"'$BIN' sidebar-sync #{windo
 # [99]; uninstall clears it.
 tmux set-hook -g 'session-window-changed[99]' "run-shell \"'$BIN' poke-window #{window_id}\""
 
+# Record which workspaces are running, for bringing them back after a restart: a session
+# opened or closed by hand changes the set even when no sidebar is on screen to notice.
+# Backgrounded (-b): it lists every project, and nothing should wait on it. A dying server
+# (SIGTERM at logout, kill-server) doesn't get to answer, so it never empties the set.
+# Indexed slots [99]; uninstall clears them.
+tmux set-hook -g 'session-created[99]' "run-shell -b \"'$BIN' note-live\""
+tmux set-hook -g 'session-closed[99]' "run-shell -b \"'$BIN' note-live\""
+
 # One-key jump to the home/anchor session is configurable too: set `tmux_keys:
 #   home: S` in config.yml and tmux-bind (above) binds it. Unset by default.

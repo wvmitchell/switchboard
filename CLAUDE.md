@@ -48,7 +48,7 @@ locally without touching real state:
 |---|---|
 | Git as runtime truth, the model/tree, the worktree ⇆ `sb/` session mapping, `session_command` | [explanation-architecture](docs/explanation-architecture.md) |
 | Which layer a file belongs to, and the layer test (`test/layers_test.rb`) | [explanation-architecture § Layers](docs/explanation-architecture.md#layers) |
-| `install` / `uninstall` / `doctor` / `prune`, the tmux fragment and its three hooks | [explanation-architecture § Install, doctor and prune](docs/explanation-architecture.md#install-doctor-and-prune) |
+| `install` / `uninstall` / `doctor` / `prune`, the tmux fragment and its five hooks | [explanation-architecture § Install, doctor and prune](docs/explanation-architecture.md#install-doctor-and-prune) |
 | Configurable tmux keys (`tmux_keys`) | [explanation-architecture § Configurable tmux keys](docs/explanation-architecture.md#configurable-tmux-keys), [howto-keybindings](docs/howto-keybindings.md) |
 | `switchboard sandbox`, `IsolatedServer` | [explanation-architecture § The sandbox](docs/explanation-architecture.md#the-sandbox) |
 | `n` → task → ↵ background dispatch, `switchboard new` (same/cross-project), `Creation` records, the setup script, deferred naming | [explanation-background-dispatch](docs/explanation-background-dispatch.md) |
@@ -62,6 +62,7 @@ locally without touching real state:
 | Workspace names (`Names`), rename that never moves a folder, `switchboard path` / `name` | [explanation-architecture § A rename never moves the folder](docs/explanation-architecture.md#a-rename-never-moves-the-folder), [reference-cli](docs/reference-cli.md) |
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
 | Resuming a workspace's conversation after a restart, and restoring live workspaces at start (`ResumeRecord`, `Resume`, `Restore`, `resume-check`, `resume-all`) | [explanation-agent-presence § Coming back after a restart](docs/explanation-agent-presence.md#coming-back-after-a-restart) |
+| Start at login: `LoginItem` (the LaunchAgent), `boot`, `BootStatus`, the network wait (`NetWait`), the pending ledger, `note-live` | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [§ Coming back on its own](docs/explanation-agent-presence.md#coming-back-on-its-own) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
 | The home tank (aquarium): `TankSnapshot`, `Tank`, `HomeTank`, the launcher, restarts | [explanation-sidebar-views § The home tank](docs/explanation-sidebar-views.md#the-home-tank-aquarium) |
@@ -161,7 +162,8 @@ tracks these lines; update them when you re-verify one.
   '<prompt>'` reopen a killed conversation and deliver the prompt; `--remote-control` goes
   BEFORE `--resume` (its optional name swallows a following prompt). Claude's SessionEnd
   reason is `other` for a killed pane, tmux server or SIGTERM, and `prompt_input_exit` for
-  `/exit`, Ctrl-D, Ctrl-C twice; Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
+  `/exit`, Ctrl-D, Ctrl-C twice, `resume` for the conversation a `/resume` leaves (then SessionStart
+  source `resume` for the one it opens; checked live on 2.1.337, 2026-12-06); Codex sends SessionEnd (`other`) for `/quit`, Ctrl-C, Ctrl-D,
   none on a kill or SIGTERM, and none for `/quit` of a resumed, never-prompted session. Codex's
   SessionStart fires at the first prompt. A session resumed with `--remote-control` is reachable
   from the phone (same bridge id). Verified live on Claude Code 2.1.337 and codex-cli 0.174.0
@@ -172,6 +174,13 @@ tracks these lines; update them when you re-verify one.
   is `projects[<path>].hasTrustDialogAccepted` in `.claude.json`: verified live on Claude
   Code 2.1.337. codex-cli 0.173.0 shows no trust dialog in a non-git folder, its global
   hooks fire there, and `codex resume --last` filters by cwd (checked live, 2026-12-04).
+- **launchd and tmux at login** (start at login): a RunAtLoad LaunchAgent runs at
+  `bootstrap`; the tmux server it starts daemonizes and outlives the job and a later `bootout`;
+  it isn't throttled (same priority as a terminal-started server); through `zsh -l -c` its panes
+  get Homebrew's `PATH`, the launchd `SSH_AUTH_SOCK`, and (interactive panes) `.zshrc`.
+  tmux 3.8 fires `session-closed` for a hand `kill-session`, none on SIGTERM, and on
+  `kill-server` too late for a hook to reach the server. Verified live on macOS 26 (Darwin 25.6),
+  tmux 3.8 (2026-12-06).
 - **Session-name sync** (Claude's screen and `/rename`): pinned by real 2.1.310 captures in
   `test/fixtures/session_name` and confirmed live on 2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319
   (the sidebar's `r`, the pane in view).

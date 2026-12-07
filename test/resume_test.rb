@@ -110,6 +110,16 @@ module Switchboard
       assert_equal "something_new", Resume.unknown_reason, "doctor's canary"
     end
 
+    # Value: protects=`/resume` inside Claude forgets the conversation it left without doctor calling the reason unknown, and a canary an older release wrote for it goes quiet; fails_when=resume is missing from CLAUDE_REASONS or the stored canary isn't re-checked; why_new=seen live on 2.1.337 after a `/resume`; seam=none; no_claim=none
+    def test_a_resume_inside_claude_ends_the_old_conversation_quietly
+      seed
+      Resume.session_end(@wt, { "session_id" => ID, "reason" => "resume" })
+      assert_nil record
+      assert_nil Resume.unknown_reason
+      KeyedMarkerStore.write(File.dirname(Resume.canary_file), File.basename(Resume.canary_file), "resume")
+      assert_nil Resume.unknown_reason, "a canary from before this release knew the reason"
+    end
+
     def test_session_end_of_another_conversation_leaves_the_record
       seed
       Resume.session_end(@wt, { "session_id" => OTHER, "reason" => "prompt_input_exit" })

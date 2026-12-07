@@ -68,7 +68,7 @@ module Switchboard
 
     def run_restore(**opts)
       out = StringIO.new
-      code, results = Restore.run(@config, out: out, sleeper: ->(_) {}, **opts)
+      code, results = Restore.run(@config, out: out, err: StringIO.new, sleeper: ->(_) {}, **opts)
       [code, results, out.string]
     end
 
@@ -277,6 +277,217 @@ module Switchboard
       assert Restore.enabled?
     ensure
       ENV.delete("SWITCHBOARD_RESUME_SMOKE")
+    end
+
+    # A crash in generation "gen", leaving `leaves` in its live set.
+    def crash_with(*leaves)
+      leaves.each { |l| session!(l) }
+      Restore.note_live(@wts.values)
+      @live.clear
+      @server = "#{@server}9" # the server died
+    end
+
+    def probe_with(table)
+      calls = []
+      stub_method(NetWait, :probe, lambda { |host, _port|
+        calls << host
+        table.fetch(host)
+      }) { yield calls }
+    end
+
+    def offline = { "api.anthropic.com" => "SocketError", "api.openai.com" => "SocketError" }
+
+    # Value: protects=a second power cut while the first restore waits offline loses nothing (D5/G2); fails_when=the earlier set is spent before its workspaces come back; why_new=new; seam=fake tmux, NetWait.probe stubbed; no_claim=real network timing
+    def test_a_second_outage_while_waiting_offline_still_brings_it_back_once
+      record("ws1")
+      ENV["SWITCHBOARD_RESTORE_NET_WAIT"] = "60"
+      tmux do
+        crash_with("ws1")
+        probe_with(offline) do
+          code, results, = run_restore
+          assert_equal 1, code, "a manual run that ran out of waiting says so"
+          assert_equal [:awaiting_network], results.map(&:code)
+        end
+        assert_empty @created
+        assert_equal [@wts["ws1"].path], Restore.pending.keys
+        assert_empty Restore.earlier, "the set moved into the ledger"
+        out, = capture_io { Doctor.doctor_pending_restore(Restore.last_run) }
+        assert_match(/1 workspace still waiting to come back after a restart \(awaiting-network\)/, out)
+        @server = "second-outage" # nothing ran in between: the server died again
+        probe_with("api.anthropic.com" => nil) { run_restore }
+        assert_equal ["sb/proj/ws1"], @created.map(&:first).map { |n| n.sub(/\A.*?(proj)/, 'sb/\1') }
+        assert_empty Restore.pending
+        run_restore
+        assert_equal 1, @created.size, "restored exactly once"
+      end
+    end
+
+    # Value: protects=a workspace the user opened and then closed by hand while a restore waited stays closed after the next crash (G2); fails_when=the ledger isn't settled when a later generation sees the session; why_new=the union approach resurrected it; seam=fake tmux; no_claim=none
+    def test_opened_then_closed_by_hand_while_pending_stays_closed
+      record("ws1")
+      tmux do
+        crash_with("ws1")
+        Restore.absorb(Restore.generation)
+        refute_empty Restore.pending
+        session!("ws1") # opened by hand in this generation
+        Restore.note_live(@wts.values)
+        assert_empty Restore.pending, "seen alive: it's the user's again"
+        @live.clear # closed by hand
+        Restore.note_live(@wts.values)
+        @server = "crash-again"
+        run_restore
+        assert_empty @created
+      end
+    end
+
+    # Value: protects=with one provider up and the other down, the reachable agents come back now and the others stay pending; a quit while waiting leaves them for the next start without replaying the first (G2); fails_when=the run is all-or-nothing, or settles the whole ledger at the end; why_new=new; seam=fake tmux, probe stubbed, Resume.for_open stubbed; no_claim=real Codex
+    def test_one_provider_up_restores_its_agents_and_keeps_the_rest_pending
+      record("ws1")
+      record("ws2", "agent" => "codex")
+      ENV["SWITCHBOARD_RESTORE_NET_WAIT"] = "600"
+      srv = -> { @server = "quit-during-wait" }
+      tmux do
+        crash_with("ws1", "ws2")
+        stub_method(Resume, :for_open, ->(*) { ["agent", nil] }) do
+          probe_with("api.anthropic.com" => nil, "api.openai.com" => "SocketError") do
+            out = StringIO.new
+            err = StringIO.new
+            Restore.run(@config, out: out, err: err, sleeper: ->(s) { srv.call if s == 1 })
+            assert_match(/waiting for the network \(api\.openai\.com:443: SocketError\) before restoring 1 workspace/, err.string)
+          end
+          assert_equal ["ws1"], @created.map { |n, _, _| n.split("/").last }
+          assert_equal [@wts["ws2"].path], Restore.pending.keys
+          probe_with("api.anthropic.com" => nil, "api.openai.com" => nil) { run_restore }
+          assert_equal %w[ws1 ws2], @created.map { |n, _, _| n.split("/").last }
+        end
+      end
+    end
+
+    # Value: protects=an unreadable config or a missing project folder at login never counts as "workspace gone" (Codex critical); fails_when=unmatched paths are settled as worktree_gone without a whole listing; why_new=a delayed mount would consume the set; seam=fake tmux; no_claim=real mounts
+    def test_a_broken_config_keeps_everything_pending_until_it_reads_again
+      record("ws1")
+      tmux do
+        crash_with("ws1")
+        good = File.read(Config.path)
+        File.write(Config.path, "projects: [unclosed")
+        _, results, = Restore.run(Config.new, out: StringIO.new, err: StringIO.new, sleeper: ->(_) {})
+        assert_equal [:projects_unreadable], results.map(&:code)
+        refute_empty Restore.pending
+        File.write(Config.path, good)
+        run_restore
+        assert_equal 1, @created.size
+      end
+    end
+
+    def test_a_missing_project_folder_keeps_its_workspaces_pending
+      record("ws1")
+      tmux do
+        crash_with("ws1")
+        repo = YAML.load_file(Config.path)["projects"].first["path"]
+        File.rename(repo, "#{repo}.away") # not mounted yet
+        _, results, = run_restore
+        assert_equal [:projects_unreadable], results.map(&:code)
+        refute_empty Restore.pending
+        File.rename("#{repo}.away", repo)
+        run_restore
+        assert_equal 1, @created.size
+      end
+    end
+
+    # Value: protects=the session hooks' writer never shrinks the set from a partial listing, and records with no sidebar on screen (G1); fails_when=note_live_now writes on an incomplete inventory, or needs a drawn tree; why_new=hidden sidebars wrote empty sets; seam=fake tmux; no_claim=the real hook firing (smoke)
+    def test_the_hook_writer_lists_everything_and_skips_a_partial_listing
+      tmux do
+        session!("ws1")
+        session!("ws2")
+        Restore.note_live_now(@config)
+        assert_equal [@wts["ws1"].path, @wts["ws2"].path].sort, Restore.read_live(Restore.live_file(Restore.generation))["seen"].keys.sort
+        cfg = YAML.load_file(Config.path)
+        cfg["projects"] << { "name" => "gone", "path" => path("nowhere") }
+        File.write(Config.path, YAML.dump(cfg))
+        @live.clear
+        Restore.note_live_now(Config.new)
+        assert_equal 2, Restore.read_live(Restore.live_file(Restore.generation))["seen"].size, "a partial listing writes nothing"
+      end
+    end
+
+    # Value: protects=a detached monitor running for weeks with no sidebar drawn doesn't age past STALE_AFTER (G1); fails_when=monitoring on doesn't refresh seen; why_new=new; seam=fake tmux; no_claim=none
+    def test_a_monitor_cycle_keeps_its_workspace_fresh
+      tmux do
+        gen = Restore.generation
+        old = Time.now.to_i - (20 * 86_400)
+        Restore.write_json(Restore.live_file(gen), { "generation" => gen, "seen" => { @wts["ws1"].path => old } })
+        Restore.note_seen(@wts["ws1"].path)
+        assert_operator Restore.read_live(Restore.live_file(gen))["seen"][@wts["ws1"].path], :>, Time.now.to_i - 5
+        Restore.note_seen(@wts["ws2"].path)
+        refute Restore.read_live(Restore.live_file(gen))["seen"].key?(@wts["ws2"].path), "only workspaces already in the set"
+      end
+    end
+
+    # Value: protects=whatever changed while the restore waited wins: a session opened by hand, resume_on_restart turned off (G5); fails_when=launch uses the plan or config from before the wait; why_new=an uncapped wait made the window hours long; seam=fake tmux; no_claim=none
+    def test_launch_rereads_the_config_and_the_sessions
+      record("ws1")
+      record("ws2")
+      tmux do
+        gen = Restore.generation
+        session!("ws1")
+        assert_equal :session_exists, Restore.launch(@config, @wts["ws1"], gen).code
+        cfg = YAML.load_file(Config.path).merge("resume_on_restart" => false)
+        File.write(Config.path, YAML.dump(cfg))
+        assert_equal :opted_out, Restore.launch(@config, @wts["ws2"], gen).code, "the config read before the wait is stale"
+        assert_empty @created
+      end
+    end
+
+    # Value: protects=a session tmux failed to create stays pending, told apart from one that already exists (G4); fails_when=both read as session_exists and settle; why_new=new; seam=fake tmux; no_claim=send-keys failures (the launch check catches those)
+    def test_a_failed_create_is_launch_failed_and_stays_pending
+      record("ws1")
+      tmux do
+        crash_with("ws1")
+        stub_method(Tmux, :ensure_session, ->(*) { false }) do
+          _, results, = run_restore
+          assert_equal [:launch_failed], results.map(&:code)
+        end
+        refute_empty Restore.pending
+      end
+    end
+
+    # Value: protects=`resume-all --no-wait` reaches a run already waiting, instead of bouncing off its lock (G6); fails_when=the waiter never checks; why_new=new; seam=fake tmux, probe stubbed; no_claim=real concurrency
+    def test_no_wait_tells_a_waiting_run_to_go
+      record("ws1")
+      ENV["SWITCHBOARD_RESTORE_NET_WAIT"] = "600"
+      tmux do
+        crash_with("ws1")
+        nowait = -> { File.write(Restore.nowait_file, "") }
+        probe_with(offline) do
+          code, results, = [*Restore.run(@config, out: StringIO.new, err: StringIO.new, sleeper: ->(_) { nowait.call })]
+          assert_equal 0, code
+          assert_equal [:resumed], results.map(&:code)
+        end
+        refute File.exist?(Restore.nowait_file)
+      end
+    end
+
+    def test_no_wait_while_another_run_holds_the_lock_leaves_word_for_it
+      tmux do
+        FileUtils.mkdir_p(Restore.dir)
+        File.open(Restore.lock_file, File::RDWR | File::CREAT) do |f|
+          f.flock(File::LOCK_EX)
+          out = StringIO.new
+          assert_equal 0, Restore.run(@config, mode: :none, out: out).first
+          assert File.exist?(Restore.nowait_file)
+          assert_match(/go ahead/, out.string)
+          assert_equal Restore::BUSY, Restore.run(@config, out: StringIO.new, sleeper: ->(_) {}).first
+        end
+      end
+    end
+
+    def test_a_sidebar_start_never_waits_and_a_login_start_waits_without_a_cap
+      ENV.delete("SWITCHBOARD_RESTORE_NET_WAIT")
+      assert_equal 0, Restore.wait_for(:sidebar)
+      assert_equal Float::INFINITY, Restore.wait_for(:booted)
+      assert_equal 120, Restore.wait_for(:manual)
+      ENV["SWITCHBOARD_RESTORE_NET_WAIT"] = "7"
+      assert_equal 7, Restore.wait_for(:booted)
     end
 
     def test_a_conversation_from_a_subfolder_resumes_there

@@ -314,5 +314,16 @@ module Switchboard
         assert_includes [hex].pack("H*").force_encoding(Encoding::UTF_8), "zoë", store
       end
     end
+
+    # Value: protects=a tmux socket keys the same before and after its server creates it, through a symlinked /tmp (Codex high, G5); fails_when=an unresolved spelling is used until the socket exists; why_new=boot computes the key before the server is up; seam=a symlinked tmpdir; no_claim=none
+    def test_real_prefix_resolves_as_far_as_the_path_exists
+      FileUtils.mkdir_p(path("real"))
+      real = File.realpath(path("real"))
+      File.symlink(real, path("link"))
+      assert_equal File.join(real, "tmux-1", "default"), Paths.real_prefix(path("link", "tmux-1", "default"))
+      FileUtils.mkdir_p(File.join(real, "tmux-1"))
+      File.write(File.join(real, "tmux-1", "default"), "")
+      assert_equal File.join(real, "tmux-1", "default"), Paths.real_prefix(path("link", "tmux-1", "default"))
+    end
   end
 end
