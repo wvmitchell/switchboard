@@ -205,6 +205,27 @@ module Switchboard
       end
     end
 
+    # Value: protects=the folder pass stops at the first folder it can't list (a denial reads
+    # the same as a missing folder from inside), so a "Don't Allow" never raises the next
+    # prompt in the same reload; fails_when=a failed listing is skipped; why_new=the bound test
+    # only covers a hang; seam=none (a real child over real folders); no_claim=macOS's own denial
+    def test_the_folder_pass_stops_at_the_first_unlistable_folder
+      bin = path("fakebin")
+      log = path("ls.log")
+      FileUtils.mkdir_p(bin)
+      File.write(File.join(bin, "ls"), "#!/bin/sh\necho \"$2\" >> #{log}\n[ -d \"$2\" ]\n")
+      File.chmod(0o755, File.join(bin, "ls"))
+      reached = path("reached")
+      FileUtils.mkdir_p(reached)
+      ENV["PATH"] = "#{bin}:#{ENV['PATH']}"
+      Boot.touch_folders(sleeper: ->(s) { sleep s }, dirs: [path("missing"), reached], bound: 5)
+      assert_equal [path("missing")], File.readlines(log, chomp: true), "the pass stopped at the first failure"
+      File.delete(log)
+      Boot.touch_folders(sleeper: ->(s) { sleep s }, dirs: [reached, reached], bound: 5)
+      assert_equal 2, File.readlines(log).size, "listable folders are all listed"
+    end
+
+
     # Value: protects=only folders macOS protects are listed, and never a network volume;
     # fails_when=every project is listed or a dead SMB mount can be touched; why_new=new;
     # seam=mount table injected; no_claim=none beyond protects

@@ -184,7 +184,7 @@ module Switchboard
     def touch_folders(sleeper:, dirs: protected_project_dirs, bound: FOLDER_BOUND)
       return if dirs.empty?
 
-      pid = Process.spawn("/bin/sh", "-c", 'for d; do [ -d "$d" ] || continue; ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
+      pid = Process.spawn("/bin/sh", "-c", 'for d; do ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
                           in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true)
       (bound * 10).ceil.times do
         return if Process.wait(pid, Process::WNOHANG)
