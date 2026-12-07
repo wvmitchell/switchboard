@@ -51,7 +51,7 @@ module Switchboard
       sleeper = ->(s) { now += s }
       check = ->(answers, address: "10.0.0.9") do
         sent = answers.dup
-        LanProbe.check(budget: 15, address: -> { address }, sender: ->(_) { sent.shift || 65 }, clock: clock, sleeper: sleeper)
+        LanProbe.check(budget: 15, address: -> { address }, sender: ->(_) { sent.shift || LanProbe::EHOSTUNREACH }, clock: clock, sleeper: sleeper)
       end
       sent = 0
       r = LanProbe.check(budget: 15, address: -> {}, sender: ->(_) { sent += 1 }, clock: clock, sleeper: sleeper)
@@ -60,7 +60,7 @@ module Switchboard
       assert_equal "undecided", check.call([]).fetch("outcome")
       assert_operator now, :<=, 15
       now = 0.0
-      r = check.call([65, 65, 0])
+      r = check.call([LanProbe::EHOSTUNREACH, LanProbe::EHOSTUNREACH, 0])
       assert_equal ["allowed", 0], [r["outcome"], r["errno"]]
       assert_equal "offline", check.call([Errno::ENETUNREACH::Errno])["outcome"]
       assert_equal "unchecked", check.call([Errno::EACCES::Errno])["outcome"]
