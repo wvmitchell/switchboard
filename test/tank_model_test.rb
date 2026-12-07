@@ -686,5 +686,21 @@ module Switchboard
       assert_operator a.wiggle, :>, 0
       assert_operator a.x + m.width(a), :<=, 120, "a bigger body mid-wiggle is pulled back inside"
     end
+
+    def test_overlapping_marks_take_turns_among_many_creatures
+      m = model
+      m.apply(ok(fish("a", :waiting, look: 0), fish("b", :waiting, look: 1),
+                 *(0...8).map { |i| fish("r#{i}", :done, look: 10 + i) }), now: NOW)
+      spots = { "a" => [10, 5], "b" => [12, 5] }
+      shown = []
+      stub_method(m, :tap_mark, ->(c, now: nil) { spots[c.id] }) do
+        6.times do
+          Tank::Model::FPS.times { m.step(now: NOW) }
+          shown << Tank::Renderer.new.cells(m, hour: 12, now: NOW)[5].map(&:ch).join.index("·tap·")
+        end
+      end
+      assert_equal 3, shown.count(10), "each overlapping mark shows half the time: #{shown}"
+      assert_equal 3, shown.count(12)
+    end
   end
 end

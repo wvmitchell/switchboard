@@ -116,11 +116,8 @@ module Switchboard
       # they take turns, a second at a time.
       def tap_marks(model, now)
         placed = []
-        order = model.draw_order(now: now).reverse
-        order.rotate(model.frame / Model::FPS % [order.size, 1].max).each do |c|
-          x, y = model.tap_mark(c, now: now)
-          next unless x
-
+        marks = model.creatures.sort_by(&:id).filter_map { |c| (spot = model.tap_mark(c, now: now)) && spot }
+        marks.rotate(model.frame / Model::FPS % [marks.size, 1].max).each do |x, y|
           x = x.round
           y = y.round
           next if placed.any? { |px, py| py == y && (px - x).abs < 6 }
