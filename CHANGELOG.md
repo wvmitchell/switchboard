@@ -10,6 +10,38 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.95.0] — Switchboard starts at login and brings everything back (2026-12-06)
+
+### Added
+- Start at login (macOS, Homebrew): `switchboard install --at-login`, or
+  `switchboard login-item on|off|status`, adds a login item that starts switchboard with no
+  terminal, so after a reboot every workspace that was running comes back on its own. It starts
+  through your login shell, with the few settings switchboard reads taken from the shell you
+  turned it on in. Coming back after a power cut with nobody there also needs macOS to start up
+  and log in by itself; switchboard says so and changes none of it.
+- `switchboard boot` starts switchboard without attaching a terminal (the login item runs it;
+  you can too, over ssh), and starts a pending restore on one that's already running.
+- A restore waits for each agent's provider to answer before resuming it, so a resumed agent's
+  first turn isn't spent offline: not at all when a sidebar starts it, up to two minutes when
+  you run `switchboard resume-all` (`--no-wait` skips it), as long as it takes at login.
+- `doctor` shows the login item and the last start at login, workspaces still waiting to come
+  back, and restored monitors that haven't started looping again.
+
+### Changed
+- Which workspaces are running is now recorded by tmux hooks when a session opens or closes,
+  so it stays right with no sidebar on screen. A failed project listing never counts as a
+  workspace being gone.
+- What a restore couldn't finish (a provider offline, a project folder not mounted yet, a quit
+  mid-run, a second power cut while waiting) stays pending for the next start instead of being
+  dropped. A workspace you open by hand in between is yours again, and stays closed if you close it.
+- `install` and `uninstall` refuse an argument they don't know, before changing anything.
+  `uninstall` used to ignore its arguments, so a mistyped flag ran a full uninstall.
+- `switchboard upgrade` keeps an existing login item pointed at the new version.
+
+### Fixed
+- Deleting the workspace you're in could leave its worktree behind: the background remover
+  could be killed with the session before it got going.
+
 ## [0.94.0] — Scripts and agents can tell why add, clone, create or remove refused (2026-12-06)
 
 ### Changed
