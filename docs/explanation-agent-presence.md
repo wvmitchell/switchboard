@@ -263,7 +263,10 @@ a session file it can't read changes nothing.
 Claude sits idle. When the session file confirmed the dialog and every session now reads
 a settled `idle`, the `◆` rests as `●`, silently, about two seconds after the Esc. Only a
 dialog the session file reported clears this way, so it can never hide a `◆` it didn't
-see.
+see. The confirmation lasts while the hook keeps saying `waiting`, even when the report
+is rewritten (the six-second Notification, or a `PermissionRequest` that lands just
+after a scan read `waiting`): an open dialog reads `waiting`, never `idle`, so a settled
+`idle` means it closed.
 
 **Answering clears it, even when no scan saw the dialog.** Nothing fires when you
 approve, but about 100ms later the session file goes from `waiting` to `busy`, and stays
@@ -274,6 +277,8 @@ dialog was answered, and the row turns to the spinner without a chime. A `busy` 
 before the report is just the turn that asked, so it can't hide a `◆`. The comparison is
 exact, the report file's nanosecond mtime against the session's millisecond
 `statusUpdatedAt`; a filesystem that keeps only whole-second mtimes gives no evidence.
+A dialog left open past the hook's 15-minute freshness still clears when you answer it,
+as long as a scan saw it open: the `busy` then has to follow that very report.
 
 The answer belongs to that one report: its file's inode and mtime, since the reporter
 replaces the file on every write. Until the hook moves on, the row stays answered. A
@@ -296,7 +301,8 @@ The rule has a few edges, each failing toward a spinner rather than a missed `�
 - An approval right at six seconds, as the `permission_prompt` Notification rewrites
   the report, reads as a new request: the `◆` lasts for the tool's run and rings again.
 - Off screen, the session read skips the process check, so a hidden sidebar draws the
-  answer without recording it, and the next visible scan records it.
+  answer to a dialog it never saw open without recording it, and the next visible scan
+  records it.
 - `shell` is treated like `busy`; only `busy` was seen after an approval.
 
 Codex, a Claude with no session file, and a setup whose own hook auto-approves never
