@@ -142,7 +142,8 @@ tracks these lines; update them when you re-verify one.
   subagent's hook can't overwrite; idle within a second of an Esc) verified live on
   2.1.327. Answering a dialog (a permission prompt or AskUserQuestion) flips `waiting` →
   `busy` ~100ms later and holds it while the approved tool runs, a background subagent's
-  too; `statusUpdatedAt` moves only on a change; session `waiting` lands ~100ms before the
+  too; an open AskUserQuestion reads `waiting` (`waitingFor: input needed`); no other status is
+  written while a dialog is open; `statusUpdatedAt` moves only on a change; session `waiting` lands ~100ms before the
   `PermissionRequest` hook runs; the ~6s `permission_prompt` Notification fires only while
   the dialog is open; no hook fires on the decision: verified live on 2.1.337.
 - **History is keyed by the cwd** (why rename never moves a folder): Claude stores

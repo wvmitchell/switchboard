@@ -163,25 +163,42 @@ module Switchboard
       sb.instance_variable_set(:@agent_state, as)
     end
 
+    # Value: protects=a hot reload mid-tool keeps an answered dialog's spinner and rings nothing, even when the first session read fails; fails_when=apply_resume or the carry drops answered and the baseline meets :waiting again; why_new=the reload tests stop at the payload; seam=none; no_claim=a real exec (the payload is applied directly)
+    def test_a_reloaded_sidebar_keeps_an_answered_dialog_quiet_through_a_failed_read
+      a = real_dir("a")
+      report = [42, Time.at(1_790_000_000, 1, :nsec)]
+      sb = sidebar(nodes: [ws("a", path: a)])
+      sb.send(:apply_resume, CodeReload.decode(CodeReload.encode(hook_states: { a => :thinking }, answered: { a => report },
+                                                                 announce: true)))
+      as = Struct.new(:last_hook_states, :stale_waiting, :last_hook_reports).new({ a => :waiting }, {}, { a => report })
+      as.define_singleton_method(:scan) { |*, **| { a => :waiting } }
+      sb.instance_variable_set(:@agent_state, as)
+      calls = spy_on_scan(sb)
+      stub_method(ClaudeSessions, :scan, ->(*, **) { raise "unreadable" }) { sb.send(:refresh_agents, refresh_prs: false) }
+      assert_equal :thinking, sb.instance_variable_get(:@agents)[a]
+      assert_equal({ a => :thinking }, calls.first[:states], "the edge input stays off :waiting, so nothing rings")
+    end
+
     # --- the Presence seam -----------------------------------------------------
     # Every snapshot field is distinct, so a field handed to the wrong reader fails here.
+    # Value: protects=confirmed and answered carry from one scan into the next; fails_when=refresh_agents stops storing scan.answered; why_new=only confirmed's carry was checked; seam=none; no_claim=real scans (Presence.scan stubbed)
     def test_refresh_agents_hands_each_snapshot_field_to_its_reader
       a = real_dir("a")
       sb = sidebar(nodes: [ws("a", path: a)])
       stub_agent_state(sb) { |*, **| {} }
       calls = spy_on_scan(sb)
       snap = Presence::Snapshot.new(agents: { a => :thinking }, hook_states: { a => :waiting }, confirmed: Set["/confirmed"],
-                                    sessions: { a => [] }, offstage: { a => 1 }, handoff: { a => 2 },
+                                    answered: { "/answered" => [1, Time.at(1, 1, :nsec)] }, sessions: { a => [] }, offstage: { a => 1 }, handoff: { a => 2 },
                                     idle: Set[a], fresh: Set["/fresh"], monitoring: Set["/monitored"], notify: { a => 3 })
       links = nil
       passed = []
-      stub_method(Presence, :scan, ->(*, confirmed:, **) { passed << confirmed; snap }) do
+      stub_method(Presence, :scan, ->(*, confirmed:, answered:, **) { passed << [confirmed, answered]; snap }) do
         stub_method(Presence, :links, ->(_paths, **kw) { links = kw; {} }) do
           sb.send(:refresh_agents, refresh_prs: false)
           sb.send(:refresh_agents, refresh_prs: false)
         end
       end
-      assert_equal [{}, snap.confirmed], passed, "confirmed carries from one scan into the next"
+      assert_equal [[{}, {}], [snap.confirmed, snap.answered]], passed, "confirmed and answered carry into the next scan"
       assert_equal snap.hook_states, calls.first[:states], "the edge tracker diffs the merged hook states"
       assert_equal snap.agents, sb.instance_variable_get(:@agents)
       assert_equal snap.fresh, sb.instance_variable_get(:@session_fresh)

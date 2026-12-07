@@ -150,13 +150,21 @@ module Switchboard
       assert_equal :thinking, sb.instance_variable_get(:@edges).last_state("/wt/a")
     end
 
-def test_a_resume_restores_the_answered_dialogs
-  at = Time.at(1_790_000_000, 123_456_789, :nsec)
-  _, _, sb = run_sidebar(visible: false, resume: CodeReload.encode(answered: { "/wt/a" => [42, at] }))
-  assert_equal({ "/wt/a" => [42, at] }, sb.instance_variable_get(:@waiting_answered))
-  _, _, sb = run_sidebar(visible: false, resume: BARE_PAYLOAD)
-  assert_equal({}, sb.instance_variable_get(:@waiting_answered), "an older payload starts with none")
-end
+    def test_a_resume_restores_the_answered_dialogs
+      at = Time.at(1_790_000_000, 123_456_789, :nsec)
+      _, _, sb = run_sidebar(visible: false, resume: CodeReload.encode(answered: { "/wt/a" => [42, at] }))
+      assert_equal({ "/wt/a" => [42, at] }, sb.instance_variable_get(:@waiting_answered))
+      _, _, sb = run_sidebar(visible: false, resume: BARE_PAYLOAD)
+      assert_equal({}, sb.instance_variable_get(:@waiting_answered), "an older payload starts with none")
+    end
+
+    # Value: protects=a reload hands its answered dialogs to the new image; fails_when=resume_payload stops passing @waiting_answered; why_new=the test above decodes a hand-built payload; seam=none; no_claim=none beyond protects
+    def test_the_payload_carries_the_answered_dialogs
+      at = Time.at(1_790_000_000, 123_456_789, :nsec)
+      sb = sidebar(nodes: [proj("app"), ws("a", path: "/wt/a")])
+      sb.instance_variable_set(:@waiting_answered, { "/wt/a" => [42, at] })
+      assert_equal({ "/wt/a" => [42, at] }, CodeReload.decode(sb.send(:resume_payload))[:answered])
+    end
 
     # --- payloads older code handed over (the cross-version contract) -------------
 

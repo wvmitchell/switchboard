@@ -146,26 +146,26 @@ module Switchboard
       refute got[:announce], "a silent first scan: no cursor to compare alerts against"
     end
 
-# Value: protects=an answered dialog stays answered across a reload, so a failed first read can't ring it again; fails_when=answered isn't carried, or its mtime loses nanoseconds and stops matching the report; why_new=answered is a new key; seam=none; no_claim=none beyond protects
-def test_answered_round_trips_exactly_and_drops_only_bad_entries
-  at = Time.at(1_790_000_000, 123_456_789, :nsec)
-  got = CodeReload.decode(CodeReload.encode(answered: { "/wt/a" => [42, at] }))
-  assert_equal({ "/wt/a" => [42, at] }, got[:answered])
-  assert_equal 123_456_789, got[:answered]["/wt/a"][1].nsec
-  got = CodeReload.decode(JSON.generate("v" => 1, "answered" => { "/a" => [42, [1, 2]], "/b" => [42.5, [1, 2]],
-                                                                 "/c" => [42, "soon"], "/d" => [42] }))
-  assert_equal({ "/a" => [42, Time.at(1, 2, :nsec)] }, got[:answered])
-  assert_empty CodeReload.decode(JSON.generate("v" => 1))[:answered], "an older payload carries none"
-end
+    # Value: protects=an answered dialog stays answered across a reload, so a failed first read can't ring it again; fails_when=answered isn't carried, or its mtime loses nanoseconds and stops matching the report; why_new=answered is a new key; seam=none; no_claim=none beyond protects
+    def test_answered_round_trips_exactly_and_drops_only_bad_entries
+      at = Time.at(1_790_000_000, 123_456_789, :nsec)
+      got = CodeReload.decode(CodeReload.encode(answered: { "/wt/a" => [42, at] }))
+      assert_equal({ "/wt/a" => [42, at] }, got[:answered])
+      assert_equal 123_456_789, got[:answered]["/wt/a"][1].nsec
+      got = CodeReload.decode(JSON.generate("v" => 1, "answered" => { "/a" => [42, [1, 2]], "/b" => [42.5, [1, 2]],
+                                                                     "/c" => [42, "soon"], "/d" => [42] }))
+      assert_equal({ "/a" => [42, Time.at(1, 2, :nsec)] }, got[:answered])
+      assert_empty CodeReload.decode(JSON.generate("v" => 1))[:answered], "an older payload carries none"
+    end
 
-def test_an_oversized_payload_drops_answered_with_the_baseline
-  huge = (1..2000).to_h { |i| ["/a/very/long/path/to/a/worktree/number-#{i}" * 2, [i, Time.at(i, 1, :nsec)]] }
-  raw = CodeReload.encode(cursor: { "kind" => "ws", "path" => "/wt/a" }, answered: huge)
-  assert_operator raw.bytesize, :<=, CodeReload::PAYLOAD_MAX
-  got = CodeReload.decode(raw)
-  assert_equal "/wt/a", got[:cursor]["path"]
-  assert_empty got[:answered]
-end
+    def test_an_oversized_payload_drops_answered_with_the_baseline
+      huge = (1..2000).to_h { |i| ["/a/very/long/path/to/a/worktree/number-#{i}" * 2, [i, Time.at(i, 1, :nsec)]] }
+      raw = CodeReload.encode(cursor: { "kind" => "ws", "path" => "/wt/a" }, answered: huge)
+      assert_operator raw.bytesize, :<=, CodeReload::PAYLOAD_MAX
+      got = CodeReload.decode(raw)
+      assert_equal "/wt/a", got[:cursor]["path"]
+      assert_empty got[:answered]
+    end
 
     def test_an_unreadable_payload_is_still_a_reload
       ENV[CodeReload::RESUME_ENV] = "{garbage"

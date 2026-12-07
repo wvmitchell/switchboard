@@ -286,7 +286,9 @@ The rule has a few edges, each failing toward a spinner rather than a missed `â—
 
 - A background subagent's approved tool shows the spinner, not `â—·`, until its own
   `PostToolUse` writes the hand-off. An Esc while background work runs reads `busy` too,
-  so it spins until that work ends.
+  so it spins until that work ends. And the spinner comes from the session, not a hook's
+  `thinking`, so the check that rests a frozen pane's stale spinner doesn't apply: an
+  approved tool you interrupt keeps spinning until its session settles.
 - Only permission prompts and AskUserQuestion were checked to read `waiting` while open.
   A `waiting` from an MCP elicitation or a background agent needing input could be closed
   by an unrelated `busy` while it's still open. Switching to the pane shows the real
@@ -299,7 +301,8 @@ The rule has a few edges, each failing toward a spinner rather than a missed `â—
 
 Codex, a Claude with no session file, and a setup whose own hook auto-approves never
 get this evidence, so their `â—†` still lasts until the approved tool ends. Two hooked
-agents in one worktree remain unsupported: they share one hook file.
+agents in one worktree remain unsupported: they share one hook file. So do worktrees nested
+inside another tracked one.
 
 **For Codex and hook-only Claude** there is no session file to ask, so `AgentState`
 keeps a `waiting` report past its TTL for as long as the agent's process is still

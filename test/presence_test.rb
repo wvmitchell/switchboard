@@ -202,10 +202,12 @@ module Switchboard
       assert_empty answered
     end
 
+    # Value: protects=a confirmed dialog answered off screen is recorded, so the pane's next read can't re-ring it; fails_when=the cheap gate also skips confirmed closes; why_new=every confirmed close ran on a full scan; seam=none; no_claim=none beyond protects
     def test_a_confirmed_dialog_beside_busy_is_answered_whenever_it_was_written
-      %w[busy shell].each do |status|
-        agents, hooks, confirmed, answered = merge_r({ "/a" => [busy_at(-5_000, status)] }, confirmed: { "/a" => report })
-        assert_equal({ "/a" => :thinking }, agents, status)
+      %w[busy shell].product([false, true]).each do |status, cheap|
+        agents, hooks, confirmed, answered = merge_r({ "/a" => [busy_at(-5_000, status)] }, confirmed: { "/a" => report },
+                                                                                            cheap: cheap)
+        assert_equal({ "/a" => :thinking }, agents, "#{status} cheap=#{cheap}")
         assert_equal({ "/a" => :thinking }, hooks)
         assert_equal({ "/a" => report }, confirmed)
         assert_equal({ "/a" => report }, answered)
@@ -345,6 +347,27 @@ module Switchboard
       assert_equal({ "/agent" => 1, "/mixed" => 4 }, handoff, "only a background agent holds the chime")
       assert_equal Set["/settled"], idle
       assert_equal Set["/fresh"], fresh
+    end
+
+    # Value: protects=scan hands merge_waiting the hook reports, the carried answers and cheap; fails_when=scan drops reports:, answered: or cheap: on the way in; why_new=every merge test calls merge_waiting directly and scan's stub had no reports; seam=none; no_claim=real session files (records stubbed)
+    def test_scan_wires_the_reports_answers_and_cheap_into_the_merge
+      a = File.realpath(path)
+      at = Time.at(Time.now.to_i - 60, 250_000_000, :nsec)
+      rep = [42, at]
+      as = agent_state({ a => :waiting })
+      as.define_singleton_method(:last_hook_reports) { { a => rep } }
+      busy = { a => [{ status: "busy", pid: 7, status_at: (at.to_r * 1000).to_i + 1_500 }] }
+      snap = stub_method(ClaudeSessions, :scan, ->(*, **) { busy }) { Presence.scan([a], agent_state: as) }
+      assert_equal({ a => :thinking }, snap.agents, "the report reaches the timestamp close")
+      assert_equal({ a => rep }, snap.answered)
+      snap = stub_method(ClaudeSessions, :scan, ->(*, **) { busy }) { Presence.scan([a], agent_state: as, cheap: true) }
+      assert_empty snap.answered, "a cheap scan records nothing"
+      assert_equal({ a => :waiting }, snap.hook_states)
+      snap = stub_method(ClaudeSessions, :scan, ->(*, **) { raise "unreadable" }) do
+        Presence.scan([a], agent_state: as, answered: { a => rep })
+      end
+      assert_equal({ a => rep }, snap.answered, "the carried answer survives a failed read")
+      assert_equal({ a => :thinking }, snap.hook_states)
     end
 
     def test_a_failed_session_read_is_nil_not_empty

@@ -52,13 +52,13 @@ module Switchboard
     # the agent lives, each with what the process fallback would have drawn instead (nil
     # when the scan was hooks_only). Presence demotes them where a readable Claude
     # session says otherwise.
-attr_reader :stale_waiting
+    attr_reader :stale_waiting
 
-# Which report each :waiting path's state came from, fresh or stale-extended:
-# path => [inode, mtime], the mtime a nanosecond-exact Time. The reporter replaces its
-# file with `mv`, so every write is a new inode: two reports are two requests even
-# when their mtimes are equal. Presence closes a ◆ only against the report it belongs to.
-attr_reader :last_hook_reports
+    # Which report each :waiting path's state came from, fresh or stale-extended:
+    # path => [inode, mtime], the mtime a nanosecond-exact Time. The reporter replaces its
+    # file with `mv`, so every write is a new inode: two reports are two requests even
+    # when their mtimes are equal. Presence closes a ◆ only against the report it belongs to.
+    attr_reader :last_hook_reports
 
     # keep_roots: dirs whose reports are kept like a tracked worktree's even when absent from
     # a scan's paths (the config's worktree root), so a project whose tree failed to build
