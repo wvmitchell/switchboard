@@ -216,7 +216,8 @@ module Switchboard
     def refresh_login_item
       return true unless LoginItem.refreshable?
 
-      ok, line, notes = LoginItem.reensure
+      ok, line, notes, warnings = LoginItem.reensure
+      warnings.to_a.each { |w| warn w }
       if ok
         Installer.ok("login item: #{line}")
         notes.each { |n| Installer.note(n) }

@@ -8,7 +8,7 @@ Switchboard is a keyboard-first switcher/creator for git-worktree workspaces —
 terminal-native alternative to Conductor/emdash. It's pure Ruby with **zero gem
 dependencies**: everything is stdlib plus shelling out to `tmux`, `git`, and `gh`. There
 is no Gemfile and no build step. The one compiled piece is `launcher/Switchboard.app`, a
-frozen, auditable ~60-line C launcher committed prebuilt, which the login item starts
+frozen, auditable ~80-line C launcher committed prebuilt, which the login item starts
 through so its sessions get macOS Local Network permission. Ruby **>= 3.3** is required (CI runs 3.3 and 4.0);
 `bin/switchboard` re-execs itself under a modern Ruby when launched on macOS system Ruby,
 because tmux panes run a non-interactive shell that skips rbenv.

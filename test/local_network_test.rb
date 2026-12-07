@@ -327,6 +327,60 @@ module Switchboard
       end
     end
 
+    # Value: protects=the revision changes when only Info.plist changes (spike 2: that edit
+    # re-prompts), so an upgrade reloads the item while someone is there; fails_when=the revision
+    # hashes the binary alone; why_new=the other revision test only checks the committed bundle;
+    # seam=none; no_claim=macOS's own identity rules (live)
+    def test_an_info_plist_edit_changes_the_revision
+      skip "no launcher built" unless File.exist?(LAUNCHER)
+      app = path("Switchboard.app")
+      FileUtils.cp_r(File.expand_path("../launcher/Switchboard.app", __dir__), app)
+      exe = File.join(app, "Contents", "MacOS", "Switchboard")
+      before = LoginItem.revision(exe)
+      File.write(File.join(app, "Contents", "Info.plist"), File.read(File.join(app, "Contents", "Info.plist")).sub("devices", "things"))
+      refute_equal before, LoginItem.revision(exe)
+    end
+
+    # Value: protects=a loaded job that differs from the plist is named by doctor and status,
+    # with the reload to run, not only fixed silently by `on`; fails_when=either reads the file
+    # alone; why_new=loaded_current? was only exercised through on and refreshable?;
+    # seam=launchctl stubbed; no_claim=launchd's print format on every macOS
+    def test_doctor_and_status_name_a_stale_registration
+      FileUtils.mkdir_p(File.dirname(LoginItem.plist_path))
+      File.write(LoginItem.plist_path, "x")
+      stub_method(LoginItem, :status, -> { :loaded }) do
+        stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+          stub_method(LoginItem, :read, -> { { "ProgramArguments" => %w[/bin/zsh -l -c x], "StandardOutPath" => "/s/l" } }) do
+            stub_method(LoginItem, :launchctl, ->(*) { ["", "", Status.new(false)] }) do
+              assert_match(/launchd still runs an older copy of it/, CLI.login_item_status_line)
+              out, = capture_io { Doctor.doctor_login_item(Config.new) }
+              assert_match(/✗ login item: launchd still runs an older copy of it than the file — run `switchboard login-item on`/, out)
+            end
+          end
+        end
+      end
+    end
+
+    # Value: protects=an upgrade that rewrites an item while Switchboard.app is missing says so
+    # on stderr with [launcher-missing], as `on` does; fails_when=the warning is dropped on the
+    # upgrade path; why_new=only `on` was tested; seam=launchctl stubbed; no_claim=none beyond protects
+    def test_an_upgrade_without_the_app_warns
+      FileUtils.mkdir_p(File.dirname(LoginItem.plist_path))
+      File.write(LoginItem.plist_path, item(launcher: nil))
+      parse = method(:fields)
+      stub_method(LoginItem, :read, -> { parse.call(File.read(LoginItem.plist_path)) }) do
+        stub_method(LoginItem, :launcher_path, ->(*) {}) do
+          stub_method(LoginItem, :status, -> { :not_loaded }) do
+            stub_method(LoginItem, :load_now, -> { [0, ["login item written; it loads at your next login"], []] }) do
+              ok, _line, _notes, warnings = LoginItem.reensure
+              assert ok
+              assert_match(/\A\[launcher-missing\] Switchboard\.app is missing/, warnings.first)
+            end
+          end
+        end
+      end
+    end
+
     # ---- readiness ----
 
     def await(nonce, exit_code: nil, deadline: 45)
@@ -420,7 +474,78 @@ module Switchboard
       assert_match(/\[launcher-spawn-failed\].*`switchboard login-item on`.*--no-launcher/, out)
     end
 
+    # Value: protects=a refused `doctor --lan` leads with the fix doctor can prove (an old-shape
+    # item, a missing app, a launcher changed since it was loaded) and only otherwise the
+    # Settings remedies; fails_when=the generic toggle advice hides a cause doctor already
+    # knows, or a current item gets an upgrade line; why_new=the token test reads no item;
+    # seam=item fields and launcher path injected; no_claim=that the named fix restores access
+    def test_a_refusal_leads_with_the_fix_doctor_can_prove
+      skip "no launcher built" unless File.exist?(LAUNCHER)
+      fix = lambda do |data, launcher: LAUNCHER|
+        stub_method(LoginItem, :launcher_path, ->(*) { launcher }) do
+          stub_method(LoginItem, :read, -> { data }) { Doctor.lan_fix }
+        end
+      end
+      stub_method(LoginItem, :launcher_path, ->(*) { LAUNCHER }) do
+        @fresh = fields(item)
+        @old = fields(item(launcher: nil))
+      end
+      assert_match(/\Athe login item uses the old shape: run `switchboard upgrade`/, fix.call(@old).first)
+      assert_match(/\ASwitchboard\.app is missing: brew reinstall/, fix.call(@old, launcher: nil).first)
+      changed = Marshal.load(Marshal.dump(@fresh))
+      changed["EnvironmentVariables"][LoginItem::ID_VAR] = "oldrev"
+      assert_match(/\Athe launcher changed: run `switchboard upgrade`/, fix.call(changed).first)
+      current = fix.call(@fresh)
+      assert_match(/\Aif switchboard started at login: .*switch Switchboard off and on/, current.first)
+      refute(current.any? { |l| l.include?("switchboard upgrade") })
+    end
+
     # ---- the cli ----
+
+    # Value: protects=the hidden probe's one word is the one `doctor --lan` reads (0 sent, 65
+    # refused, offline unchecked), and a hung check prints "timeout" and still exits 0;
+    # fails_when=the probe prints the outcome name where doctor expects an errno, or a
+    # timeout escapes; why_new=doctor's test injects the word, so the two ends are never
+    # joined; seam=LanProbe.check stubbed; no_claim=run-shell in a real server
+    def test_the_hidden_probe_speaks_doctors_words
+      { { "outcome" => "allowed", "errno" => 0 } => "lan-sent",
+        { "outcome" => "undecided", "errno" => 65 } => "lan-refused",
+        { "outcome" => "offline", "errno" => nil } => "lan-unchecked] offline",
+        { "outcome" => "offline", "errno" => Errno::ENETUNREACH::Errno } => "lan-unchecked] offline" }.each do |result, token|
+        word = nil
+        stub_method(LanProbe, :check, ->(**) { result }) do
+          out, = capture_io { assert_equal 0, CLI.lan_probe }
+          word = out.strip
+        end
+        assert_includes doctor_lan(word)[1], "[#{token}", "#{result} printed #{word.inspect}"
+      end
+      stub_method(LanProbe, :check, ->(**) { raise Timeout::Error }) do
+        out, = capture_io { assert_equal 0, CLI.lan_probe }
+        assert_equal "timeout", out.strip
+      end
+    end
+
+    # Value: protects=a plain `switchboard` started while start at login waits on the Local
+    # Network prompt warns first (that server would keep the terminal's access) and still goes
+    # home; a stale, finished or non-waiting record stays silent; fails_when=the hint never
+    # shows, nags after a crashed boot, or blocks the start; why_new=no test calls start;
+    # seam=go_home stubbed; no_claim=the race with launchd's job
+    def test_a_terminal_start_during_the_lan_wait_warns_first
+      homes = 0
+      waiting = ->(at, outcome: "starting", lan: "waiting") do
+        File.delete(BootStatus.path) if File.exist?(BootStatus.path)
+        BootStatus.write("origin" => "login_item", "outcome" => outcome, "at" => at, "lan" => { "outcome" => lan })
+        capture_io { CLI.start }[1]
+      end
+      stub_method(Tmux, :go_home, -> { homes += 1 }) do
+        assert_empty capture_io { CLI.start }[1], "no record"
+        assert_match(/start at login is still checking Local Network; answer the prompt on this Mac's screen/, waiting.call(Time.now.to_i))
+        assert_empty waiting.call(Time.now.to_i - 120), "a boot that died mid-wait"
+        assert_empty waiting.call(Time.now.to_i, outcome: "started")
+        assert_empty waiting.call(Time.now.to_i, lan: "allowed")
+      end
+      assert_equal 5, homes
+    end
 
     # Value: protects=conflicting or ineffective launcher flags are refused before anything is
     # written; fails_when=install --no-launcher without --at-login is silently ignored;

@@ -192,6 +192,9 @@ module Switchboard
         puts login_item_row(state, launcher)
       end
       doctor_login_item_shape(data, launcher)
+      if state == :loaded && LoginItem.loaded_current?(data) == :stale
+        puts row(false, "login item: launchd still runs an older copy of it than the file — run `switchboard login-item on` to reload it")
+      end
       job = launchd_job
       puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input " \
            "(or waiting on the Local Network prompt); test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}" if job[:state] == "running"

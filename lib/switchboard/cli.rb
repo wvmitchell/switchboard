@@ -196,7 +196,8 @@ module Switchboard
                disabled: "switched off in System Settings > General > Login Items" }.fetch(state)
       boot = BootStatus.last_login
       last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : ""
-      "login item: #{what}#{"; #{login_item_shape}" unless state == :absent}#{last unless state == :absent}"
+      drift = state == :loaded && LoginItem.loaded_current? == :stale ? "; launchd still runs an older copy of it (`switchboard login-item on` reloads it)" : ""
+      "login item: #{what}#{"; #{login_item_shape}" unless state == :absent}#{drift}#{last unless state == :absent}"
     end
 
     def login_item_shape
@@ -1186,7 +1187,9 @@ module Switchboard
           switchboard install      symlink onto PATH + wire tmux bindings + empty config
                                      (--no-tmux | --print-tmux | --tmux-conf PATH | --at-login: also start at login, macOS)
           switchboard uninstall    reverse install (symlink + tmux bindings + the login item)
-          switchboard login-item on|off|status   start switchboard at login (macOS, Homebrew), and bring back what was running
+          switchboard login-item on|off|status   start switchboard at login (macOS, Homebrew), and bring back what was running;
+                                   it starts through Switchboard.app (Local Network access); on --no-launcher leaves it out,
+                                   on --launcher puts it back
           switchboard boot         start switchboard without attaching a terminal (the login item runs this)
           switchboard upgrade      update to the newest release (Homebrew, or a fast-forward pull in a clone) and re-wire tmux + hooks
           switchboard init         create an empty config (no projects yet)
@@ -1215,7 +1218,7 @@ module Switchboard
           switchboard tank         home's aquarium: every workspace a creature that moves like its dot (home runs it; ↵ in it gives a shell)
           switchboard quit         close ALL switchboard sessions (full teardown — kills the one you're in too); their agents resume the next time switchboard starts
           switchboard resume-all [--dry-run] [--no-wait]  bring back the workspaces that were running before switchboard last went down (runs on its own at start; waits up to 2 min for the network unless --no-wait; --dry-run: say what would come back)
-          switchboard doctor       check dependencies + config
+          switchboard doctor [--lan]  check dependencies + config; --lan also tests the tmux server's Local Network access
           switchboard help         show this help
 
         in the sidebar

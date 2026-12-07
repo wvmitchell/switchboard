@@ -172,10 +172,12 @@ module Switchboard
         LoginItem.on(Config.new)
         File.write(BootStatus.path, "{}")
         File.write(LoginItem.log_path, "x")
+        BootRequest.write # a reload's note the boot never consumed
         _code, lines = LoginItem.off
         assert_match(/login item off/, lines.last)
         refute File.exist?(LoginItem.plist_path)
         refute File.exist?(BootStatus.path)
+        refute File.exist?(BootRequest.path)
         refute File.exist?(LoginItem.log_path)
         assert_equal ["already off"], LoginItem.off.last.map { |l| l.delete_prefix("login item: ") }
       end
@@ -335,6 +337,58 @@ module Switchboard
           _out, err = capture_io { refute Upgrade.refresh_login_item }
           assert_match(/\[login-item-load-failed\]/, err)
         end
+      end
+    end
+
+    # Value: protects=doctor's shape rows: an item whose Switchboard.app is gone is named first
+    # (not as a misleading shell row), a launcher whose bytes changed since it was loaded, a
+    # pre-feature item, and a missing app each get a ✗ row, and an opted-out item none;
+    # fails_when=a shape row is dropped, misworded, shown for an opt-out, or the gone app
+    # surfaces as "starts through <shell>"; why_new=the doctor test above covers only the shell
+    # and bin rows; seam=launchctl stubbed, launcher path stubbed for the missing case;
+    # no_claim=macOS's view of the launcher's identity
+    def test_doctor_names_the_items_shape_against_this_install
+      ENV["SWITCHBOARD_BIN"] = "/bin/sh" # an executable that exists
+      with_launchctl do
+        LoginItem.on(Config.new)
+        refute_match(/✗/, doctor_out, "a fresh launcher item")
+        xml = File.read(LoginItem.plist_path)
+        File.write(LoginItem.plist_path, xml.sub(%r{(#{LoginItem::ID_VAR}</key>\s*<string>)\h+}, '\1oldrev'))
+        assert_match(/✗ login item: the launcher changed since it was loaded — run `switchboard upgrade` to reload it/, doctor_out)
+        gone = "/gone/#{LoginItem::LAUNCHER_SUFFIX}"
+        File.write(LoginItem.plist_path, xml.sub(%r{<string>[^<]*/#{Regexp.escape(LoginItem::LAUNCHER_SUFFIX)}</string>}, "<string>#{gone}</string>"))
+        out = doctor_out
+        assert_match(/✗ login item: starts through Switchboard\.app at #{Regexp.escape(gone)}, which is gone/, out)
+        refute_match(/starts through \S*zsh/, out)
+
+        LoginItem.on(Config.new, launcher: false)
+        refute_match(/old shape|missing|launcher changed/, doctor_out, "an opt-out shows no shape row")
+        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub(%r{\t\t<key>#{LoginItem::OPT_OUT_VAR}</key>\n\t\t<string>off</string>\n}, ""))
+        assert_match(/✗ login item: uses the old shape, so sessions started at login can't reach your local network — run `switchboard upgrade`/, doctor_out)
+        stub_method(LoginItem, :launcher_path, ->(*) {}) do
+          assert_match(/✗ login item: Switchboard\.app is missing, so sessions started at login can't reach your local network/, doctor_out)
+        end
+      end
+    end
+
+    # Value: protects=when bootout leaves the old job loaded, `on` stops with
+    # [login-item-load-failed] (exit 1, the plist written) and never bootstraps or leaves a
+    # readiness request behind; fails_when=the unload result is ignored and a bootstrap is
+    # attempted over a still-loaded job, or a stale boot request outlives it; why_new=no test
+    # makes bootout fail; seam=launchctl stubbed; no_claim=launchd's real bootout timing
+    def test_on_stops_when_the_old_job_stays_loaded
+      ENV["SWITCHBOARD_BIN"] = BIN
+      with_launchctl do
+        LoginItem.on(Config.new)
+        File.delete(BootRequest.path) if File.exist?(BootRequest.path)
+        define_singleton_method(:unload!) { true } # bootout "succeeds" but the job stays loaded
+        ENV["SWITCHBOARD_BIN"] = "/new/switchboard"
+        @calls.clear
+        code, _lines, problems, changed, nonce = LoginItem.on(Config.new)
+        assert_equal [1, ["login-item-load-failed"], true, nil], [code, problems.map(&:token), changed, nonce]
+        assert_includes File.read(LoginItem.plist_path), "exec /new/switchboard boot"
+        refute(@calls.any? { |c| c.first == "bootstrap" })
+        refute File.exist?(BootRequest.path)
       end
     end
 

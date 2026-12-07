@@ -168,8 +168,9 @@ purpose, and never change its bundle ID.
   An offline test fails when any bundle file no longer matches `MANIFEST`.
 - **Verify:** `packaging/launcher/build --verify` rebuilds into a separate folder and compares
   the bytes with the committed bundle; it stops with a clear message when the installed Xcode
-  or clang differs from the one `MANIFEST` records. `formula.yml` runs it when `launcher/`,
-  `packaging/launcher/` or `.gitattributes` change, and `packaging/launcher/check` runs the
+  or clang differs from the one `MANIFEST` records. `formula.yml` runs it on every run
+  (release waits on that workflow), not yet blocking until a run on the pinned runner has
+  confirmed identical bytes; `packaging/launcher/check` runs the
   committed binary (exit status, the spawn-failure line, signals, the `-` fallback, both
   architectures, the signature and the UUIDs).
 - **When GitHub retires the pinned runner or Xcode:** re-pinning means rebuilding, and a

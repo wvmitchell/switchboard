@@ -409,22 +409,23 @@ module Switchboard
       end
     end
 
-    # [ok, what happened, notes]: rewrite the item in the current shape and reload it.
+    # [ok, what happened, notes, stderr lines]: rewrite the item in the current shape and reload it.
     def reensure
       before = read
-      want = expected(before) or return [false, "couldn't read #{plist_path}; rerun `switchboard login-item on`", []]
+      want = expected(before) or return [false, "couldn't read #{plist_path}; rerun `switchboard login-item on`", [], []]
       state = status
+      warnings = opted_out?(before) || launcher_path ? [] : [LoginItem.line(missing_problem, "the item is rewritten in today's shape")]
       write(want)
-      gone = unload(state) and return [false, LoginItem.line(gone, "the item is rewritten"), []]
-      return [true, "updated (switched off in Login Items, so it stays off)", lan_note(before, want, :disabled)] if state == :disabled
+      gone = unload(state) and return [false, LoginItem.line(gone, "the item is rewritten"), [], warnings]
+      return [true, "updated (switched off in Login Items, so it stays off)", lan_note(before, want, :disabled), warnings] if state == :disabled
 
       BootRequest.write
       code, lines, problems = load_now
-      return [false, LoginItem.line(problems.first, "the item is rewritten"), []] unless code.zero?
+      return [false, LoginItem.line(problems.first, "the item is rewritten"), [], warnings] unless code.zero?
 
-      [true, "updated; #{lines.last}", lan_note(before, want, lines.last.start_with?("login item on") ? :loaded : :next_login)]
+      [true, "updated; #{lines.last}", lan_note(before, want, lines.last.start_with?("login item on") ? :loaded : :next_login), warnings]
     rescue SystemCallError => e
-      [false, "couldn't update #{plist_path}: #{e.message}", []]
+      [false, "couldn't update #{plist_path}: #{e.message}", [], []]
     end
 
     # ---- what launchd has loaded ----
