@@ -825,6 +825,23 @@ safe today; each is narrow).
   writes (`lock-command`). The snapshot is only fresh while home is visible, so the
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
+- **`switchboard tank --audition`: preview every creature, pose and colour in the
+  terminal.** *Why:* once the big creatures land, changing their art means building a
+  scratch script or a populated sandbox. *Start in:* the seeded scene from the tank tests;
+  draw each species' poses facing both ways, in every look colour. *Effort:* human M / CC S.
+  **Priority:** P3.
+- **The puffer inflates on a sparkle leap.** *Why:* each species could celebrate a landed
+  turn in its own way, and the round fish is the obvious first. *Start in:* a new inflated
+  pose in `Sprites`, shown for the leap's frames. It needs an art pass. *Effort:* human S /
+  CC S. **Priority:** P3.
+- **A sidebar jump to the next waiting workspace.** *Why:* a creature tapping the glass
+  says something needs you, but nothing takes you from the creature to its row. *Start
+  in:* a `Keymap::ACTIONS` entry (added last) that moves the cursor to the next `◆` row.
+  *Effort:* human S / CC S. **Priority:** P3.
+- **A `tank_scale: auto | small` config key, if the motion proves too busy.** *Why:* the
+  animated creatures sit beside your work all day; `home_tank: false` is the only quieter
+  option today. *Start in:* the `SWITCHBOARD_TANK_SCALE` override the model already reads.
+  Add it only if daily use asks for it. *Effort:* human S / CC S. **Priority:** P3.
 
 ## Folder projects follow-ups
 
