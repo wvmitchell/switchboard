@@ -17,6 +17,13 @@ module Switchboard
       CREATURE_MIN_ROWS = 6
       SIGN_MIN_ROWS = 14
 
+      # Scenery depths, 0 at the back to 1 at the front glass. Creatures drift between
+      # them, so each passes in front of some and behind others; each weed clump has its own.
+      SIGN_Z = 0.1
+      SHIP_Z = 0.25
+      ROCK_Z = 0.7
+      WEED_Z = [0.85, 0.85, 0.45, 0.45, 0.6].freeze # stalks of one clump share a depth
+
       def sand = h - 1
 
       def creatures? = w >= CREATURE_MIN_COLS && h >= CREATURE_MIN_ROWS
