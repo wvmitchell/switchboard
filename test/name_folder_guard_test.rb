@@ -29,6 +29,7 @@ module Switchboard
       "ops/installer" => 1,            # a symlink's name
       "ops/isolated_server" => 2,      # socket dirs and the tmux binary
       "ops/leftovers" => 9,            # store files named by a pid, a key or a temp suffix, .git, the project marker
+      "ops/login_item" => 1,           # the login shell's name (zsh, fish), not a workspace
       "ops/registrar" => 4,            # a repo's or a re-added folder project's default project name; a planned path's parts
       "ops/rename" => 4,               # folders that block a name, and "back to the folder name"
       "ops/restart" => 2,              # the argv word named claude, and a store file's key
@@ -42,7 +43,8 @@ module Switchboard
       "state/creation" => 1,           # a record file's name
       "state/model" => 1,              # Worktree#folder_name itself
       "state/names" => 1,              # the duplicate rule compares folder names
-      "state/tank_snapshot" => 1       # a tank id hashes the folder path (parent resolved)
+      "state/tank_snapshot" => 1,      # a tank id hashes the folder path (parent resolved)
+      "support/paths" => 1             # real_prefix rebuilds a path one component at a time
     }.freeze
 
     def counts

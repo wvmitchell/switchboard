@@ -62,5 +62,24 @@ module Switchboard
       sleep 1
       assert_equal 2, argv_log.size, "resumed exactly once"
     end
+
+    def live_set_names?(wt)
+      Restore.live_files.any? { |f| File.read(f).include?(File.realpath(wt)) }
+    end
+
+    # Value: protects=with nobody looking (no client, no sidebar on screen, as after a start at
+    # login), a hand close still leaves the live set through the session-closed hook (G1);
+    # fails_when=the fragment's hooks or note-live don't fire or don't write; why_new=only visible
+    # sidebars wrote the set before; seam=the real fragment and binary; no_claim=launchd
+    def test_a_hand_close_with_nothing_attached_leaves_the_live_set
+      sess = create_workspace
+      wt = worktree_path(sess.split("/").last)
+      wait_until("the live set names the workspace") { live_set_names?(wt) }
+      close_pty
+      stop_drain
+      sidebar_pane_ids(HOME).each { |pane| tmux!("kill-pane", "-t", pane) } # no sidebar left to scan
+      tmux!("kill-session", "-t", "=#{sess}")
+      wait_until("the session-closed hook drops it") { !live_set_names?(wt) }
+    end
   end
 end

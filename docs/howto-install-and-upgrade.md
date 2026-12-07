@@ -149,6 +149,52 @@ git -C ~ branch -D <name>
 switchboard prune
 ```
 
+## Start switchboard at login
+
+On macOS with the Homebrew install, switchboard can start on its own when you log in and bring
+back every workspace that was running, with no terminal open (see
+[After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login)).
+
+Turn it on from a normal terminal, after upgrading:
+
+```sh
+switchboard upgrade
+switchboard install --at-login        # or: switchboard login-item on
+switchboard doctor                    # ✓ login item: on (starts switchboard at login)
+```
+
+Run it again whenever you change where switchboard's config or state lives, or your proxy:
+the item keeps the values from the shell you ran it in. To test it without logging out, quit
+switchboard and start the item by hand; everything that was running should come back:
+
+```sh
+switchboard quit
+launchctl kickstart -k gui/$(id -u)/com.github.wvmitchell.switchboard
+switchboard login-item status
+```
+
+What it printed is in `~/.local/state/switchboard/boot.log`.
+
+To come back after a power cut with nobody there, macOS must also start up by itself and log in
+by itself. switchboard doesn't change these:
+
+```sh
+sudo pmset -a autorestart 1           # start up automatically after a power failure
+```
+
+Automatic login is in System Settings > Users & Groups, and macOS offers it only with FileVault
+off. With FileVault on, the Mac waits at the password screen after a power cut, and everything
+comes back once you log in.
+
+To turn it off:
+
+```sh
+switchboard login-item off
+```
+
+Run that (or `switchboard uninstall`) before `brew uninstall switchboard`: Homebrew can't
+remove the login item.
+
 ## Move from a git clone to Homebrew
 
 1. From the clone, remove its wiring (PATH symlinks, the tmux.conf line, live key
@@ -207,7 +253,7 @@ switchboard prune
 Run `switchboard uninstall` **first**, while the command still exists:
 
 ```sh
-switchboard uninstall                     # tmux wiring, live bindings, codex block
+switchboard uninstall                     # tmux wiring, live bindings, codex block, login item
 brew uninstall switchboard                # Homebrew installs
 brew untap wvmitchell/switchboard         # optional
 ```
@@ -234,7 +280,8 @@ switchboard doctor
 
 - `✓ on PATH via Homebrew: …` (Homebrew) or `✓ PATH symlink: ~/.local/bin/switchboard` (clone);
 - `✓ tmux bindings wired (switchboard.tmux)`;
-- `✓ tmux hooks live`, when you run it inside tmux.
+- `✓ tmux hooks live`, when you run it inside tmux;
+- `✓ login item: on (starts switchboard at login)`, if you turned on start at login.
 
 ## Troubleshooting
 

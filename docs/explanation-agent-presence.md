@@ -1230,18 +1230,36 @@ record like every other per-workspace store.
 
 ### Coming back on its own
 
-Every visible sidebar notes which workspaces have a session, in a small file per tmux
-server: the "live set". `q` writes it one last time before it closes anything, and prints how
-many agents will come back. After a crash or a reboot, the last scan's set is the one that
-counts.
+Switchboard keeps a small file per tmux server listing which workspaces have a session: the
+"live set". It has to be right even when nobody is looking at a sidebar, because after a
+reboot at login nothing is drawn at all. So the set is written from what tmux and git say,
+never from what a sidebar happens to have drawn: two tmux hooks (`session-created` and
+`session-closed`) run `switchboard note-live` whenever a session opens or closes, and visible
+sidebars refresh it as they scan. `q` writes it one last time before it closes anything, and
+prints how many agents will come back. After a crash or a reboot, the last write is the one
+that counts.
+
+If a project can't be listed when the hook fires (its folder isn't mounted yet, or the config
+doesn't parse), the hook writes nothing: a workspace missing from a failed listing isn't a
+closed one. A dying tmux server (logout, `kill-server`) doesn't answer the hook, so shutting
+down never empties the set. A monitor's `monitoring on` keeps its workspace's "last seen"
+fresh, so one that runs for weeks with no sidebar on screen still counts as running.
 
 Each set belongs to a generation: the tmux server's pid and start time, plus a counter `q`
 bumps. When a sidebar starts and finds a set from another generation, the previous run of
 switchboard went down, so it spawns `switchboard resume-all`. That run takes a lock (many
-sidebars start at once after a restart, but one run restores), recreates each workspace's
-session detached with its sidebar, and types the resume command, monitors first and a couple
-of seconds apart. The sidebar's footer reads "resuming 2 of 5" meanwhile. The set is deleted
-when the run finishes, so a second start restores nothing.
+sidebars start at once after a restart, but one run restores), and first moves every earlier
+set into a per-server pending list, one entry per workspace. Then it recreates each pending
+workspace's session detached with its sidebar and types the resume command, monitors first
+and a couple of seconds apart. The sidebar's footer reads "resuming 2 of 5" meanwhile.
+
+An entry leaves the pending list when its workspace comes back, when it shouldn't come back
+(no conversation recorded, opted out, the workspace is gone), or when any later session of
+switchboard sees it running: if you opened it by hand, it's yours again, and closing it by
+hand keeps it closed. Anything the run couldn't decide stays for the next start: a provider
+that isn't reachable yet, projects that couldn't be listed, a session tmux failed to create,
+or a `q` mid-run. That's why a second power cut while the first restore is still waiting
+doesn't lose anything.
 
 The counter is what makes `q` count even when the tmux server stays up (another tmux
 session can keep it alive): the next start sees the set as the previous generation's. A
@@ -1251,6 +1269,62 @@ dies mid-run.
 Only workspaces in the set come back: one whose session you closed by hand dropped out of
 the set, and comes back when you open it. A workspace not seen running for two weeks
 doesn't come back on its own either.
+
+#### Waiting for the network
+
+A resumed agent that starts its first turn offline wastes it, so a restore checks that each
+agent's provider answers before launching it: a connection to `api.anthropic.com` for Claude
+and `api.openai.com` for Codex (or to your `HTTPS_PROXY`, when one is set and `NO_PROXY`
+doesn't cover the provider). A connection only means trying is worthwhile; the agent still has
+to sign in. Agents whose provider is up come back at once, the others wait.
+
+How long it waits depends on who started it:
+
+| Started by | Waits |
+|---|---|
+| A sidebar starting (you're at the keyboard) | Not at all, as before |
+| `switchboard resume-all` by hand | Up to about two minutes, saying so on stderr; `--no-wait` skips it |
+| A start at login, with no terminal | As long as it takes, checking every 30 seconds |
+
+A wait that's cut short (a `q`, a new tmux server) or runs out leaves those workspaces pending
+for the next start. Running `switchboard resume-all --no-wait` while another run is waiting
+tells that run to go ahead now. `SWITCHBOARD_RESTORE_NET_WAIT` (seconds, `0` for none)
+overrides the wait for every kind of start, and `SWITCHBOARD_NET_PROBE=host:port` picks a
+different address to check.
+
+### After a reboot: starting at login
+
+Everything above starts when switchboard does: the first sidebar to start runs the restore.
+After a reboot nothing starts a sidebar until you open a terminal, so on a machine that should
+look after itself (an always-on Mac running monitors, say) the monitors would stay down until
+someone sat down at it. `switchboard login-item on` (or `switchboard install --at-login`) closes
+that gap with a macOS login item, a LaunchAgent that runs `switchboard boot` at login.
+
+`boot` does everything a plain `switchboard` does except attach a terminal: it starts the tmux
+server and home, and hands the restore to a run that waits for each provider for as long as it
+takes, since nobody is there to retry it. Only then does home get its sidebar, so that
+sidebar's own start finds the restore already running rather than starting one that doesn't
+wait. When you open a terminal later, `switchboard` attaches to what's already there.
+
+**Why it starts through your login shell.** launchd starts programs with almost no
+environment. The tmux server `boot` starts is the parent of every sidebar, hook and agent, so
+what it lacks they all lack. The item runs `boot` through your login shell, which supplies the
+`PATH` and settings from your login files, and each pane still starts your interactive shell
+as usual. A login shell doesn't read `.zshrc`, though, so the item also carries the few
+variables switchboard itself reads, captured from the shell you turned it on in: where its
+config and state live, where Claude and Codex keep theirs, and a proxy. Your `PATH` is
+captured too, minus anything inside a project or a temporary folder: a program found there
+would run unattended at every login, chosen by whatever that folder holds.
+
+**What it doesn't do.** It brings switchboard back once you're logged in, so the promise is
+"at login". Coming back after a power cut with nobody there also needs macOS to start up after a
+power failure and to log in by itself, and macOS allows automatic login only with FileVault off.
+Whether to make that trade is yours; switchboard changes none of these settings and says so
+when it writes the item.
+
+`switchboard doctor` shows the item's state and what the last start at login did, and after a
+restore it names any monitor that came back but hasn't declared its loop again. A start at login
+that never finished, usually a login file waiting for input, shows as the item still running.
 
 ### When it starts fresh instead
 
@@ -1268,9 +1342,12 @@ fresh agent, today's behavior, when:
 
 Restoring on start adds a few of its own: `session-exists` (the workspace already has a
 session), `stale-record` (not seen running for two weeks), `worktree-gone`, `deleting` (a
-delete is in progress), `not-set-up` (a dispatched build whose setup hasn't succeeded) and
-`canceled` (a `q` or a new tmux server stopped the run). `switchboard resume-all --dry-run`
-shows the code for each workspace.
+delete is in progress) and `not-set-up` (a dispatched build whose setup hasn't succeeded).
+These leave the workspace pending for the next start instead: `canceled` (a `q` or a new tmux
+server stopped the run), `awaiting-network` (its provider never answered), `projects-unreadable`
+(a project couldn't be listed, so "gone" can't be told from "not mounted yet"),
+`config-unreadable` and `launch-failed` (tmux couldn't create the session).
+`switchboard resume-all --dry-run` shows the code for each workspace.
 
 The new pane prints the code before the fresh agent starts, and `doctor` lists every
 workspace that won't resume. A workspace with no recorded conversation, or with

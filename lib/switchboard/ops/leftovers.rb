@@ -27,9 +27,10 @@ module Switchboard
     # delete-traces holds `delete`'s crash reports, dropped after TRACE_AGE. The home tank's
     # snapshot (one `tank-*.json` per tmux server) and its log hold ids, not paths.
     # resume-server holds per-server sets of many workspaces: delete edits its workspace out
-    # (Restore.forget) instead of removing a file.
+    # (Restore.forget) instead of removing a file. boot.json and boot.log describe the last
+    # `switchboard boot`, and `login-item off` removes them.
     GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces
-                tank-*.json tank.log resume-canary resume-server].freeze
+                tank-*.json tank.log resume-canary resume-server boot.json boot.log boot.log.1].freeze
     TRACE_AGE = 7 * 86_400
 
     # file: the entry's file; path: the folder it belongs to (nil for pid-keyed rows);

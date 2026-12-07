@@ -25,8 +25,10 @@ Attach the persistent home session explicitly. Home maps to no worktree (it live
 in `$HOME`), carries its own sidebar, and is the stable launch + settings base.
 When its sidebar starts, it also prunes orphaned `sb/` sessions unless `prune_on_launch: false`.
 
-### `switchboard install [--no-tmux] [--print-tmux] [--tmux-conf PATH] [--codex-hooks] [--no-codex-hooks]`
-Stand switchboard up from a fresh clone or a Homebrew install. Idempotent. Five steps:
+### `switchboard install [--at-login] [--no-tmux] [--print-tmux] [--tmux-conf PATH] [--codex-hooks] [--no-codex-hooks]`
+Stand switchboard up from a fresh clone or a Homebrew install. Idempotent. Every flag is
+checked first: one it doesn't know stops it with `[unknown-flag]` (exit 2) before anything
+changes. Five steps:
 
 1. Symlink `switchboard` (and the `sb` alias) into `~/.local/bin` (or
    `$SWITCHBOARD_BIN_DIR`). Skipped under Homebrew, which already put both on
@@ -72,6 +74,11 @@ Under Homebrew, every path it writes uses the stable `<prefix>/opt/switchboard`
 link rather than the versioned `Cellar` folder, so the wiring survives
 `brew upgrade` + `brew cleanup` (see
 [Explanation: distribution](explanation-distribution.md)).
+
+`--at-login` also turns on [start at login](#switchboard-login-item-onoffstatus), exactly as
+`switchboard login-item on` does, after the other steps. Run it over an existing install to add
+just that. If start at login is refused (not macOS, not the Homebrew install), the rest of the
+install still completes and it exits 1.
 
 ### `switchboard upgrade`
 Update switchboard and bring the setup up to date. First it checks for a newer
@@ -120,10 +127,12 @@ commit on your branch"); as when already current, a stale setup still gets step 
 ### `switchboard uninstall [--tmux-conf PATH]`
 Reverse `install`: remove both symlinks (under Homebrew it leaves PATH to
 `brew uninstall switchboard` and says so), the tmux marker block, the bound keys,
-the three hook slots, the `@switchboard-*` tmux options (in a running server too: a
+the five hook slots, the `@switchboard-*` tmux options (in a running server too: a
 binding switchboard displaced comes back, and one you've made on the key since stays),
-and the global codex `[hooks]` block from `~/.codex/config.toml`
-if present. Your config and agent state are left untouched.
+the global codex `[hooks]` block from `~/.codex/config.toml`
+if present, and the [login item](#switchboard-login-item-onoffstatus). Your config and agent
+state are left untouched. An argument it doesn't know stops it with `[unknown-flag]` (exit 2)
+before anything is removed; to turn off only start at login, use `switchboard login-item off`.
 
 The codex block goes **first**. Only switchboard's part of it is removed: tables
 codex wrote inside it, and `/hooks` approvals for other hook files, stay (moved to
@@ -132,6 +141,83 @@ rewrites the file mid-run, `uninstall` stops before removing anything else and
 exits 1; fix what the ✗ line names, then re-run it. If the removal itself fails to
 write (or the codex config turns unreadable mid-run), the rest of the uninstall still runs, the
 closing line reads `Done, except the codex hooks (✗ above)`, and it exits 1.
+
+### `switchboard login-item on|off|status`
+Start switchboard at login (macOS, Homebrew install), so that after a reboot everything that
+was running comes back with nobody at the keyboard. The how and why:
+[After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login); setting it
+up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard-at-login).
+
+- **`on`** writes `~/Library/LaunchAgents/com.github.wvmitchell.switchboard.plist` and loads
+  it, which runs [`boot`](#switchboard-boot) once at once (a no-op while switchboard is
+  running). The item starts `boot` through your login shell, with the variables switchboard
+  reads captured from the shell you ran it in (`XDG_*`, `SWITCHBOARD_CONFIG`, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME`, `TMUX_TMPDIR`, proxies) and your `PATH` minus anything inside a project or a
+  temporary folder, which it names. It warns when your login shell doesn't finish starting
+  within ten seconds without a terminal, since that would hang every login. Re-running it with
+  nothing changed does nothing; run it again after changing those variables. When it writes
+  the item, it prints what else macOS needs for a power cut, and ends with "Check it with
+  `switchboard doctor`". With no login session (over ssh), it writes the item for your next
+  login. Only the installed `switchboard` writes it.
+- **`off`** unloads and removes the item, `boot.json` and `boot.log`, and nothing else. Any
+  `switchboard` can run it.
+- **`status`** (or no argument) prints one line: on, on but not loaded yet, switched off in
+  System Settings, or off, with the last start at login's result.
+
+`switchboard upgrade` points an existing item at the new version's binary, keeping what
+`on` captured. `switchboard uninstall` removes it. Before `brew uninstall`, run
+`switchboard login-item off` (or `switchboard uninstall`): Homebrew can't remove it.
+
+### `switchboard boot`
+Start switchboard without attaching a terminal: the tmux server, the home session (sized
+200×50, since no terminal sizes it), and a restore of whatever was running before, which
+waits for the network as long as it takes. It hands the restore off before home's sidebar
+starts, so the sidebar finds it already running. The login item runs this; you can too, over
+ssh. On a running switchboard it changes nothing, except to start a pending restore. One line
+on stdout:
+
+```
+switchboard started; bringing back what was running (it waits for the network first)
+switchboard is already running; nothing to bring back
+```
+
+It never prompts. Exits 0, or 1 with `[boot-failed]` when tmux is missing or home or its
+sidebar didn't come up. Its result goes to `boot.json` for `doctor`, and the login item's
+output to `boot.log` (see
+[Filesystem locations](reference-config.md#filesystem-locations)).
+
+#### Refusals of start at login
+
+Every failure of `install --at-login`, `login-item`, `boot` and `resume-all`'s network wait is
+one stderr line in `delete`'s shape, `[token] what; changed: what changed; fix: what to do`,
+and points here.
+
+#### start-at-login: unknown-flag
+`[unknown-flag]`, exit 2. `install`, `uninstall`, `login-item`, `boot` or `resume-all` got an argument it doesn't take. Nothing changed. Fix: the usage the line shows. An older `switchboard` doesn't know `login-item`, and says so without changing anything: upgrade first.
+
+#### start-at-login: login-item-macos-only
+`[login-item-macos-only]`, exit 1. Start at login uses launchd. The rest of `install` completed. Fix: drop `--at-login`.
+
+#### start-at-login: login-item-homebrew-only
+`[login-item-homebrew-only]`, exit 1. A clone install is the contributor path; the login item needs the binary Homebrew keeps at a stable path. Fix: `brew install wvmitchell/switchboard/switchboard`, then `switchboard install --at-login`.
+
+#### start-at-login: login-item-not-installed-bin
+`[login-item-not-installed-bin]`, exit 1. Run from a checkout (or a sandbox), not the `switchboard` your shell runs. Fix: run it from a plain shell.
+
+#### start-at-login: login-item-disabled
+`[login-item-disabled]`, exit 1. The item is switched off in System Settings > General > Login Items, and switchboard won't switch it back on for you. Fix: switch it on there, then rerun `switchboard login-item on`.
+
+#### start-at-login: login-item-write-failed
+`[login-item-write-failed]`, exit 1. The plist or its log folder couldn't be written; the line names the path and the error. Fix: that folder's permissions, then rerun.
+
+#### start-at-login: login-item-load-failed
+`[login-item-load-failed]`, exit 1. `launchctl bootstrap` failed in a login session; the line quotes launchctl. The item is written and loads at your next login. Fix: rerun `switchboard login-item on`, or log out and back in.
+
+#### start-at-login: boot-failed
+`[boot-failed]`, exit 1. `boot` couldn't find tmux, or couldn't bring up home or its sidebar. Fix: check `switchboard doctor`, then rerun `switchboard boot`.
+
+#### start-at-login: restore-network-timeout
+`[restore-network-timeout]`, exit 1. `resume-all` by hand waited about two minutes and some agents' providers still didn't answer. Those workspaces stay pending. Fix: rerun `switchboard resume-all` once online, or with `--no-wait` to restore now.
 
 ### `switchboard init`
 Create an empty (annotated) config if none exists. No-op with a message if one
@@ -806,7 +892,7 @@ working), and first cancels any workspace still being built in the background, s
 no agent starts after it. Works outside tmux. The sidebar's `q` does the same (with a confirm).
 
 Before closing anything it notes which workspaces are running, so the next start brings them
-back (see [`resume-all`](#switchboard-resume-all---dry-run)), and prints what will come back:
+back (see [`resume-all`](#switchboard-resume-all---dry-run---no-wait)), and prints what will come back:
 
 ```
 2 agents will resume the next time switchboard starts (resume_on_restart)
@@ -816,12 +902,22 @@ back (see [`resume-all`](#switchboard-resume-all---dry-run)), and prints what wi
 A running workspace with no recorded conversation isn't listed. A restore still running is
 stopped before its next workspace.
 
-### `switchboard resume-all [--dry-run]`
+### `switchboard resume-all [--dry-run] [--no-wait]`
 Bring back the workspaces whose sessions were running when switchboard last went down (`q`, a
 crash, a reboot, a dead tmux server), each resuming its agent's conversation. It runs on its own:
 the first sidebar to start after a restart spawns it, and a lock keeps it to one run per tmux
 server. Monitors come back first, a couple of seconds apart (ten after one that's told to pick
-its loop back up). One line per workspace:
+its loop back up).
+
+Run by hand, it first waits up to about two minutes for each agent's provider to answer,
+printing one line on stderr while it does; agents whose provider is up come back at once.
+`--no-wait` restores now, online or not, and run while another restore is waiting it tells that
+one to go ahead (exit 0). Workspaces still waiting when the time runs out stay pending for the
+next start, and the run exits 1 with
+`[restore-network-timeout] N workspaces still waiting for the network; changed: nothing for
+those; fix: ...` ([refusals](#start-at-login-restore-network-timeout)). See
+[Waiting for the network](explanation-agent-presence.md#waiting-for-the-network). One line per
+workspace:
 
 ```
 api/new-auth-flow  resumed claude
@@ -831,7 +927,8 @@ web/dark-mode  skip: agent-alive
 `--dry-run` says what would come back and changes nothing. With no restart pending, it answers
 "what would a `q` now bring back?" for every workspace that's open, and notes the monitors
 that would be told to pick their loop back up. Exits 0 (ran, or nothing to do), 75 (another run holds
-the lock), or 1 (no tmux server, or an unexpected error, which is kept for `doctor`). The
+the lock), 2 (an unknown flag: `[unknown-flag]`, nothing changed), or 1 (no tmux server, the
+network wait ran out, or an unexpected error, which is kept for `doctor`). The
 skip codes are explained in
 [Coming back after a restart](explanation-agent-presence.md#when-it-starts-fresh-instead).
 
@@ -968,6 +1065,7 @@ no-op outside the right tmux context.
 | `toggle-sidebar` | the bound toggle key | Summon/dismiss the sidebar session-wide. |
 | `poke-sidebar` | `client-session-changed` hook | Redraw the now-visible sidebar on a session switch. |
 | `poke-window <window>` | `session-window-changed` hook | Redraw the sidebar on a same-session window switch (gated to `sb/` sessions). |
+| `note-live` | `session-created` / `session-closed` hooks | Record which workspaces have a session, for bringing them back after a restart; writes nothing when a project can't be listed. |
 | `sidebar-sync <window>` | `after-new-window` hook | Give a new window its own sidebar iff the session opts in. |
 | `reload-config [origin]` | the post-edit Ctrl-R poke | Re-read config and redraw after editing it from the sidebar. |
 | `tmux-bind` | the `switchboard.tmux` fragment | (Re)bind the configured `tmux_keys`, letting go of the previously-bound key and giving back what it displaced. A `config.yml` that won't parse re-binds the keys already bound (the defaults only if none were). An install path containing a quote or control character binds nothing, as `install` refuses it. |

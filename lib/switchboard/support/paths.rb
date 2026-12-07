@@ -58,6 +58,21 @@ module Switchboard
       path
     end
 
+    # Resolved as far as the path exists, the rest kept as spelled: a tmux socket that isn't
+    # there yet keys the same as it will once its server starts (/tmp is a link on macOS).
+    def real_prefix(path)
+      head = File.expand_path(path)
+      tail = []
+      until (real = real_or_nil(head))
+        parent = File.dirname(head)
+        return path if parent == head
+
+        tail.unshift(File.basename(head))
+        head = parent
+      end
+      tail.empty? ? real : File.join(real, *tail)
+    end
+
     def under(root, leaf)
       xdg, default = ROOTS.fetch(root)
       File.join(set_value(xdg) || default, APP, leaf)

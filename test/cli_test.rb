@@ -1285,6 +1285,43 @@ module Switchboard
       assert_equal 1, calls
     end
 
+    # Value: protects=a mistyped resume-all flag changes nothing, and who started the run picks its network wait; fails_when=unknown flags run a restore, or --no-wait/--started-by aren't routed; why_new=new; seam=Restore.run stubbed; no_claim=none
+    def test_resume_all_routes_its_flags_and_refuses_unknown_ones
+      seen = []
+      stub_method(Restore, :run, lambda { |_config, dry_run:, mode:|
+        seen << [dry_run, mode]
+        [0, []]
+      }) do
+        _, err = capture_io { assert_equal 2, CLI.resume_all(["--no-wiat"]) }
+        assert_match(/\[unknown-flag\] resume-all doesn't take --no-wiat/, err)
+        capture_io { assert_equal 2, CLI.resume_all(["--started-by=cron"]) }
+        CLI.resume_all([])
+        CLI.resume_all(["--no-wait"])
+        CLI.resume_all(["--started-by=boot"])
+        CLI.resume_all(["--dry-run", "--started-by=sidebar"])
+      end
+      assert_equal [[false, :manual], [false, :none], [false, :booted], [true, :sidebar]], seen
+    end
+
+    # Value: protects=a mistyped install or uninstall flag changes nothing, so `uninstall --at-logn` can't tear everything down (G3, D10); fails_when=unknown flags are ignored as before; why_new=uninstall ignored every argument; seam=Installer stubbed; no_claim=older binaries (docs say upgrade first)
+    def test_install_and_uninstall_refuse_unknown_flags_before_changing_anything
+      ran = []
+      stub_method(Installer, :install, ->(**) { ran << :install }) do
+        stub_method(Installer, :uninstall, ->(**) { ran << :uninstall }) do
+          _, err = capture_io { assert_equal 2, CLI.uninstall(["--at-login"]) }
+          assert_match(/\[unknown-flag\] uninstall doesn't take --at-login/, err)
+          capture_io { assert_equal 2, CLI.install(["--at-logn"]) }
+          capture_io { assert_equal 2, CLI.install(["--tmux-conf"]) }
+          capture_io { assert_equal 2, CLI.boot(["--now"]) }
+          capture_io { assert_equal 2, CLI.login_item(["of"]) }
+          assert_empty ran
+          capture_io { CLI.install(["--no-tmux", "--tmux-conf", "/x/tmux.conf"]) }
+          capture_io { CLI.uninstall(["--tmux-conf", "/x/tmux.conf"]) }
+          assert_equal %i[install uninstall], ran
+        end
+      end
+    end
+
     private
 
     def capture
@@ -1306,5 +1343,6 @@ module Switchboard
     ensure
       $stderr = orig
     end
+
   end
 end

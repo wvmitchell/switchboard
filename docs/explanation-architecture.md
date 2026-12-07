@@ -426,7 +426,7 @@ A few details of the starter config matter:
 ### The tmux fragment
 
 The fragment runs `switchboard tmux-bind`, which binds the configured keys (see
-[below](#configurable-tmux-keys)), and sets three indexed hooks:
+[below](#configurable-tmux-keys)), and sets five indexed hooks:
 
 - **`client-session-changed[99]`** pokes the now-visible sidebar to reload when you switch
   sessions.
@@ -435,8 +435,11 @@ The fragment runs `switchboard tmux-bind`, which binds the configured keys (see
 - **`session-window-changed[99]`** pokes the sidebar when you switch *windows* within a
   session, which isn't a session change. It runs `poke-window`, gated to `sb/` sessions so
   the global hook does nothing elsewhere.
+- **`session-created[99]`** and **`session-closed[99]`** run `note-live` in the background,
+  recording which workspaces have a session so they can come back after a restart (see
+  [Coming back on its own](explanation-agent-presence.md#coming-back-on-its-own)).
 
-Every step is idempotent, and `uninstall` reverses all of them. It clears the three hook
+Every step is idempotent, and `uninstall` reverses all of them. It clears the five hook
 slots (`Installer::HOOK_SLOTS`), the bound keys, the `@switchboard-*` options and the
 global codex `[hooks]` block.
 

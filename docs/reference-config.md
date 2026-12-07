@@ -550,6 +550,10 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Session-name sync outcomes (what `doctor` lists) | `$XDG_STATE_HOME/switchboard/session-name` → `~/.local/state/switchboard/session-name` | `$SWITCHBOARD_SESSION_NAME_DIR` |
 | `restart-stale` outcomes, worker state, requests, Remote Control progress and unrecognized-menu captures (what `doctor` and `--status` list) | `$XDG_STATE_HOME/switchboard/restart` → `~/.local/state/switchboard/restart` | `$SWITCHBOARD_RESTART_DIR` |
 | Which Claude process declared each `∞` (so an in-place `/restart` keeps it) | `$XDG_STATE_HOME/switchboard/monitoring-owner` → `~/.local/state/switchboard/monitoring-owner` | `$SWITCHBOARD_MONITORING_OWNER_DIR` |
+| What was running per tmux server, the pending restore list and the last restore's results | `$XDG_STATE_HOME/switchboard/resume-server` → `~/.local/state/switchboard/resume-server` | `$SWITCHBOARD_RESUME_SERVER_DIR` |
+| What the last `switchboard boot` did (read by `doctor`) | `$XDG_STATE_HOME/switchboard/boot.json` → `~/.local/state/switchboard/boot.json` | `$SWITCHBOARD_BOOT_FILE` (a file path) |
+| The login item's output (`boot.log`, and `boot.log.1` once it passes 1 MB) | `$XDG_STATE_HOME/switchboard/boot.log` → `~/.local/state/switchboard/boot.log` | `$SWITCHBOARD_BOOT_LOG` (a file path; fixed in the item when it's written) |
+| The login item | `~/Library/LaunchAgents/com.github.wvmitchell.switchboard.plist` | none |
 | Background-create records (`n` and `switchboard new` dispatches) | `$XDG_STATE_HOME/switchboard/creation` → `~/.local/state/switchboard/creation` | `$SWITCHBOARD_CREATION_DIR` |
 | PR-badge cache | `$XDG_CACHE_HOME/switchboard/prs` → `~/.cache/switchboard/prs` | `$SWITCHBOARD_CACHE_DIR` |
 | Agent-state reporter script | `$XDG_DATA_HOME/switchboard/sb-agent-hook` → `~/.local/share/switchboard/sb-agent-hook` | `$XDG_DATA_HOME` |
@@ -588,6 +592,8 @@ A few more files and behaviors can be redirected the same way:
 | How long `restart-stale` keeps trying to restart a session whose Remote Control it turned off, before turning it back on | 30 minutes | `$SWITCHBOARD_RESTART_RC_RESTART_CEILING` (seconds) |
 | How long before a Remote Control session that won't reconnect stops `restart-stale` touching other Remote Control sessions | 15 minutes | `$SWITCHBOARD_RESTART_RC_RECONNECT` (seconds) |
 | How long `restart-stale` keeps trying to turn Remote Control back on before reporting it left off | 4 hours | `$SWITCHBOARD_RESTART_RC_LEFT_OFF` (seconds) |
+| How long a restore waits for an agent's provider to answer before resuming it | none when a sidebar starts it, about 2 minutes by hand, no limit at login | `$SWITCHBOARD_RESTORE_NET_WAIT` (seconds, `0` for none) |
+| The address a restore checks before resuming an agent | `api.anthropic.com:443` (Claude), `api.openai.com:443` (Codex), or the `$HTTPS_PROXY` host unless `$NO_PROXY` covers the provider | `$SWITCHBOARD_NET_PROBE` (`host:port`) |
 | The hour the home tank draws (its scenery dims from 19:00 to 07:00) | the clock's | `$SWITCHBOARD_TANK_HOUR` (a whole hour, 0 to 23, read by the tank; to see the night tank by day) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 

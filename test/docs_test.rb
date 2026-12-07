@@ -170,7 +170,8 @@ module Switchboard
     def test_every_refusal_token_is_documented_with_its_exit
       ref = File.join(ROOT, "docs", "reference-cli.md")
       text = File.read(ref)
-      { "delete" => Deletion::EXIT, "register" => Registrar::EXIT, "remove" => Registrar::REMOVE_EXIT }.each do |table, exits|
+      { "delete" => Deletion::EXIT, "register" => Registrar::EXIT, "remove" => Registrar::REMOVE_EXIT,
+        "start-at-login" => LoginItem::EXIT }.each do |table, exits|
         exits.each do |token, code|
           assert_includes anchors(ref), "#{table}-#{token}", "#{table}: [#{token}] has no docs entry"
           assert_match(/^`\[#{Regexp.escape(token)}\]`, exit #{code}\./, text[/^#+ #{table}: #{Regexp.escape(token)}\n.*$/], "#{table}: [#{token}]'s entry names exit #{code}")
