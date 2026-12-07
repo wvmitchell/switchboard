@@ -46,6 +46,7 @@ module Switchboard
       assert R.parse(%w[-j -n/x/])[:filtered], "the attached form is a filter too"
       assert_equal :help, R.parse(%w[-j 4 --help])[:mode]
       assert_raises(R::Error) { R.parse(%w[-j --seed abc]) }
+      assert_equal "-n needs a value", assert_raises(R::Error) { R.parse(%w[-j -n]) }.message
     end
 
     # Value: protects=the child's exit status decides, with no-match the one exception;
@@ -59,6 +60,7 @@ module Switchboard
       assert_equal :error, R.verdict(status(0), nil, filtered: false), "exit 0 with no summary"
       assert_equal :error, R.verdict(status(0), failed, filtered: false), "exit 0 contradicting its summary"
       assert_equal :no_match, R.verdict(status(1), none, filtered: true)
+      assert_equal :error, R.verdict(status(1), none, filtered: true, hooks_done: false), "a crash in an after_run hook"
       assert_equal :error, R.verdict(status(1), none, filtered: false), "0 runs without a filter is not a miss"
       assert_equal :error, R.verdict(status(1), failed, filtered: true)
       assert_equal :error, R.verdict(status(3), ok, filtered: false), "a green summary then exit 3"
@@ -69,6 +71,7 @@ module Switchboard
       text = "10 runs, 1 assertions, 0 failures, 0 errors, 0 skips\nnoise\n3 runs, 5 assertions, 1 failures, 0 errors, 1 skips\n"
       assert_equal [3, 5, 1, 0, 1], R.summary(text)
       assert_nil R.summary("Finished in 0.1s\n")
+      assert_equal [1, 1, 0, 0, 0], R.summary("1 runs, 1 assertions, 0 failures, 0 errors, 0 skips, 2 warnings\n"), "-W"
       results = [{ verdict: :ok, counts: [2, 2, 0, 0, 0] }, { verdict: :error, counts: nil },
                  { verdict: :error, counts: [1, 1, 1, 0, 0] }, { verdict: :no_match, counts: [0, 0, 0, 0, 0] }]
       assert_equal [3, 3, 1, 1, 0], R.totals(results)
@@ -124,6 +127,10 @@ module Switchboard
       assert_includes err, "no match"
       _, _, none = run_bin("-j", "2", "-n", "test_zz", *files)
       assert_equal 1, none.exitstatus, "nothing ran anywhere"
+      crash = fixture("c_test.rb", "#{passing('C', 1)}Minitest.after_run { raise 'cleanup failed' }\n")
+      out, err, st = run_bin("-j", "2", "-n", "test_b0", crash, files[1])
+      assert_equal 1, st.exitstatus, "a crash in a file the filter missed is not a miss: #{out}#{err}"
+      assert_includes out, "cleanup failed"
     end
 
     def test_a_green_summary_then_a_bad_exit_is_an_error
@@ -161,7 +168,32 @@ module Switchboard
       assert_includes File.read(err_path), "interrupted; in flight: f_test.rb"
       assert_gone(child)
       assert_gone(grandchild)
-      File.delete(out_path)
+      assert_includes File.read(out_path), "(interrupted)", "flushed to a piped stdout before dying"
+    end
+
+    # Value: protects=after Ctrl-C no member of a child's group survives, even once its leader
+    # exited; fails_when=shutdown forgets a group when its leader is reaped; why_new=the other
+    # signal tests have grandchildren that die on INT; seam=none; no_claim=a test that setsid's away
+    def test_interrupt_kills_a_grandchild_that_outlives_its_leader
+      file = fixture("k_test.rb", sleeper("K", grandchild: %w[sh -c trap\ ''\ INT;\ sleep\ 30]))
+      pid, = spawn_bin("-j", "1", file)
+      child, grandchild = wait_for_pids
+      Process.kill("INT", pid)
+      assert_equal Signal.list.fetch("INT"), wait_or_kill(pid, 10).termsig
+      assert_gone(child)
+      assert_gone(grandchild)
+    end
+
+    # Value: protects=a child whose exit status can't be read is an error, never dropped;
+    # fails_when=ECHILD deletes the file from the run and it reads as "nothing ran";
+    # why_new=ECHILD had no path to a result; seam=none; no_claim=other ways a status is lost
+    def test_a_lost_exit_status_is_an_error
+      file = fixture("l_test.rb", passing("L", 1))
+      script = "trap('CHLD', 'IGNORE'); exec(#{RbConfig.ruby.inspect}, #{BIN.inspect}, '-j', '1', #{file.inspect})"
+      out, err, st = Open3.capture3(RbConfig.ruby, "-e", script, chdir: @dir)
+      assert_equal 1, st.exitstatus, out + err
+      assert_includes out, "exit status lost"
+      refute_includes out, "nothing ran"
     end
 
     def test_term_kills_a_child_that_ignores_int
@@ -172,6 +204,46 @@ module Switchboard
       status = wait_or_kill(pid, 10)
       assert_equal Signal.list.fetch("TERM"), status.termsig
       assert_gone(child)
+    end
+
+    # Value: protects=a `# bin/test: run alone` file starts only once every pooled file has
+    # exited; fails_when=capacity treats it like a pooled file and it overlaps a slow one;
+    # why_new=only run_alone? detection was tested, not the pool's wait; seam=none;
+    # no_claim=processes_test's own churn sensitivity (fixtures stand in for it)
+    def test_a_run_alone_file_waits_for_the_pool_to_drain
+      slow_end = path("fx", "slow.end")
+      slow = fixture("slow_test.rb", <<~RB)
+        class SlowFixtureTest < Minitest::Test
+          def test_slow = (sleep 1.5; File.write(#{slow_end.inspect}, "1"); assert(true))
+        end
+      RB
+      fast = fixture("fast_test.rb", passing("Fast", 1))
+      alone = fixture("alone_test.rb", <<~RB)
+        #{R::RUN_ALONE}
+        class AloneFixtureTest < Minitest::Test
+          def test_alone = assert(File.exist?(#{slow_end.inspect}), "started while a pooled file ran")
+        end
+      RB
+      out, err, st = run_bin("-j", "3", alone, slow, fast)
+      assert st.success?, out + err
+      assert_match(%r{^\[3/3\] alone_test\.rb .* ok$}, err, "the run-alone file goes last")
+    end
+
+    # Value: protects=a second Ctrl-C KILLs children that ignore INT (nobody waits 10 s);
+    # fails_when=the repeat signal is dropped and the runner hangs on a stuck child;
+    # why_new=only one INT and TERM's timed KILL were driven; seam=none; no_claim=a child that setsid's away
+    def test_a_second_interrupt_kills_a_child_that_ignores_int
+      file = fixture("h_test.rb", "trap('INT') {}\n#{sleeper('H')}")
+      pid, = spawn_bin("-j", "1", file)
+      child, grandchild = wait_for_pids
+      Process.kill("INT", pid)
+      sleep 0.3
+      assert ProcessIdentity.alive?(child), "the first INT is ignored by this child"
+      Process.kill("INT", pid)
+      status = wait_or_kill(pid, 5)
+      assert_equal Signal.list.fetch("INT"), status.termsig
+      assert_gone(child)
+      assert_gone(grandchild)
     end
 
     private
@@ -189,12 +261,12 @@ module Switchboard
 
     def failing(tag) = "class #{tag}FixtureTest < Minitest::Test\n  def test_fails = assert(false)\nend\n"
 
-    def sleeper(tag)
+    def sleeper(tag, grandchild: %w[sleep 30])
       <<~RB
         class #{tag}FixtureTest < Minitest::Test
           def test_waits
             File.write(File.join(ENV.fetch("FX_DIR"), "child.pid"), Process.pid.to_s)
-            g = Process.spawn("sleep", "30")
+            g = Process.spawn(*#{grandchild.inspect})
             File.write(File.join(ENV.fetch("FX_DIR"), "grandchild.pid"), g.to_s)
             sleep 30
           end

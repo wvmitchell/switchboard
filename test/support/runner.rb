@@ -25,7 +25,7 @@ module Switchboard
     # minitest options whose next argument is a value, never a test file.
     VALUE_OPTS = %w[-n --name -i --include -e --exclude -s --seed -S --skip].freeze
     FILTER_OPTS = %w[-n --name -i --include -e --exclude].freeze
-    SUMMARY = /\A(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors, (\d+) skips\z/
+    SUMMARY = /\A(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors, (\d+) skips(?:, \d+ warnings)?\z/
     # A TERM or HUP has nobody at the keyboard to press Ctrl-C again; KILL after this.
     KILL_AFTER = Float(ENV.fetch("BIN_TEST_KILL_AFTER", "10"))
 
@@ -125,14 +125,15 @@ module Switchboard
     end
 
     # One file's verdict from its exit status and summary; the exit status is authoritative.
-    # Minitest exits 1 with a 0-run summary when a filter matches nothing in a file.
-    def verdict(status, counts, filtered:)
+    # Minitest exits 1 with a 0-run summary when a filter matches nothing in a file; that is a
+    # miss only if every after_run hook finished (hooks_done), or the 1 came from a crash.
+    def verdict(status, counts, filtered:, hooks_done: true)
       return :error if status.nil? || status.signaled?
 
       runs, _asserts, failures, errors, = counts
       if status.exitstatus.zero?
         counts && failures.zero? && errors.zero? ? :ok : :error
-      elsif status.exitstatus == 1 && counts && filtered && runs.zero? && failures.zero? && errors.zero?
+      elsif status.exitstatus == 1 && counts && filtered && hooks_done && runs.zero? && failures.zero? && errors.zero?
         :no_match
       else
         :error
@@ -203,6 +204,11 @@ module Switchboard
           traps = trap_signals
           begin
             loop_until_done
+            handle_signals # one that landed during the last pass
+            interrupt_doomed("KILL") if @doomed # members that outlived their leader
+          rescue Exception # rubocop:disable Lint/RescueException
+            interrupt_all("KILL")
+            raise
           ensure
             restore(traps)
           end
@@ -229,12 +235,13 @@ module Switchboard
           @n = @n.to_i + 1
           rec = { file: file, out_path: File.join(@dir, "#{@n}.log"), t0: now }
           begin
-            rec[:pid] = Process.spawn(RbConfig.ruby, TestRunner::BIN, file, *TestRunner.child_args(@plan, @seed),
+            rec[:pid] = Process.spawn({ "BIN_TEST_DONE" => "#{rec[:out_path]}.done" },
+                                      RbConfig.ruby, TestRunner::BIN, file, *TestRunner.child_args(@plan, @seed),
                                       in: File::NULL, out: rec[:out_path], err: %i[child out], pgroup: true)
           rescue SystemCallError => e
             @failed_spawn = "bin/test: couldn't start #{RbConfig.ruby}: #{e.message}"
             say_err @failed_spawn
-            interrupt_all("INT")
+            shut_down
             return
           end
           @running[rec[:pid]] = rec
@@ -253,8 +260,8 @@ module Switchboard
 
           rec = @running.delete(pid)
           finish_file(rec, status)
-        rescue Errno::ECHILD
-          @running.delete(pid)
+        rescue Errno::ECHILD # its status is lost (SIGCHLD ignored): an error, never a silent drop
+          finish_file(@running.delete(pid), nil)
         end
       end
 
@@ -263,7 +270,8 @@ module Switchboard
         rec[:status] = status
         rec[:output] = File.read(rec[:out_path]).scrub
         rec[:counts] = TestRunner.summary(rec[:output])
-        rec[:verdict] = TestRunner.verdict(status, rec[:counts], filtered: @plan[:filtered])
+        rec[:verdict] = TestRunner.verdict(status, rec[:counts], filtered: @plan[:filtered],
+                                                    hooks_done: File.exist?("#{rec[:out_path]}.done"))
         @results << rec
         say_err format("[%d/%d] %s %.1fs %s", @results.size, @total, File.basename(rec[:file]), rec[:secs],
                        TestRunner.label(rec))
@@ -284,8 +292,7 @@ module Switchboard
             interrupt_all("KILL")
           else
             @signal = sig
-            @kill_at = now + TestRunner::KILL_AFTER unless sig == "INT"
-            interrupt_all("INT")
+            shut_down(kill_later: sig != "INT")
             in_flight = @running.values.map { |r| File.basename(r[:file]) }
             say_err "bin/test: interrupted; in flight: #{in_flight.empty? ? 'none' : in_flight.join(', ')}"
           end
@@ -299,10 +306,21 @@ module Switchboard
         @kill_at = nil
       end
 
-      # Signal each still-unreaped child's whole group (a reaped pgid can be reused).
-      def interrupt_all(sig)
-        @running.each_key { |pid| ProcessIdentity.signal_group(sig, pid) }
+      # Stopping: INT every group and remember them all, since a leader can exit on INT while
+      # a member ignoring it lives on in its group. A TERM, HUP or failed spawn KILLs later.
+      def shut_down(kill_later: true)
+        @doomed = @running.keys
+        @kill_at = now + TestRunner::KILL_AFTER if kill_later
+        interrupt_all("INT")
       end
+
+      # Signal each unreaped child's whole group, plus the groups doomed at shutdown.
+      def interrupt_all(sig)
+        (@running.keys | @doomed.to_a).each { |pid| ProcessIdentity.signal_group(sig, pid) }
+      end
+
+      # A doomed group with no members left is ESRCH (a live member keeps its pgid reserved).
+      def interrupt_doomed(sig) = @doomed.each { |pid| ProcessIdentity.signal_group(sig, pid) }
 
       def report(secs)
         say_out @results.select { |r| show?(r) }.map { |r| section(r) }.join
@@ -323,7 +341,10 @@ module Switchboard
 
       def section(r)
         st = r[:status]
-        why = st.signaled? ? "signal #{st.termsig}" : "exit #{st.exitstatus}"
+        why = if st.nil? then "exit status lost"
+              elsif st.signaled? then "signal #{st.termsig}"
+              else "exit #{st.exitstatus}"
+              end
         why += ", no summary" unless r[:counts]
         "==> #{r[:file]} (#{why}, seed #{@seed})\n#{r[:output]}#{"\n" unless r[:output].end_with?("\n")}"
       end
@@ -331,6 +352,7 @@ module Switchboard
       # After cleanup, die by the same signal so a calling shell sees a real signal death.
       def finish_interrupted
         say_out TestRunner.summary_line(TestRunner.totals(@results)) + " (interrupted)"
+        [@out, @err].each { |io| io.flush rescue nil } # the default action won't flush Ruby's buffers
         Signal.trap(@signal, "SYSTEM_DEFAULT")
         Process.kill(@signal, Process.pid)
         sleep 1
