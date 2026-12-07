@@ -785,6 +785,10 @@ Every creature starts at its own point in the stroke and keeps its own pace, and
 resting fish sometimes coasts for a moment, so the tank never beats in unison. The
 tempo is a second way to read the state, after how the creature moves.
 
+After ten minutes with no change in the tank, it slows to two frames a second, unless a
+creature is thinking or waiting on you. A finished turn you haven't viewed doesn't keep
+it at full speed, since one can sit unread for days.
+
 Fins, eyes, stripes and spines carry a fixed accent color per species. The body is the
 creature's own color, and it alone carries the state rules: dimmed for a blank
 workspace, bold while a finished turn is unviewed. An accent never takes its body's
