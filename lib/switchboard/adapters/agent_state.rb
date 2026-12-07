@@ -52,7 +52,13 @@ module Switchboard
     # the agent lives, each with what the process fallback would have drawn instead (nil
     # when the scan was hooks_only). Presence demotes them where a readable Claude
     # session says otherwise.
-    attr_reader :stale_waiting
+attr_reader :stale_waiting
+
+# Which report each :waiting path's state came from, fresh or stale-extended:
+# path => [inode, mtime], the mtime a nanosecond-exact Time. The reporter replaces its
+# file with `mv`, so every write is a new inode: two reports are two requests even
+# when their mtimes are equal. Presence closes a ◆ only against the report it belongs to.
+attr_reader :last_hook_reports
 
     # keep_roots: dirs whose reports are kept like a tracked worktree's even when absent from
     # a scan's paths (the config's worktree root), so a project whose tree failed to build
@@ -64,6 +70,7 @@ module Switchboard
       @last_hook_ages = {}
       @last_waiting = Set.new
       @stale_waiting = {}
+      @last_hook_reports = {}
     end
 
     # Where the reporter drops <state>\t<cwd>\t<epoch> files. Resolved from ENV on
@@ -101,6 +108,7 @@ module Switchboard
       hook_states = {} # the hook-only subset, stashed for last_hook_states
       hook_ages = {}
       stale = {}
+      reports = {}
       states = worktree_paths.each_with_object({}) do |wt, out|
         state, age = fresh_hook(wt, hooks)
         hook_ages[wt] = age if state
@@ -114,12 +122,14 @@ module Switchboard
           out[wt] = :done
         elsif state
           out[wt] = hook_states[wt] = state
+          reports[wt] = latest_hook(wt, hooks)[2] if state == :waiting
         elsif latest_hook(wt, hooks)&.first == :waiting &&
               (hooks_only ? @last_hook_states[wt] == :waiting : (process ||= Agents.active(worktree_paths)).include?(wt))
           # A prompt left open past the TTL. Off screen (hooks_only) it carries on only
           # if the previous scan held it, so a dead agent's report can't stand there forever.
           stale[wt] = hooks_only ? nil : activity(wt, panes ||= Tmux.work_panes)
           out[wt] = hook_states[wt] = :waiting
+          reports[wt] = latest_hook(wt, hooks)[2]
         elsif !hooks_only && (process ||= Agents.active(worktree_paths)).include?(wt)
           out[wt] = activity(wt, panes ||= Tmux.work_panes)
         end
@@ -127,6 +137,7 @@ module Switchboard
       @last_hook_states = hook_states
       @last_hook_ages = hook_ages
       @stale_waiting = stale
+      @last_hook_reports = reports
       @last_waiting = worktree_paths.select { |wt| latest_hook(wt, hooks)&.first == :waiting }.to_set
       states
     end
@@ -148,7 +159,8 @@ module Switchboard
     end
 
     # Hook files: one line "<state>\t<cwd>\t<epoch>", keyed by the canonicalized
-    # cwd as [state, age]. A fully-formed line whose worktree no longer exists is
+    # cwd as [state, age, [inode, mtime]]. Contents and stat come from one descriptor, so a
+    # reporter `mv` between two reads can't pair one report's state with another's time. A fully-formed line whose worktree no longer exists is
     # garbage-collected so the dir can't grow without bound. Requiring all three
     # fields keeps a torn mid-write read from ever deleting a live worktree's file
     # — it just gets skipped for this cycle. Keying by realpath (not the raw cwd)
@@ -160,7 +172,8 @@ module Switchboard
       now = Time.now.to_i
       tracked = nil # canonicalized only when a report is old enough to need it
       Dir.glob(File.join(state_dir, "*")).each_with_object({}) do |file, h|
-        state, cwd, epoch = File.read(file).chomp.split("\t", 3)
+        text, stat = File.open(file) { |io| [io.read, io.stat] }
+        state, cwd, epoch = text.chomp.split("\t", 3)
         next unless state && cwd && epoch && STATES.include?(state)
 
         unless Dir.exist?(cwd)
@@ -183,7 +196,7 @@ module Switchboard
           next
         end
 
-        h[key] = [state.to_sym, age] if !h.key?(key) || age < h[key][1]
+        h[key] = [state.to_sym, age, [stat.ino, stat.mtime]] if !h.key?(key) || age < h[key][1]
       rescue StandardError
         next
       end

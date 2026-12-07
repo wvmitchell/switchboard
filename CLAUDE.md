@@ -139,7 +139,11 @@ tracks these lines; update them when you re-verify one.
   (v0.56.0), re-checked live on 2.1.311–2.1.312, 2.1.314, 2.1.316, 2.1.318 and 2.1.319 (a background
   agent's hand-off held its chime). Its `waiting` status (an open permission dialog, which a
   subagent's hook can't overwrite; idle within a second of an Esc) verified live on
-  2.1.327.
+  2.1.327. Answering a dialog (a permission prompt or AskUserQuestion) flips `waiting` →
+  `busy` ~100ms later and holds it while the approved tool runs, a background subagent's
+  too; `statusUpdatedAt` moves only on a change; session `waiting` lands ~100ms before the
+  `PermissionRequest` hook runs; the ~6s `permission_prompt` Notification fires only while
+  the dialog is open; no hook fires on the decision: verified live on 2.1.337.
 - **History is keyed by the cwd** (why rename never moves a folder): Claude stores
   transcripts under its encoded real cwd, and `codex resume` filters by the recorded real
   cwd; both read it with `getcwd`, so a symlinked launch path keys by the target. Verified

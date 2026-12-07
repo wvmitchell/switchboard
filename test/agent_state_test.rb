@@ -89,6 +89,40 @@ module Switchboard
       end
     end
 
+    # Value: protects=each ◆ names the exact report it came from, so an answer can't leak onto the next request; fails_when=the identity comes from another file, the alias collapse loses it, or a stale-extended report drops it; why_new=last_hook_reports is new; seam=none; no_claim=a real reporter's mv (the file is rewritten in place here, then replaced)
+    def test_a_waiting_report_names_its_file_and_exact_mtime
+      wt = worktree
+      file = write_hook("waiting", wt, name: "hk-a") && File.join(dir, "hk-a")
+      written = Time.at(Time.now.to_i - 5, 123_456_789, :nsec)
+      File.utime(written, written, file)
+      a = AgentState.new
+      no_processes { a.scan([wt]) }
+      ino, mtime = a.last_hook_reports[wt]
+      assert_equal File.stat(file).ino, ino
+      assert_equal written, mtime, "a nanosecond-exact Time, never a Float"
+      assert_equal 123_456_789, mtime.nsec
+
+      write_hook("thinking", wt, name: "hk-a")
+      no_processes { a.scan([wt]) }
+      assert_empty a.last_hook_reports, "only :waiting paths carry a report"
+
+      stale = Time.now.to_i - (AgentState::PRESENCE_TTL + 60)
+      write_hook("waiting", wt, name: "hk-a", epoch: stale)
+      with_agent(wt) { a.scan([wt]) }
+      assert_equal File.stat(file).ino, a.last_hook_reports[wt][0], "a stale-extended ◆ keeps its report"
+    end
+
+    def test_the_report_is_the_one_that_wins_the_alias_collapse
+      wt = worktree
+      link = path("link")
+      File.symlink(wt, link)
+      write_hook("waiting", link, name: "hk-old", epoch: Time.now.to_i - 30)
+      write_hook("waiting", wt, name: "hk-new")
+      a = AgentState.new
+      no_processes { a.scan([wt]) }
+      assert_equal File.stat(File.join(dir, "hk-new")).ino, a.last_hook_reports[wt][0]
+    end
+
     # Value: protects=an open prompt keeps its ◆ past the TTL while its agent lives; fails_when=fresh_hook's TTL applies to :waiting again or the edge input drops it; why_new=the test above covers only a gone agent; seam=none; no_claim=Agents.active's pgrep/lsof (stubbed)
     def test_a_stale_waiting_report_stays_waiting_while_its_agent_lives
       wt = worktree

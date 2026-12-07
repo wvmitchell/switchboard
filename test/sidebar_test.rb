@@ -92,7 +92,7 @@ module Switchboard
       sb = sidebar(nodes: [ws("a", path: a), ws("b", path: b)])
       sb.instance_variable_get(:@edges).instance_variable_set(:@prev_hook_states, { a => :thinking, b => :thinking })
       states = { a => :done, b => :done }
-      as = Struct.new(:last_hook_states, :stale_waiting).new(states, {})
+      as = Struct.new(:last_hook_states, :stale_waiting, :last_hook_reports).new(states, {}, {})
       as.define_singleton_method(:scan) { |_paths, hooks_only: false| states }
       sb.instance_variable_set(:@agent_state, as)
       Monitoring.mark(a)
@@ -115,7 +115,7 @@ module Switchboard
       sb = sidebar(nodes: [ws("a", project: "app", path: a)])
       sb.instance_variable_get(:@edges).instance_variable_set(:@prev_hook_states, { a => :thinking })
       states = { a => :done } # a completion edge, but...
-      as = Struct.new(:last_hook_states, :stale_waiting).new(states, {})
+      as = Struct.new(:last_hook_states, :stale_waiting, :last_hook_reports).new(states, {}, {})
       as.define_singleton_method(:scan) { |_paths, hooks_only: false| states }
       sb.instance_variable_set(:@agent_state, as)
       Monitoring.mark(a) # ...monitored, so the :done is suppressed (no completion sound)
@@ -135,7 +135,7 @@ module Switchboard
       sb = sidebar(nodes: [ws("a", path: a)])
       sb.instance_variable_get(:@edges).instance_variable_set(:@prev_hook_states, { a => :thinking })
       states = { a => :done }
-      as = Struct.new(:last_hook_states, :stale_waiting).new(states, {})
+      as = Struct.new(:last_hook_states, :stale_waiting, :last_hook_reports).new(states, {}, {})
       as.define_singleton_method(:scan) { |_paths, hooks_only: false| states }
       sb.instance_variable_set(:@agent_state, as)
       recounts = 0
@@ -158,7 +158,7 @@ module Switchboard
     end
 
     def stub_agent_state(sb, &scan)
-      as = Struct.new(:last_hook_states, :stale_waiting).new({}, {})
+      as = Struct.new(:last_hook_states, :stale_waiting, :last_hook_reports).new({}, {}, {})
       as.define_singleton_method(:scan, &scan)
       sb.instance_variable_set(:@agent_state, as)
     end
@@ -181,7 +181,7 @@ module Switchboard
           sb.send(:refresh_agents, refresh_prs: false)
         end
       end
-      assert_equal [Set.new, snap.confirmed], passed, "confirmed carries from one scan into the next"
+      assert_equal [{}, snap.confirmed], passed, "confirmed carries from one scan into the next"
       assert_equal snap.hook_states, calls.first[:states], "the edge tracker diffs the merged hook states"
       assert_equal snap.agents, sb.instance_variable_get(:@agents)
       assert_equal snap.fresh, sb.instance_variable_get(:@session_fresh)
@@ -203,7 +203,7 @@ module Switchboard
       sb = sidebar(nodes: [ws("a", path: real_dir("a"))])
       stub_agent_state(sb) { |*, **| {} }
       seen = []
-      stub_method(Presence, :scan, lambda { |_paths, agent_state:, hooks_only:, cheap:, confirmed:|
+      stub_method(Presence, :scan, lambda { |_paths, agent_state:, hooks_only:, cheap:, confirmed:, answered:|
         seen << [hooks_only, cheap]
         Presence::Snapshot.new(agents: {}, hook_states: {}, confirmed: confirmed, offstage: {}, handoff: {}, idle: Set.new,
                                fresh: Set.new, monitoring: Set.new, notify: {})

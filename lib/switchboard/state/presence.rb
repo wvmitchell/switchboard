@@ -11,74 +11,147 @@ module Switchboard
   # edge tracker and rings its own edges).
   module Presence
     # agents: the dots, after merge_waiting. hook_states: the hook states the edge tracker
-    # diffs, after the same merge. confirmed: carry into the next scan (merge_waiting).
-    # monitoring, notify: per the source. sessions: nil when that read failed (no evidence,
-    # which must not read as "finished"). offstage, handoff, idle, fresh: see
+    # diffs, after the same merge. confirmed, answered: carry into the next scan
+    # (merge_waiting). monitoring, notify: per the source. sessions: nil when that read failed
+    # (no evidence, which must not read as "finished"). offstage, handoff, idle, fresh: see
     # session_evidence.
-    Snapshot = Struct.new(:agents, :hook_states, :confirmed, :sessions, :offstage, :handoff, :idle, :fresh,
-                          :monitoring, :notify, keyword_init: true)
+    Snapshot = Struct.new(:agents, :hook_states, :confirmed, :answered, :sessions, :offstage, :handoff, :idle,
+                          :fresh, :monitoring, :notify, keyword_init: true)
+
+    # merge_waiting's result. confirmed and answered map a path to the hook report
+    # (AgentState#last_hook_reports) they belong to.
+    Merge = Struct.new(:agents, :hook_states, :confirmed, :answered, keyword_init: true)
 
     module_function
 
     # An agent_state or monitoring failure raises, which the caller treats as a failed scan.
     # The other sources degrade alone. hooks_only (the dots) and cheap (sessions, off screen)
     # are independent: an on-screen reload after a delete passes only hooks_only.
-    # `confirmed` is the previous snapshot's.
-    def scan(paths, agent_state:, hooks_only: false, cheap: false, confirmed: Set.new)
+    # `confirmed` and `answered` are the previous snapshot's.
+    def scan(paths, agent_state:, hooks_only: false, cheap: false, confirmed: {}, answered: {})
       agents = agent_state.scan(paths, hooks_only: hooks_only)
       # AFTER the hooks: Claude writes `done` 13-29ms before `idle`, so a session read
       # that precedes the hook read (its ps/lsof take ~30-125ms) would widen that race.
       sessions = claude_sessions(paths, cheap: cheap)
-      agents, hook_states, confirmed = merge_waiting(agents, agent_state.last_hook_states, agent_state.stale_waiting,
-                                                     sessions, confirmed)
+      merge = merge_waiting(agents: agents, hook_states: agent_state.last_hook_states,
+                            stale: agent_state.stale_waiting, sessions: sessions, confirmed: confirmed,
+                            reports: agent_state.last_hook_reports, answered: answered, cheap: cheap)
       offstage, handoff, idle, fresh = session_evidence(sessions)
-      Snapshot.new(agents: agents, hook_states: hook_states, confirmed: confirmed, sessions: sessions,
-                   offstage: offstage, handoff: handoff, idle: idle, fresh: fresh,
-                   monitoring: Monitoring.monitored(paths), notify: Notify.pending(paths))
+      Snapshot.new(agents: merge.agents, hook_states: merge.hook_states, confirmed: merge.confirmed,
+                   answered: merge.answered, sessions: sessions, offstage: offstage, handoff: handoff, idle: idle,
+                   fresh: fresh, monitoring: Monitoring.monitored(paths), notify: Notify.pending(paths))
     end
 
-    # A Claude session's own `waiting` is the ◆'s evidence: the hook file can be
-    # overwritten while the dialog is open (a background subagent's tool call writes
-    # `done`), the session status can't. Per path, with sessions read:
-    #   - a session reads `waiting`: draw ◆, and hand the edge tracker :waiting too, so the
-    #     overwrite rings nothing and the real finish after you answer still rings. The
-    #     path is `confirmed`.
-    #   - a confirmed ◆ whose hook still says `waiting` while every session reads a settled
-    #     `idle`: the dialog was rejected (Esc fires no hook). Draw it resting and leave it
-    #     out of the edge input, so it rings nothing. Only a dialog the session confirmed
-    #     clears this way, so the session file can't hide one it never reported.
+    # A Claude session's own status is the ◆'s evidence: the hook file says only that a
+    # dialog opened (PermissionRequest), and nothing fires when you answer it. Per path,
+    # with sessions read, in this order:
+    #   - a session reads `waiting`: draw ◆, and hand the edge tracker :waiting too, so a
+    #     background subagent's `done` over the open dialog rings nothing and the real finish
+    #     still rings. The path is `confirmed` for its current report.
+    #   - answered (below) for the current report: the approved tool is running, so draw ⠹
+    #     and feed :thinking, keeping the baseline off :waiting so no later read re-rings. A
+    #     settled idle (an Esc mid-tool fires no hook) or a session gone after a good read
+    #     (the agent exited) rests it as ● silently, still answered, so it can't come back as
+    #     a ◆. A failed read, an unknown status or a fresh idle keeps it at ⠹.
+    #   - closed: busy/shell beside a fresh report that was confirmed, or whose session
+    #     status was written after the report (Claude writes `busy` ~100ms after the answer,
+    #     so an approval between two scans still counts). Draw ⠹, feed :thinking, and mark it
+    #     answered. A cheap scan's records skip the process check, so its own timestamp
+    #     evidence draws ⠹ but marks nothing and leaves the edge input alone.
+    #   - a confirmed ◆ beside a settled idle: rejected with Esc. Rest it as ●, silently.
+    #     Only a dialog the session reported clears this way.
     #   - a ◆ kept only by AgentState's stale-waiting extension, beside a session that
-    #     reads a recognized idle/busy/shell: the session wins. An unknown or missing
-    #     status is no evidence, so the ◆ stands.
-    # A failed session read (nil) is no evidence: everything passes through unchanged.
-    # Returns [agents, hook_states, confirmed], new objects.
-    def merge_waiting(agents, hook_states, stale, sessions, confirmed)
-      return [agents, hook_states, confirmed] if sessions.nil?
+    #     reads a recognized idle/busy/shell: the session wins.
+    # An unknown or missing status is no evidence of a close (fail closed). A failed session
+    # read (nil) changes nothing but the answered carry. Returns a Merge of new objects.
+    def merge_waiting(agents:, hook_states:, stale:, sessions:, confirmed: {}, reports: {}, answered: {}, cheap: false)
+      confirmed = current(confirmed, hook_states, reports)
+      answered = current(answered, hook_states, reports)
+      return carry_answered(agents, hook_states, confirmed, answered) if sessions.nil?
 
       merged = agents.dup
       effective = hook_states.dup
-      kept = Set.new
-      (agents.keys | sessions.keys | confirmed.to_a).each do |path|
+      kept = {}
+      held = {}
+      (agents.keys | sessions.keys | confirmed.keys | answered.keys).each do |path|
         recs = sessions.fetch(path, nil) # never sessions[path]: its default proc would add the key
-        hook = hook_states[path]
+        report = reports[path]
         if ClaudeSessions.waiting?(recs)
           merged[path] = :waiting
           effective[path] = :waiting if effective.key?(path)
-          kept << path
-        elsif hook == :waiting && confirmed.include?(path)
-          kept << path
-          next unless ClaudeSessions.activity(recs) == :idle
+          kept[path] = report
+          next
+        end
+        next unless hook_states[path] == :waiting
+
+        activity = ClaudeSessions.activity(recs)
+        if answered.key?(path)
+          held[path] = report
+          if activity == :idle || (recs.nil? || recs.empty?)
+            merged[path] = :done
+            effective.delete(path)
+          else
+            merged[path] = effective[path] = :thinking
+          end
+        elsif activity == :offstage && !stale.key?(path) &&
+              (confirmed.key?(path) || answered_after?(recs, report))
+          merged[path] = :thinking
+          if confirmed.key?(path) || !cheap
+            effective[path] = :thinking
+            held[path] = report
+          end
+          kept[path] = report if confirmed.key?(path)
+        elsif confirmed.key?(path)
+          kept[path] = report
+          next unless activity == :idle
 
           merged[path] = :done
           effective.delete(path)
-        elsif stale.key?(path) && ClaudeSessions.activity(recs)
+        elsif stale.key?(path) && activity
           merged[path] = stale[path] || :done
           effective.delete(path)
         end
       end
-      [merged, effective, kept]
+      Merge.new(agents: merged, hook_states: effective, confirmed: kept, answered: held)
     rescue StandardError
-      [agents, hook_states, confirmed]
+      carry_answered(agents, hook_states, confirmed, answered)
+    end
+
+    # The entries of a confirmed/answered map still about the report each path holds now:
+    # a path whose hook moved off :waiting, whose report was replaced (a new request), or
+    # that left the tree drops out.
+    def current(map, hook_states, reports)
+      map.select { |path, report| hook_states[path] == :waiting && reports[path] == report }
+    end
+
+    # Did a session record its busy/shell after this report was written, so the dialog it
+    # opened has been answered? Exact: Time against Claude's integer epoch ms, never a Float.
+    # A whole-second mtime (a coarse filesystem) can't order against a status in the same
+    # second, and a status time that isn't an integer is no evidence.
+    def answered_after?(recs, report)
+      return false if report.nil?
+
+      mtime = report[1]
+      return false unless mtime.is_a?(Time) && mtime.nsec.positive?
+
+      written_ms = mtime.to_r * 1000
+      recs.any? do |r|
+        ClaudeSessions::OFFSTAGE_STATUSES.include?(r[:status]) && r[:status_at].is_a?(Integer) &&
+          r[:status_at] > written_ms
+      end
+    end
+
+    # No session evidence this scan (the read failed, or the merge raised): everything passes
+    # through, except that an answered prompt keeps its ⠹ and its :thinking edge input, so a
+    # failed read can't put the baseline back to :waiting and ring an answered dialog again.
+    # Can't raise: it falls back to the raw inputs.
+    def carry_answered(agents, hook_states, confirmed, answered)
+      merged = agents.dup
+      effective = hook_states.dup
+      answered.each_key { |path| merged[path] = effective[path] = :thinking }
+      Merge.new(agents: merged, hook_states: effective, confirmed: confirmed, answered: answered)
+    rescue StandardError
+      Merge.new(agents: agents, hook_states: hook_states, confirmed: {}, answered: {})
     end
 
     # Live /remote-control links per worktree. Its own rescue (RemoteLink.scan is total
