@@ -34,14 +34,6 @@ if ARGV.any? { |a| a.match?(/\A(-j|--jobs)/) || %w[-h --help].include?(a) }
   end
 end
 
-# A -j child: touch BIN_TEST_DONE once every after_run hook has finished. Registered first,
-# so it runs last, and never if an earlier hook raised: how the parent tells a filter miss
-# (exit 1, nothing ran) from a crash with the same exit status.
-if (done = ENV.delete("BIN_TEST_DONE"))
-  require "minitest"
-  Minitest.after_run { File.write(done, "") }
-end
-
 file_args = ARGV.select { |a| a.end_with?("_test.rb") }
 ARGV.replace(ARGV - file_args) # leave only minitest flags (--seed, -n, …) for autorun
 

@@ -60,7 +60,7 @@ module Switchboard
       assert_equal :error, R.verdict(status(0), nil, filtered: false), "exit 0 with no summary"
       assert_equal :error, R.verdict(status(0), failed, filtered: false), "exit 0 contradicting its summary"
       assert_equal :no_match, R.verdict(status(1), none, filtered: true)
-      assert_equal :error, R.verdict(status(1), none, filtered: true, hooks_done: false), "a crash in an after_run hook"
+      assert_equal :error, R.verdict(status(1), none, filtered: true, quiet: false), "a crash after the summary"
       assert_equal :error, R.verdict(status(1), none, filtered: false), "0 runs without a filter is not a miss"
       assert_equal :error, R.verdict(status(1), failed, filtered: true)
       assert_equal :error, R.verdict(status(3), ok, filtered: false), "a green summary then exit 3"
@@ -71,6 +71,11 @@ module Switchboard
       text = "10 runs, 1 assertions, 0 failures, 0 errors, 0 skips\nnoise\n3 runs, 5 assertions, 1 failures, 0 errors, 1 skips\n"
       assert_equal [3, 5, 1, 0, 1], R.summary(text)
       assert_nil R.summary("Finished in 0.1s\n")
+      miss = "Nothing ran for filter: t\n\nDid you mean?  test_a\n               test_b\nRun options: -n t --seed 1\n\n" \
+             "# Running:\n\n\n\nFinished in 0.0s, 0.0 runs/s, 0.0 assertions/s.\n\n0 runs, 0 assertions, 0 failures, 0 errors, 0 skips\n"
+      assert R.quiet_miss?(miss)
+      refute R.quiet_miss?("#{miss}x_test.rb:5:in 'block': cleanup failed (RuntimeError)\n"), "a crash's own lines"
+      refute R.quiet_miss?(miss.sub("Nothing ran for filter: t\n", "")), "no miss line at all"
       assert_equal [1, 1, 0, 0, 0], R.summary("1 runs, 1 assertions, 0 failures, 0 errors, 0 skips, 2 warnings\n"), "-W"
       results = [{ verdict: :ok, counts: [2, 2, 0, 0, 0] }, { verdict: :error, counts: nil },
                  { verdict: :error, counts: [1, 1, 1, 0, 0] }, { verdict: :no_match, counts: [0, 0, 0, 0, 0] }]
@@ -127,10 +132,15 @@ module Switchboard
       assert_includes err, "no match"
       _, _, none = run_bin("-j", "2", "-n", "test_zz", *files)
       assert_equal 1, none.exitstatus, "nothing ran anywhere"
-      crash = fixture("c_test.rb", "#{passing('C', 1)}Minitest.after_run { raise 'cleanup failed' }\n")
-      out, err, st = run_bin("-j", "2", "-n", "test_b0", crash, files[1])
-      assert_equal 1, st.exitstatus, "a crash in a file the filter missed is not a miss: #{out}#{err}"
-      assert_includes out, "cleanup failed"
+      { "c_test.rb" => "Minitest.after_run { raise 'cleanup failed' }",
+        "d_test.rb" => "Minitest.after_run { at_exit { raise 'cleanup failed' } }",
+        "r_test.rb" => "class Minitest::SummaryReporter; def report = raise('cleanup failed'); end" }
+        .each do |name, crash|
+          file = fixture(name, "#{passing(name[0].upcase, 1)}#{crash}\n")
+          out, err, st = run_bin("-j", "2", "-n", "test_b0", file, files[1])
+          assert_equal 1, st.exitstatus, "#{name}: a crash in a file the filter missed is not a miss: #{out}#{err}"
+          assert_includes out, "cleanup failed", name
+        end
     end
 
     def test_a_green_summary_then_a_bad_exit_is_an_error
