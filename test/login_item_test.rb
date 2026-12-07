@@ -113,7 +113,7 @@ module Switchboard
       with_launchctl do
         code, lines, problems, changed = LoginItem.on(Config.new)
         assert_equal [0, [], true], [code, problems, changed]
-        assert_match(/login item on/, lines.last)
+        assert(lines.any? { |l| l.start_with?("login item on") }, lines.inspect)
         assert File.exist?(LoginItem.plist_path)
         assert(@calls.include?(["bootstrap", LoginItem.domain, LoginItem.plist_path]))
         @calls.clear
@@ -132,7 +132,7 @@ module Switchboard
       with_launchctl do
         code, lines, problems, = LoginItem.on(Config.new)
         assert_equal [0, []], [code, problems]
-        assert_match(/loads at your next login/, lines.last)
+        assert(lines.any? { |l| l.include?("loads at your next login") }, lines.inspect)
       end
     end
 
@@ -172,10 +172,12 @@ module Switchboard
         LoginItem.on(Config.new)
         File.write(BootStatus.path, "{}")
         File.write(LoginItem.log_path, "x")
+        BootRequest.write # a reload's note the boot never consumed
         _code, lines = LoginItem.off
         assert_match(/login item off/, lines.last)
         refute File.exist?(LoginItem.plist_path)
         refute File.exist?(BootStatus.path)
+        refute File.exist?(BootRequest.path)
         refute File.exist?(LoginItem.log_path)
         assert_equal ["already off"], LoginItem.off.last.map { |l| l.delete_prefix("login item: ") }
       end
@@ -223,7 +225,8 @@ module Switchboard
         assert_match(/✓ login item: on \(starts switchboard at login\); no start at login yet/, doctor_out)
         BootStatus.write("origin" => "login_item", "outcome" => "failed", "error" => "tmux isn't on PATH", "at" => Time.now.to_i)
         BootStatus.write("origin" => "manual", "outcome" => "started", "at" => Time.now.to_i)
-        assert_match(/✗ login item: on .*failed \(tmux isn't on PATH; retry with `switchboard boot`\)/, doctor_out)
+        # A launcher item reruns through launchd: a boot by hand would start tmux outside Switchboard.app.
+        assert_match(/✗ login item: on .*failed \(tmux isn't on PATH; retry with `switchboard login-item on`\)/, doctor_out)
         File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub("exec /bin/sh", "exec /gone/switchboard"))
         assert_match(%r{✗ login item: starts /gone/switchboard, which is gone}, doctor_out)
         File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub("<string>#{LoginItem.shell}</string>", "<string>/gone/zsh</string>"))
@@ -265,8 +268,134 @@ module Switchboard
       end
     end
 
+    # Value: protects=--no-launcher writes today's shape and a plain `on` keeps it (the fix lines
+    # say "rerun login-item on"), --launcher opts back in, and status names each shape (D4, X1);
+    # fails_when=a plain on undoes an MDM user's opt-out; why_new=new; seam=launchctl stubbed;
+    # no_claim=launchd
+    def test_an_opt_out_survives_a_plain_on
+      ENV["SWITCHBOARD_BIN"] = BIN
+      with_launchctl do
+        LoginItem.on(Config.new, launcher: false)
+        refute_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX
+        assert_includes File.read(LoginItem.plist_path), "<key>#{LoginItem::OPT_OUT_VAR}</key>"
+        assert_match(/opted out with --no-launcher/, CLI.login_item_status_line)
+        LoginItem.on(Config.new)
+        refute_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX, "a plain on keeps the opt-out"
+        LoginItem.on(Config.new, launcher: true)
+        assert_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX
+        assert_match(/through Switchboard\.app \(Local Network access\)/, CLI.login_item_status_line)
+      end
+    end
+
+    # Value: protects=a missing app writes today's shape with a [launcher-missing] warning (exit
+    # 0), so a later upgrade heals it; fails_when=it refuses, or writes an opt-out marker;
+    # why_new=new; seam=launcher path stubbed; no_claim=none beyond protects
+    def test_a_missing_app_falls_back_with_a_warning
+      with_launchctl do
+        stub_method(LoginItem, :launcher_path, ->(*) {}) do
+          code, _lines, problems, = LoginItem.on(Config.new)
+          assert_equal [0, ["launcher-missing"]], [code, problems.map(&:token)]
+          xml = File.read(LoginItem.plist_path)
+          refute_includes xml, LoginItem::OPT_OUT_VAR
+          refute_includes xml, LoginItem::LAUNCHER_SUFFIX
+        end
+        assert LoginItem.stale?, "the app is back: the next upgrade heals it"
+      end
+    end
+
+    # Value: protects=`on` reloads a current item whose last start failed instead of saying
+    # "already on" (the spawn-failure fix is `login-item on`); fails_when=registration alone
+    # proves readiness; why_new=new; seam=launchctl stubbed; no_claim=none beyond protects
+    def test_on_reloads_after_a_failed_start
+      ENV["SWITCHBOARD_BIN"] = BIN
+      with_launchctl do
+        LoginItem.on(Config.new)
+        BootStatus.write("origin" => "login_item", "outcome" => "failed", "error" => "x", "at" => 1)
+        @calls.clear
+        LoginItem.on(Config.new)
+        assert(@calls.any? { |c| c.first == "bootstrap" })
+      end
+    end
+
+    # Value: protects=upgrade moves an old item onto the launcher and says to allow the prompt;
+    # a failed reload goes to stderr with its token and fails the upgrade (D: migration);
+    # fails_when=the failure prints as an ordinary line, or the note is lost; why_new=new;
+    # seam=launchctl stubbed; no_claim=Homebrew's real paths
+    def test_upgrade_migrates_and_reports_a_failed_reload
+      ENV["SWITCHBOARD_BIN"] = BIN
+      with_launchctl do
+        LoginItem.on(Config.new, launcher: false)
+        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub(%r{\t\t<key>#{LoginItem::OPT_OUT_VAR}</key>\n\t\t<string>off</string>\n}, ""))
+        assert LoginItem.refreshable?
+        out, = capture_io { assert Upgrade.refresh_login_item }
+        assert_match(/allow "Switchboard" if macOS asks now/, out)
+        assert_includes File.read(LoginItem.plist_path), LoginItem::LAUNCHER_SUFFIX
+        refute LoginItem.refreshable?
+        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub("exec #{BIN}", "exec /old/switchboard"))
+        @gui = true
+        stub_method(LoginItem, :load_now, -> { [1, [], [LoginItem::Problem.new(token: "login-item-load-failed", message: "m", fix: "f", exit: 1)]] }) do
+          _out, err = capture_io { refute Upgrade.refresh_login_item }
+          assert_match(/\[login-item-load-failed\]/, err)
+        end
+      end
+    end
+
+    # Value: protects=doctor's shape rows: an item whose Switchboard.app is gone is named first
+    # (not as a misleading shell row), a launcher whose bytes changed since it was loaded, a
+    # pre-feature item, and a missing app each get a ✗ row, and an opted-out item none;
+    # fails_when=a shape row is dropped, misworded, shown for an opt-out, or the gone app
+    # surfaces as "starts through <shell>"; why_new=the doctor test above covers only the shell
+    # and bin rows; seam=launchctl stubbed, launcher path stubbed for the missing case;
+    # no_claim=macOS's view of the launcher's identity
+    def test_doctor_names_the_items_shape_against_this_install
+      ENV["SWITCHBOARD_BIN"] = "/bin/sh" # an executable that exists
+      with_launchctl do
+        LoginItem.on(Config.new)
+        refute_match(/✗/, doctor_out, "a fresh launcher item")
+        xml = File.read(LoginItem.plist_path)
+        File.write(LoginItem.plist_path, xml.sub(%r{(#{LoginItem::ID_VAR}</key>\s*<string>)\h+}, '\1oldrev'))
+        assert_match(/✗ login item: the launcher changed since it was loaded — run `switchboard upgrade` to reload it/, doctor_out)
+        gone = "/gone/#{LoginItem::LAUNCHER_SUFFIX}"
+        File.write(LoginItem.plist_path, xml.sub(%r{<string>[^<]*/#{Regexp.escape(LoginItem::LAUNCHER_SUFFIX)}</string>}, "<string>#{gone}</string>"))
+        out = doctor_out
+        assert_match(/✗ login item: starts through Switchboard\.app at #{Regexp.escape(gone)}, which is gone/, out)
+        refute_match(/starts through \S*zsh/, out)
+
+        LoginItem.on(Config.new, launcher: false)
+        refute_match(/old shape|missing|launcher changed/, doctor_out, "an opt-out shows no shape row")
+        File.write(LoginItem.plist_path, File.read(LoginItem.plist_path).sub(%r{\t\t<key>#{LoginItem::OPT_OUT_VAR}</key>\n\t\t<string>off</string>\n}, ""))
+        assert_match(/✗ login item: uses the old shape, so sessions started at login can't reach your local network — run `switchboard upgrade`/, doctor_out)
+        stub_method(LoginItem, :launcher_path, ->(*) {}) do
+          assert_match(/✗ login item: Switchboard\.app is missing, so sessions started at login can't reach your local network/, doctor_out)
+        end
+      end
+    end
+
+    # Value: protects=when bootout leaves the old job loaded, `on` stops with
+    # [login-item-load-failed] (exit 1, the plist written) and never bootstraps or leaves a
+    # readiness request behind; fails_when=the unload result is ignored and a bootstrap is
+    # attempted over a still-loaded job, or a stale boot request outlives it; why_new=no test
+    # makes bootout fail; seam=launchctl stubbed; no_claim=launchd's real bootout timing
+    def test_on_stops_when_the_old_job_stays_loaded
+      ENV["SWITCHBOARD_BIN"] = BIN
+      with_launchctl do
+        LoginItem.on(Config.new)
+        File.delete(BootRequest.path) if File.exist?(BootRequest.path)
+        define_singleton_method(:unload!) { true } # bootout "succeeds" but the job stays loaded
+        ENV["SWITCHBOARD_BIN"] = "/new/switchboard"
+        @calls.clear
+        code, _lines, problems, changed, nonce = LoginItem.on(Config.new)
+        assert_equal [1, ["login-item-load-failed"], true, nil], [code, problems.map(&:token), changed, nonce]
+        assert_includes File.read(LoginItem.plist_path), "exec /new/switchboard boot"
+        refute(@calls.any? { |c| c.first == "bootstrap" })
+        refute File.exist?(BootRequest.path)
+      end
+    end
+
     # What plutil would read back from our own plist (the fields reensure uses).
     def plist_fields(xml)
+      return nil unless xml.include?("<key>ProgramArguments</key>") # plutil can't read it either
+
       args = xml[%r{<key>ProgramArguments</key>\s*<array>(.*?)</array>}m, 1].scan(%r{<string>(.*?)</string>}).flatten
       env = xml[%r{<key>EnvironmentVariables</key>\s*<dict>(.*?)</dict>}m, 1].scan(%r{<key>(.*?)</key>\s*<string>(.*?)</string>}m).to_h
       unxml = ->(v) { v.gsub("&lt;", "<").gsub("&gt;", ">").gsub("&amp;", "&") }

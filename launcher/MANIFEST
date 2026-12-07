@@ -1,0 +1,18 @@
+# launcher/Switchboard.app, written by packaging/launcher/build; don't edit by hand.
+# --verify rebuilds with the toolchain below and byte-compares. The xcode line is what
+# built it; the runner is the GitHub image expected to ship the same clang, ld and SDK
+# (built with Command Line Tools 26.6, whose clang, ld and SDK Xcode 26.6 ships; macos-26 is the image that carries Xcode 26.x).
+toolchain xcode CommandLineTools 26.6.0.0.1781586589
+toolchain clang Apple clang version 21.0.0 (clang-2100.1.1.101)
+toolchain ld @(#)PROGRAM:ld PROJECT:ld-1267
+toolchain sdk 26.5 (25F70)
+toolchain deployment-target 13.0
+toolchain flags -Os -g0 -arch arm64 -arch x86_64 -ffile-prefix-map=<src>=.
+toolchain runner macos-26
+toolchain signing codesign -f -s - -i com.github.wvmitchell.switchboard.launcher
+uuid x86_64 6C37EE30-F1AF-3BDE-9C4A-2C597AA03D9B
+uuid arm64 D281E34F-77A0-30B5-83BC-C24A0AADB275
+sha256 src/main.c fc5c967d81b30ece4fdda3315122fc405508b19141f32baedbe5aea8c4477f9f
+sha256 Switchboard.app/Contents/Info.plist a3acbe7711e0717782008acc8e720f536233d4fd8bcbcc5dcba664d87309233d
+sha256 Switchboard.app/Contents/MacOS/Switchboard cbdc99ffedef5e9a148702f0ae6ec6dc8314c0cf13daa250bed1fd90f8bfca68
+sha256 Switchboard.app/Contents/_CodeSignature/CodeResources 6686de10a28a2fe11b36cbb86dcbacc827cfc4ea116b4dabf1845e5aee629e9b

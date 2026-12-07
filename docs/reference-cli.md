@@ -78,7 +78,9 @@ link rather than the versioned `Cellar` folder, so the wiring survives
 `--at-login` also turns on [start at login](#switchboard-login-item-onoffstatus), exactly as
 `switchboard login-item on` does, after the other steps. Run it over an existing install to add
 just that. If start at login is refused (not macOS, not the Homebrew install), the rest of the
-install still completes and it exits 1.
+install still completes and it exits 1. `--at-login --no-launcher` is `login-item on
+--no-launcher`; `--no-launcher` on its own is refused with `[unknown-flag]` before anything
+changes.
 
 ### `switchboard upgrade`
 Update switchboard and bring the setup up to date. First it checks for a newer
@@ -102,7 +104,15 @@ branch with no upstream):
    - runs `switchboard.tmux` in the running tmux server, from any shell, when your
      tmux.conf sources this install;
    - reloads every running sidebar (only when the running binary is the `switchboard`
-     on your PATH), like `switchboard reload-sidebars`, and prints what it reached.
+     on your PATH), like `switchboard reload-sidebars`, and prints what it reached;
+   - rewrites and reloads the [login item](#switchboard-login-item-onoffstatus) when it's
+     out of date: a new binary, the old shape without Switchboard.app, a launcher whose bytes
+     changed, or a registration launchd holds that differs from the file. It keeps the
+     shell, settings and any opt-out the item was written with. Only the Homebrew install's
+     own `switchboard` does this. Moving onto Switchboard.app prints a note: allow
+     "Switchboard" if macOS asks now (the prompt is on the Mac's own screen). A reload that
+     fails prints `[login-item-load-failed]` on stderr and the upgrade exits 1; rerunning
+     `switchboard upgrade` or `switchboard login-item on` finishes it.
 
    The first three run only when the running binary is the `switchboard` on your PATH,
    because the hooks and the reporter call back into whichever binary wrote them; from
@@ -112,7 +122,7 @@ branch with no upstream):
 Already current, it prints `switchboard X is up to date` and exits 0, unless the setup
 is stale (old worktree hooks, hook slots or the toggle key not live, a `tmux_keys`
 change made by editing `config.yml` by hand, an old or missing reporter, or an old
-codex block), in which case it runs step 2, except the sidebar reload, which needs new code
+codex block, or a login item to rewrite), in which case it runs step 2, except the sidebar reload, which needs new code
 (under Homebrew each sidebar notices the new install itself; otherwise run
 `switchboard reload-sidebars`). If `config.yml` won't parse, it finishes
 whatever setup doesn't need the config, then prints the parse error and exits 1 rather
@@ -150,7 +160,11 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
 
 - **`on`** writes `~/Library/LaunchAgents/com.github.wvmitchell.switchboard.plist` and loads
   it, which runs [`boot`](#switchboard-boot) once at once (a no-op while switchboard is
-  running). The item starts `boot` through your login shell, with the variables switchboard
+  running). The item starts `boot` through Switchboard.app, a small frozen launcher, and then
+  your login shell, so the sessions it starts can reach your local network (see
+  [After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login)). The first
+  time, macOS asks to let "Switchboard" find devices on your local network; the prompt is on
+  the Mac's own screen and waits there until it's answered. The item starts `boot` through your login shell, with the variables switchboard
   reads captured from the shell you ran it in (`XDG_*`, `SWITCHBOARD_CONFIG`, `CLAUDE_CONFIG_DIR`,
   `CODEX_HOME`, `TMUX_TMPDIR`, proxies) and your `PATH` minus anything inside a project or a
   temporary folder, which it names. It warns when your login shell doesn't finish starting
@@ -159,10 +173,24 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
   the item, it prints what else macOS needs for a power cut, and ends with "Check it with
   `switchboard doctor`". With no login session (over ssh), it writes the item for your next
   login. Only the installed `switchboard` writes it.
+
+  After loading, it waits (up to 45 seconds) for this launch's `boot` and says how it went:
+  `running in the background; run switchboard to attach`, or that a tmux server was already
+  running and keeps its current Local Network access until its next start, each with the
+  Local Network check's result (allowed, undecided after 15s, or not checked while offline).
+  A failed start prints `[boot-failed]` and exits 1; at the deadline it says it's still
+  starting (perhaps waiting on the prompt) and exits 0. It says "already on" only when the
+  file, the job launchd has loaded and the last start all agree; otherwise it reloads.
+- **`on --no-launcher`** writes the item without Switchboard.app, for a Mac whose policy won't
+  allow an ad-hoc signed app in the login chain. Sessions started at login then can't reach
+  the local network. A plain `on` keeps this choice, and so does `upgrade`;
+  **`on --launcher`** opts back in. Giving both is refused with `[unknown-flag]`.
 - **`off`** unloads and removes the item, `boot.json` and `boot.log`, and nothing else. Any
   `switchboard` can run it.
 - **`status`** (or no argument) prints one line: on, on but not loaded yet, switched off in
-  System Settings, or off, with the last start at login's result.
+  System Settings, or off; how it starts (through Switchboard.app with Local Network access,
+  today's shape that `switchboard upgrade` moves onto Switchboard.app, opted out, or with the
+  app missing and the reinstall to run); and the last start at login's result.
 
 `switchboard upgrade` points an existing item at the new version's binary, keeping what
 `on` captured. `switchboard uninstall` removes it. Before `brew uninstall`, run
@@ -185,6 +213,29 @@ It never prompts. Exits 0, or 1 with `[boot-failed]` when tmux is missing or hom
 sidebar didn't come up. Its result goes to `boot.json` for `doctor`, and the login item's
 output to `boot.log` (see
 [Filesystem locations](reference-config.md#filesystem-locations)).
+
+Started by a login item that runs through Switchboard.app, `boot` first checks Local Network
+by sending one mDNS query from the Mac's Wi-Fi or Ethernet interface, before it starts the
+tmux server, so the server is born after the answer. While macOS is still asking (or has
+been told no; the two look alike) it retries for up to 15 seconds, then carries on; it never
+stops `boot`. It logs one line to `boot.log`, below. A `boot` you run by hand doesn't check.
+
+#### Local Network check results
+
+Each is one line in `boot.log`, `[lan-<result>] what; waited Ns, errno E; fix: …`. They're
+outcomes, not refusals: none changes `boot`'s exit code.
+
+#### lan-check: allowed
+`[lan-allowed]`. macOS lets Switchboard reach the local network; the sessions this `boot` starts can too.
+
+#### lan-check: undecided
+`[lan-undecided]`. After 15 seconds the query was still refused: the prompt is waiting on the Mac's screen, or "Don't Allow" was chosen. Fix: answer the prompt on the Mac's own screen (an answer reaches running sessions too). If there's none, switch Switchboard off and on in System Settings > Privacy & Security > Local Network (it can show on while denied); that applies from the next start of the tmux server, so log out and in, or restart tmux when nothing in it needs to keep running. Then check with `switchboard doctor --lan`. A deliberate "Don't Allow" costs these 15 seconds at every login; `login-item on --no-launcher` stops it.
+
+#### lan-check: offline
+`[lan-offline]`. The Mac had no Wi-Fi or Ethernet address yet, so nothing was sent and nothing checked. Fix: once the network is up, run `switchboard doctor --lan`; if it reports a refused packet, see [undecided](#lan-check-undecided).
+
+#### lan-check: unchecked
+`[lan-unchecked]`. The query failed some other way (the line names the errno). Fix: run `switchboard doctor --lan` to check again.
 
 #### Refusals of start at login
 
@@ -214,7 +265,13 @@ and points here.
 `[login-item-load-failed]`, exit 1. `launchctl bootstrap` failed in a login session; the line quotes launchctl. The item is written and loads at your next login. Fix: rerun `switchboard login-item on`, or log out and back in.
 
 #### start-at-login: boot-failed
-`[boot-failed]`, exit 1. `boot` couldn't find tmux, or couldn't bring up home or its sidebar. Fix: check `switchboard doctor`, then rerun `switchboard boot`.
+`[boot-failed]`, exit 1. `boot` couldn't find tmux, or couldn't bring up home or its sidebar; or, after `login-item on`, home came up but the restore didn't start. Fix: check `switchboard doctor`, then rerun `switchboard login-item on`, which reruns it through launchd (for an item without Switchboard.app, `switchboard boot` does the same). A `boot` run by hand starts tmux under your terminal, outside Switchboard.app, so its sessions get the terminal's Local Network access, not Switchboard's.
+
+#### start-at-login: launcher-spawn-failed
+`[launcher-spawn-failed]`, exit 127. Switchboard.app couldn't start the login shell (126 instead of 127 when it was found but couldn't be run); the line is in `boot.log`, and `switchboard doctor` turns it into the current fix. Nothing past the launcher ran, and the next login tries again. Fix: `switchboard login-item on`, which reruns it; if a policy blocks the launcher itself, `switchboard login-item on --no-launcher`. zsh also exits 127 when it can't find `switchboard`; doctor names the launcher only when this line is in the log.
+
+#### start-at-login: launcher-missing
+`[launcher-missing]`, exit 0. Switchboard.app is missing from the install, so `login-item on` wrote the item in today's shape, and sessions started at login can't reach your local network. The next `switchboard upgrade` moves it onto Switchboard.app once the app is back. Fix: `brew reinstall wvmitchell/switchboard/switchboard`, then `switchboard login-item on`.
 
 #### start-at-login: restore-network-timeout
 `[restore-network-timeout]`, exit 1. `resume-all` by hand waited about two minutes and some agents' providers still didn't answer. Those workspaces stay pending. Fix: rerun `switchboard resume-all` once online, or with `--no-wait` to restore now.
@@ -932,7 +989,7 @@ network wait ran out, or an unexpected error, which is kept for `doctor`). The
 skip codes are explained in
 [Coming back after a restart](explanation-agent-presence.md#when-it-starts-fresh-instead).
 
-### `switchboard doctor`
+### `switchboard doctor [--lan]`
 Check the install and report anything off: `tmux`/`git`/`gh` on PATH, config
 present + parseable, unrecognized top-level config keys (the misindented-nested-key
 trap), PATH symlinks (under Homebrew: that `switchboard` and `sb` on PATH are this install, not
@@ -968,6 +1025,31 @@ network calls are the release check (Homebrew only) and `gh`'s auth check. Hook 
 only from the installed `switchboard`; run from another copy, doctor just reports the
 hooks as present.
 The first place to look when something's off.
+
+For start at login it also reports the item's shape: the old shape (`switchboard upgrade`
+moves it onto Switchboard.app), a launcher whose bytes changed since the item was loaded (an
+upgrade reloads it, and macOS may ask again), Switchboard.app missing or gone (the reinstall to
+run, checked before the shell, so a missing app never reads as a missing shell), and a last
+start that failed, naming `[launcher-spawn-failed]` only when the launcher's own line is in
+`boot.log`. An opted-out item gets none of these.
+
+#### doctor --lan
+
+`--lan` also tests whether the running tmux server can reach your local network: it sends
+one mDNS query from inside the server (through `tmux run-shell`, so the test runs as the
+panes do, not as the terminal doctor runs in), retrying for up to three seconds, and waits at
+most five. It can make macOS ask the app that started that server, which is why plain
+`doctor` never does it. Any other argument is refused with `[unknown-flag]`, exit 2. It ends
+with one result line, and its exit code follows it:
+
+#### doctor-lan: sent
+`[lan-sent]`, exit 0. A test packet from this tmux server was allowed.
+
+#### doctor-lan: refused
+`[lan-refused]`, exit 1. The packet was refused with errno 65. That's usually macOS's Local Network permission, but a VPN route can do the same, so first retry your real destination. The fix lines start from what doctor knows (the old shape: `switchboard upgrade`; the launcher changed: `switchboard upgrade`; the app missing: `brew reinstall`), otherwise: switch Switchboard (or, for a server you started from a terminal, that terminal app) off and on in System Settings > Privacy & Security > Local Network; that applies from the next start of the tmux server, so log out and in, or restart tmux when nothing in it needs to keep running. Restarting tmux comes last: it ends every job in the server.
+
+#### doctor-lan: unchecked
+`[lan-unchecked]`, exit 1. Nothing was tested, and the line says why: no tmux server running, not macOS, offline (no Wi-Fi or Ethernet address), an errno that isn't the permission's answer, or no answer from the probe (with the server's socket and tmux version, and a `tmux -S <socket> run-shell 'echo ok'` check). An older `switchboard` ignores `--lan` and exits 0 with none of these lines, so a script should look for the token rather than the exit code alone.
 
 The `home tank:` line is informational, never a failure. The first state that applies:
 
@@ -1065,6 +1147,7 @@ no-op outside the right tmux context.
 | `toggle-sidebar` | the bound toggle key | Summon/dismiss the sidebar session-wide. |
 | `poke-sidebar` | `client-session-changed` hook | Redraw the now-visible sidebar on a session switch. |
 | `poke-window <window>` | `session-window-changed` hook | Redraw the sidebar on a same-session window switch (gated to `sb/` sessions). |
+| `__lan-probe` | `switchboard doctor --lan`, through `tmux run-shell` | Send the Local Network test query from inside the tmux server and print one word: `0` (sent), an errno, `offline` or `timeout`. Stops itself after three seconds. |
 | `note-live` | `session-created` / `session-closed` hooks | Record which workspaces have a session, for bringing them back after a restart; writes nothing when a project can't be listed. |
 | `sidebar-sync <window>` | `after-new-window` hook | Give a new window its own sidebar iff the session opts in. |
 | `reload-config [origin]` | the post-edit Ctrl-R poke | Re-read config and redraw after editing it from the sidebar. |

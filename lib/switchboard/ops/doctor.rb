@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require "open3"
 require "shellwords"
+require "timeout"
 require_relative "../support/marks"
 
 module Switchboard
@@ -20,7 +22,8 @@ module Switchboard
       puts row(err.nil?, err ? "config: #{config.file} — #{err}" : "config: #{config.file}")
     end
 
-    def run(config)
+    # The exit code: 0, except `--lan`'s, which follows its result token.
+    def run(config, lan: false)
       index = workspace_index(config)
       %w[tmux git gh].each do |tool|
         puts row(!`command -v #{tool} 2>/dev/null`.strip.empty?, tool)
@@ -47,6 +50,7 @@ module Switchboard
       doctor_login_item(config)
       doctor_orphan_sidebars
       doctor_reload_failures
+      lan ? doctor_lan : 0
     end
 
     # Whether a click on a sidebar row acts, and which gate stops it: an info row, never a
@@ -172,30 +176,162 @@ module Switchboard
       return if state == :absent
 
       data = LoginItem.read
+      args = data&.dig("ProgramArguments") || []
       bin = LoginItem.started_bin(data)
-      shell = data&.dig("ProgramArguments")&.first
-      if shell && !File.executable?(shell)
+      shell = LoginItem.shell_of(args)
+      launcher = args.first if LoginItem.launcher?(args.first)
+      # The app first: a missing app would otherwise surface as a misleading shell row.
+      if launcher && !File.executable?(launcher)
+        puts row(false, "login item: starts through Switchboard.app at #{launcher}, which is gone — run `switchboard login-item on` " \
+                        "from the installed switchboard, or `switchboard login-item off`")
+      elsif shell && !File.executable?(shell)
         puts row(false, "login item: starts through #{shell}, which is gone — run `switchboard login-item on` from your current shell")
       elsif bin && !File.executable?(bin)
         puts row(false, "login item: starts #{bin}, which is gone — run `switchboard login-item off`, or `switchboard install --at-login` from the switchboard you use")
       else
-        puts login_item_row(state)
+        puts login_item_row(state, launcher)
+      end
+      doctor_login_item_shape(data, launcher)
+      if state == :loaded && LoginItem.loaded_current?(data) == :stale
+        puts row(false, "login item: launchd still runs an older copy of it than the file — run `switchboard login-item on` to reload it")
       end
       job = launchd_job
-      puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input; test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}" if job[:state] == "running"
-      puts row(false, "login item: its last run exited #{job[:exit]}; log: #{LoginItem.log_path}") if job[:exit] && job[:exit] != "0" && job[:exit] != "(never exited)"
+      puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input " \
+           "(or waiting on the Local Network prompt); test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}" if job[:state] == "running"
+      doctor_last_exit(job[:exit])
+      puts "  #{Marks.note} login item: run `switchboard doctor --lan` to test Local Network from the tmux server" if launcher
       doctor_restored_monitors(config)
     end
 
-    def login_item_row(state)
+    # 126/127 come from zsh too (it couldn't exec switchboard), so only the launcher's own
+    # token in the log names the launcher; its fix is today's, not the one frozen into the C.
+    def doctor_last_exit(code)
+      return if code.nil? || code == "0" || code == "(never exited)"
+
+      if %w[126 127].include?(code) && LoginItem.spawn_failed?
+        puts row(false, "login item: [launcher-spawn-failed] Switchboard.app couldn't start the login shell (exit #{code}) — " \
+                        "run `switchboard login-item on`, which reruns it; if a policy blocks the launcher itself, " \
+                        "`switchboard login-item on --no-launcher`; log: #{LoginItem.log_path}")
+      else
+        puts row(false, "login item: its last run exited #{code}; log: #{LoginItem.log_path}")
+      end
+    end
+
+    # The item's shape against this install: pre-feature (no launcher, no marker, the app
+    # present), a launcher whose bytes changed since it was loaded (hashed from the item's own
+    # path, so a clone's doctor never compares against the checkout), or a missing app. An
+    # opted-out item never shows a row.
+    def doctor_login_item_shape(data, launcher)
+      upgrade = Installer.homebrew? && Installer.installed_bin? ? "run `switchboard upgrade`" : "run `switchboard upgrade` from the installed switchboard"
+      case LoginItem.shape(data)
+      when :old
+        puts row(false, "login item: uses the old shape, so sessions started at login can't reach your local network — #{upgrade}")
+      when :missing
+        puts row(false, "login item: Switchboard.app is missing, so sessions started at login can't reach your local network — " \
+                        "brew reinstall wvmitchell/switchboard/switchboard, then switchboard login-item on")
+      when :launcher
+        now = File.executable?(launcher.to_s) && LoginItem.revision(launcher)
+        loaded = data.dig("EnvironmentVariables", LoginItem::ID_VAR)
+        puts row(false, "login item: the launcher changed since it was loaded — #{upgrade} to reload it (macOS may ask again)") if now && now != loaded
+      end
+    end
+
+    def login_item_row(state, launcher = nil)
       boot = BootStatus.last_login
       last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : "; no start at login yet"
-      last += " (#{boot['error']}; retry with `switchboard boot`)" if boot&.dig("outcome") == "failed"
+      retry_with = launcher ? "switchboard login-item on" : "switchboard boot"
+      last += " (#{boot['error']}; retry with `#{retry_with}`)" if boot&.dig("outcome") == "failed"
       case state
       when :loaded then row(boot&.dig("outcome") != "failed", "login item: on (starts switchboard at login)#{last}")
       when :not_loaded then "  #{Marks.note} login item: written, loads at your next login#{last}"
       else row(false, "login item: switched off in System Settings > General > Login Items — switch it on, then rerun `switchboard login-item on`")
       end
+    end
+
+    # ---- `doctor --lan`: does this tmux server have Local Network access? ----
+
+    LAN_CAP = 5 # seconds doctor waits for the probe; it stops itself at 3
+
+    # Tests from inside the server (doctor itself runs under the terminal, which proves
+    # nothing about the panes). Ends with one result token, and returns its exit code.
+    def doctor_lan(probe: method(:lan_probe_in_server))
+      return lan_result("unchecked", "not macOS: Local Network permission is macOS only") unless LoginItem.macos?
+      return lan_result("unchecked", "no tmux server running; nothing to test (start one with `switchboard`)") unless Tmux.server_identity
+
+      word = probe.call
+      case word
+      when "0"
+        puts row(true, "local network: this tmux server may use your local network (a test packet was allowed)")
+        lan_result("sent", "a test packet from this tmux server was allowed")
+      when "65" then lan_refused
+      when "offline", "50", "51", "49" then lan_result("unchecked", "offline, Local Network not checked")
+      when /\A\d+\z/ then lan_result("unchecked", "the test packet failed with errno #{word}, which isn't the permission's answer")
+      else
+        lan_result("unchecked", "no answer from the probe (#{word.to_s.empty? ? 'nothing' : word}) in the server at #{tmux_socket} " \
+                                "(#{`tmux -u -V 2>/dev/null`.strip}); check that it answers: `tmux -u -S #{tmux_socket} run-shell 'echo ok'`, " \
+                                "then rerun `switchboard doctor --lan`")
+      end
+    end
+
+    def lan_refused
+      puts row(false, "local network: a test packet from this tmux server to the local network was refused (errno 65); usually " \
+                      "that's macOS Local Network permission, but a VPN route can do the same — first retry your real destination")
+      lan_fix.each { |l| puts "    #{l}" }
+      lan_result("refused", "the test packet was refused")
+    end
+
+    # The first line from facts doctor knows; otherwise the remedies, a tmux restart last.
+    def lan_fix
+      data = LoginItem.read
+      args = data&.dig("ProgramArguments") || []
+      shape = LoginItem.shape(data)
+      upgrade = Installer.homebrew? && Installer.installed_bin? ? "`switchboard upgrade`" : "`switchboard upgrade` from the installed switchboard"
+      return ["the login item uses the old shape: run #{upgrade}"] if shape == :old
+      return ["Switchboard.app is missing: brew reinstall wvmitchell/switchboard/switchboard"] if shape == :missing
+      if shape == :launcher && File.executable?(args.first)
+        now = LoginItem.revision(args.first)
+        return ["the launcher changed: run #{upgrade} to reload it (macOS may ask again)"] if now && now != data.dig("EnvironmentVariables", LoginItem::ID_VAR)
+      end
+
+      ["if switchboard started at login: in System Settings > Privacy & Security > Local Network, switch Switchboard off " \
+       "and on (it can show on while denied)",
+       "if you started it from a terminal: do the same for that terminal app",
+       "either way it applies from the next start of the tmux server, not the running one: log out and in, or restart " \
+       "tmux when nothing in it needs to keep running"]
+    end
+
+    def lan_result(kind, why)
+      puts "[lan-#{kind}] #{why} (reference-cli.md#doctor-lan-#{kind})"
+      kind == "sent" ? 0 : 1
+    end
+
+    def tmux_socket = `tmux -u display-message -p '\#{socket_path}' 2>/dev/null`.strip
+
+    # One `run-shell` of the hidden subcommand: its last line, or "timeout".
+    def lan_probe_in_server(cap = LAN_CAP)
+      out, w = IO.pipe
+      pid = Process.spawn("tmux", "-u", "run-shell", "#{Shellwords.escape(ENV['SWITCHBOARD_BIN'].to_s)} __lan-probe", out: w, err: File::NULL)
+      w.close
+      Timeout.timeout(cap) do
+        text = out.read
+        Process.wait(pid)
+        text.to_s.lines.last.to_s.strip
+      end
+    rescue Timeout::Error
+      reap(pid)
+      "timeout"
+    rescue SystemCallError
+      "timeout"
+    ensure
+      out&.close
+    end
+
+    # The client may have exited on its own just as the cap fired.
+    def reap(pid)
+      Process.kill("KILL", pid)
+      Process.wait(pid)
+    rescue SystemCallError
+      nil
     end
 
     # launchd's view of the job: its state and last exit code, from `launchctl print`.

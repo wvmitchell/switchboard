@@ -1,0 +1,113 @@
+#!/bin/bash
+# Runs the COMMITTED launcher (launcher/Switchboard.app) through its frozen interface: exit
+# statuses, the spawn-failure line, the `-` fallback, signals (including a TERM sent the
+# instant it starts, 50 times), and its architectures, signature and LC_UUIDs against
+# MANIFEST. formula.yml runs it on macOS; it runs locally too. Exits non-zero on any failure.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APP="$ROOT/launcher/Switchboard.app"
+EXE="$APP/Contents/MacOS/Switchboard"
+MANIFEST="$ROOT/launcher/MANIFEST"
+BUNDLE_ID=com.github.wvmitchell.switchboard.launcher
+TMP="$(mktemp -d)"
+# No EXIT trap: with one set, bash catches TERM in a forked child until it execs, so a TERM
+# sent right after `&` would be swallowed before the launcher ever ran (a false race failure).
+failed=0
+
+pass() { echo "ok   $1"; }
+fail() { echo "FAIL $1" >&2; failed=1; }
+# expect <name> <"exit N" | "signal N"> <command...>: how the command ended (a shell's 128+N
+# can't tell an exit from a signal; perl's $? can), stderr kept in $TMP/err.
+expect() {
+  local name="$1" want="$2"; shift 2
+  local got
+  got="$(perl -e 'system { $ARGV[0] } @ARGV; print $? & 127 ? "signal " . ($? & 127) : "exit " . ($? >> 8)' "$@" 2>"$TMP/err")"
+  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name: $got, want $want ($(cat "$TMP/err"))"; fi
+}
+spawn_line() { echo "[launcher-spawn-failed] couldn't start $1: $2; fix: run switchboard doctor"; }
+
+expect "no command: usage, exit 2" "exit 2" "$EXE"
+expect "spawn and exit status" "exit 3" "$EXE" /bin/sh -c 'exit 3'
+expect "PATH lookup" "exit 0" "$EXE" true
+
+expect "missing argv0: 127" "exit 127" "$EXE" /nonexistent/sb-missing arg
+if [ "$(cat "$TMP/err")" = "$(spawn_line sb-missing "No such file or directory")" ]; then
+  pass "missing argv0: the token line"
+else
+  fail "missing argv0: stderr was '$(cat "$TMP/err")'"
+fi
+
+printf '#!/bin/sh\n' > "$TMP/not-executable"
+chmod 644 "$TMP/not-executable"
+expect "non-executable target: 126" "exit 126" "$EXE" "$TMP/not-executable"
+if [ "$(cat "$TMP/err")" = "$(spawn_line not-executable "Permission denied")" ]; then
+  pass "non-executable target: the token line"
+else
+  fail "non-executable target: stderr was '$(cat "$TMP/err")'"
+fi
+
+# An older release writes [launcher, -l, -c, ...]: run under /bin/zsh.
+expect "'-' fallback runs zsh" "exit 4" "$EXE" -c 'exit 4'
+expect "'-' fallback is zsh" "exit 0" "$EXE" -c '[ -n "$ZSH_VERSION" ]'
+
+# A child killed by a signal: the launcher dies of the same one.
+expect "child killed by USR1" "signal 30" "$EXE" /bin/sh -c 'kill -USR1 $$'
+expect "child killed by KILL" "signal 9" "$EXE" /bin/sh -c 'kill -KILL $$'
+expect "child gets default TERM even if ours was ignored" "signal 15" \
+  /bin/sh -c "trap '' TERM; exec \"$EXE\" /bin/sh -c 'kill -TERM \$\$'"
+
+# Forwarding: the child (a sleep with a unique length) must die of the signal, not outlive us.
+# run_signal <signal> <delay>: sends it <delay>s after start; prints the launcher's status.
+run_signal() {
+  local sig="$1" delay="$2" marker="29.$$$RANDOM" pid watchdog status
+  "$EXE" /bin/sleep "$marker" &
+  pid=$!
+  [ "$delay" = 0 ] || sleep "$delay"
+  kill -"$sig" "$pid" 2>/dev/null
+  # A lost signal leaves the launcher waiting on the sleep: kill it so the check ends.
+  ( sleep 10; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid"
+  status=$?
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+  # Anchored, so another run's sleep whose length merely starts with ours can't match.
+  if pgrep -f "^/bin/sleep ${marker/./\\.}\$" >/dev/null; then
+    pkill -f "^/bin/sleep ${marker/./\\.}\$"
+    echo orphan
+  else
+    echo "$status"
+  fi
+}
+for sig in TERM INT HUP; do
+  num=$(kill -l "$sig")
+  got=$(run_signal "$sig" 0.3)
+  if [ "$got" = $((128 + num)) ]; then pass "$sig forwarded to the child"; else fail "$sig forwarded: got $got, want $((128 + num))"; fi
+done
+
+race_failures=0
+for i in $(seq 1 50); do
+  got=$(run_signal TERM 0)
+  [ "$got" = 143 ] || { race_failures=$((race_failures + 1)); echo "  run $i: $got" >&2; }
+done
+if [ "$race_failures" = 0 ]; then pass "TERM right after start reaches the child (50 runs)"; else fail "TERM race: $race_failures of 50 runs"; fi
+
+# The binary itself.
+archs="$(lipo -archs "$EXE")"
+case " $archs " in *" arm64 "*) case " $archs " in *" x86_64 "*) pass "lipo: $archs" ;; *) fail "lipo: $archs" ;; esac ;; *) fail "lipo: $archs" ;; esac
+
+if codesign -v "$APP" 2>"$TMP/err"; then pass "codesign -v"; else fail "codesign -v: $(cat "$TMP/err")"; fi
+info="$(codesign -dv "$APP" 2>&1)"
+if grep -qx "Signature=adhoc" <<<"$info" && grep -qx "Identifier=$BUNDLE_ID" <<<"$info"; then
+  pass "codesign -dv: adhoc, $BUNDLE_ID"
+else
+  fail "codesign -dv: $info"
+fi
+
+want="$(sed -n 's/^uuid //p' "$MANIFEST" | sort)"
+got="$(dwarfdump --uuid "$EXE" | awk '{ gsub(/[()]/, "", $3); print $3, $2 }' | sort)"
+if [ -n "$want" ] && [ "$want" = "$got" ]; then pass "LC_UUIDs match MANIFEST"; else fail "LC_UUIDs: MANIFEST '$want', binary '$got'"; fi
+
+rm -rf "$TMP"
+exit "$failed"

@@ -552,6 +552,7 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Which Claude process declared each `∞` (so an in-place `/restart` keeps it) | `$XDG_STATE_HOME/switchboard/monitoring-owner` → `~/.local/state/switchboard/monitoring-owner` | `$SWITCHBOARD_MONITORING_OWNER_DIR` |
 | What was running per tmux server, the pending restore list and the last restore's results | `$XDG_STATE_HOME/switchboard/resume-server` → `~/.local/state/switchboard/resume-server` | `$SWITCHBOARD_RESUME_SERVER_DIR` |
 | What the last `switchboard boot` did (read by `doctor`) | `$XDG_STATE_HOME/switchboard/boot.json` → `~/.local/state/switchboard/boot.json` | `$SWITCHBOARD_BOOT_FILE` (a file path) |
+| A reload's note to the `boot` it starts (a one-time nonce; deleted when read) | `$XDG_STATE_HOME/switchboard/boot-request.json` → `~/.local/state/switchboard/boot-request.json` | `$SWITCHBOARD_BOOT_REQUEST` (a file path) |
 | The login item's output (`boot.log`, and `boot.log.1` once it passes 1 MB) | `$XDG_STATE_HOME/switchboard/boot.log` → `~/.local/state/switchboard/boot.log` | `$SWITCHBOARD_BOOT_LOG` (a file path; fixed in the item when it's written) |
 | The login item | `~/Library/LaunchAgents/com.github.wvmitchell.switchboard.plist` | none |
 | Background-create records (`n` and `switchboard new` dispatches) | `$XDG_STATE_HOME/switchboard/creation` → `~/.local/state/switchboard/creation` | `$SWITCHBOARD_CREATION_DIR` |
