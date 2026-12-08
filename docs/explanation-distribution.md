@@ -252,9 +252,12 @@ then exits 1 naming the parse error instead of saying "up to date."
 Hook commands, the reporter and the codex block all call back into whichever binary wrote
 them. Two rules keep an upgrade, or a stray checkout, from breaking them.
 
-**Only the installed binary rewrites anything shared.** `Installer.installed_bin?` checks
-that the running `SWITCHBOARD_BIN` is the `switchboard` on your PATH. Without that, running
-a dogfood checkout would repoint every worktree at a path that later vanishes.
+**Only the installed binary rewrites anything shared.** `Installer.ownership` checks
+whether the running `SWITCHBOARD_BIN` is the `switchboard` on your PATH (`install` asks
+before it links itself there). Without that, running a dogfood checkout would repoint
+every worktree at a path that later vanishes. Any other binary only adds what's missing;
+[inside the global codex block](explanation-agent-presence.md#only-the-installed-binary-rewrites-it)
+has the details.
 
 **`HookFile.refresh` only updates; it never adds or clobbers.**
 

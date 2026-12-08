@@ -162,7 +162,8 @@ Because the codex block lives in your personal global config, switchboard writes
 it **only with your consent** (`Installer`'s `step_codex_hooks`). `switchboard install`
 prompts (default no on a non-tty, so a scripted install never silently touches it), or
 `install --codex-hooks` / `--no-codex-hooks` decides up front. `--no-codex-hooks` leaves
-even an already-installed block untouched, while a plain `install` re-ensures one.
+even an already-installed block untouched, while a plain `install` re-ensures one when
+it runs as the installed `switchboard` ([only the installed binary rewrites it](#only-the-installed-binary-rewrites-it)).
 `uninstall` removes the block; the per-worktree `disable-hooks` deliberately leaves it
 (it's global). `AgentHooks.enabled?` and `enabled_adapters` fold in
 `CodexHook.installed?`, so the global block counts as "on" for every worktree, and
@@ -350,9 +351,10 @@ stdin.
 The reporter script itself is shared by both adapters (the state-file format is
 agent-neutral) and lives in the XDG **data** dir
 (`~/.local/share/switchboard/sb-agent-hook`) — an install-independent path that
-survives a `git pull` or `brew upgrade`, unlike the checkout. It's rewritten
-whenever it's missing or stale (versioned in the script header), so an upgrade
-self-heals.
+survives a `git pull` or `brew upgrade`, unlike the checkout. Any switchboard writes
+it when it's missing, and the installed one replaces it when it's stale (versioned in
+the script header), so an upgrade self-heals. Why other copies leave a stale one alone
+is [below](#only-the-installed-binary-rewrites-it).
 
 Every worktree switchboard creates gets the Claude hook: the dispatch worker runs
 `Creator.work` → `enable_hooks` → `AgentHooks.enable`, with no setting in the way. The hooks
@@ -518,7 +520,8 @@ though: a write in the last instant before our rename can't be seen.
 `Installer` reports `:unsafe` and `:conflict` as failures, and never advises deleting the
 block by hand, since that would take codex's tables with it. The block's own note says so
 too. A refusal fails the command with exit 1: `install` after its other steps, `uninstall`
-before any, and `enable-hooks`.
+before any, and `enable-hooks` run as the installed `switchboard` (from any other copy
+it leaves the block alone and never fails on it).
 
 `uninstall` runs the codex step *first* and stops on a refusal, so its "re-run uninstall"
 advice can't point at a command it has already unlinked. A write that fails instead (a

@@ -62,7 +62,8 @@ changes. Five steps:
 
 If a codex write is attempted and refused or fails (your own `[hooks]` outside the
 block, a block switchboard can't rewrite safely, codex writing the file mid-install,
-or a file it can't write),
+a file it can't read or write, a reporter script it can't write, or a first block
+asked of a checkout while another install owns the command),
 the other steps still run, the closing line reads `Done, except the codex hooks
 (✗ above)`, and `install` exits 1. The ✗ line says what to fix.
 
@@ -122,7 +123,8 @@ branch with no upstream):
    The first three run only when the running binary is the `switchboard` on your PATH,
    because the hooks and the reporter call back into whichever binary wrote them; from
    any other copy (a clone's `bin/switchboard`, say) the worktree hooks are skipped with
-   a note, and the reporter and codex block are left as they are.
+   a note, a missing reporter is added, and an existing reporter and the codex block are
+   left as they are.
 
 Already current, it prints `switchboard X is up to date` and exits 0, unless the setup
 is stale (old worktree hooks, hook slots or the toggle key not live, a `tmux_keys`

@@ -379,6 +379,10 @@ switchboard doctor
   as it was. Do what the ✗ line says (merge your own `[hooks]` into one place, move
   or restore the lines it names, or just re-run if codex wrote the file mid-install),
   then run `switchboard install` again.
+- **`codex hooks: not added from here — this is …; the installed switchboard is …`.**
+  You asked a copy that isn't the `switchboard` on your PATH (a clone's
+  `bin/switchboard`, say) for a first codex block, which would call that copy. Run the
+  command the line prints: it's the installed switchboard's own `install --codex-hooks`.
 - **`uninstall` says `Stopped before removing anything else` and exits 1.** It
   removes the codex block first and stopped there, so nothing (not even the PATH
   command) was removed. Fix what the ✗ line names, then re-run
@@ -401,9 +405,11 @@ switchboard doctor
 - **`upgrade` stops at `git merge` in a clone.** The update would overwrite an
   untracked or ignored file in your clone, and git names it. Move that file aside,
   then re-run `switchboard upgrade`.
-- **`worktree hooks: not refreshed — … isn't the switchboard on your PATH`.** You ran
-  a different copy of switchboard (a clone's `bin/switchboard`, say). It leaves the hooks
-  alone so they don't end up pointing at that copy. Run `switchboard upgrade` instead.
+- **`worktree hooks: not refreshed — … wasn't the switchboard on your PATH when this
+  started`.** You ran a different copy of switchboard (a clone's `bin/switchboard`, say).
+  It leaves the hooks alone so they don't end up pointing at that copy. Run
+  `switchboard upgrade` instead. If that run was an `install` that just put this copy on
+  your PATH, run `switchboard install` once more: the second run owns the command.
 
 ## Related
 
