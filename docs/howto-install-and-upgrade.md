@@ -163,6 +163,17 @@ switchboard install --at-login        # or: switchboard login-item on
 switchboard doctor                    # ✓ login item: on (starts switchboard at login)
 ```
 
+The first time, macOS asks whether "Switchboard" may find devices on your local network: click
+**Allow**, so the sessions it starts can reach your NAS, a dev server or a smart plug. The
+prompt appears on the Mac's own screen; if you ran this over ssh, it waits there until someone
+answers it, and the answer reaches sessions that are already running. You'll also see macOS's
+"Switchboard can run in the background" notice, and any folder prompts (Documents, Desktop,
+Downloads, external volumes) now name Switchboard instead of zsh, so they're asked again once.
+
+If you started switchboard at login before this release, `switchboard upgrade` moves the item
+onto Switchboard.app for you and says when to allow the prompt; your current tmux server keeps
+its access until its next start (your next login).
+
 Run it again whenever you change where switchboard's config or state lives, or your proxy:
 the item keeps the values from the shell you ran it in. To test it without logging out, quit
 switchboard and start the item by hand; everything that was running should come back:
@@ -193,7 +204,50 @@ switchboard login-item off
 ```
 
 Run that (or `switchboard uninstall`) before `brew uninstall switchboard`: Homebrew can't
-remove the login item.
+remove the login item. The "Switchboard" entry under Privacy & Security > Local Network stays
+after an uninstall; macOS keeps it, and switchboard can't remove it.
+
+If your Mac's policy won't run an ad-hoc signed app at login, use `switchboard login-item on
+--no-launcher`: the item starts as it did before this release, and sessions it starts can't
+reach your local network. A plain `login-item on` and `switchboard upgrade` keep that choice;
+`switchboard login-item on --launcher` undoes it.
+
+### No route to host after login (errno 65)
+
+A tool in a session started at login fails with `No route to host` (errno 65) reaching a
+device on your network, though it works from a terminal. Start with what the item looks like:
+
+```sh
+switchboard login-item status
+```
+
+- **today's shape … (`switchboard upgrade` moves it onto Switchboard.app)**: run
+  `switchboard upgrade` and allow the prompt.
+- **opted out with --no-launcher**: that's your choice; `switchboard login-item on --launcher`
+  undoes it.
+- **through Switchboard.app**: test the running server:
+
+```sh
+switchboard doctor --lan
+```
+
+That may make macOS ask the app that started the server (your terminal, if you started it from
+one). It ends with one line:
+
+```
+[lan-sent] a test packet from this tmux server was allowed (reference-cli.md#doctor-lan-sent)
+[lan-refused] the test packet was refused (reference-cli.md#doctor-lan-refused)
+[lan-unchecked] offline, Local Network not checked (reference-cli.md#doctor-lan-unchecked)
+```
+
+- **sent**: the permission is fine; retry your command (a VPN or the device itself may be the
+  problem).
+- **refused**: answer the prompt if one is waiting on the Mac's screen. Otherwise, in System
+  Settings > Privacy & Security > Local Network, switch Switchboard off and on (it can show on
+  while denied). That applies from the next start of the tmux server: log out and in, or
+  restart tmux when nothing in it needs to keep running. Restarting tmux ends every job in it,
+  so it comes last.
+- **unchecked**: the line says why (offline, no tmux server, no answer).
 
 ## Move from a git clone to Homebrew
 

@@ -13,12 +13,30 @@ module Switchboard
 
     module_function
 
-    # Returns the exit code; one line on `out`, failures on `err`.
-    def run(origin:, out: $stdout, err: $stderr, sleeper: ->(s) { sleep s })
-      status = { "at" => Time.now.to_i, "origin" => origin.to_s, "outcome" => "starting" }
+    # Returns the exit code; one line on `out`, failures on `err`. `lan` and `folders` are the
+    # Local Network check and the folder pass, injectable for tests.
+    def run(origin:, out: $stdout, err: $stderr, sleeper: ->(s) { sleep s }, lan: LanProbe.method(:check),
+            folders: method(:touch_folders))
+      launcher_id = ENV.delete(LoginItem::ID_VAR) # read, then kept out of every pane tmux starts
+      ENV.delete(LoginItem::OPT_OUT_VAR)
+      nonce = BootRequest.consume
+      status = { "at" => Time.now.to_i, "origin" => origin.to_s, "outcome" => "starting", "nonce" => nonce }.compact
       BootStatus.write(status)
       return failed(status, "tmux isn't on PATH (#{ENV['PATH']})", err) unless tmux_on_path?
 
+      # Panes inherit whoever started the server, so "found" means a server existed before
+      # the check finished, with or without home.
+      found = Tmux.server_identity
+      check_lan(status, launcher_id, out, sleeper, lan) if launcher_id
+      found ||= Tmux.server_identity
+      code = start(status, found, out, err, sleeper)
+      folders.call(sleeper: sleeper) if nonce && launcher_id && code.zero?
+      code
+    rescue StandardError => e
+      failed(status, "#{e.class}: #{e.message}", err)
+    end
+
+    def start(status, found, out, err, sleeper)
       if Tmux.has_session?(Tmux::HOME)
         restore = queue_restore(sleeper)
         return finish(status, "already_running", restore, out, "switchboard is already running; #{describe(restore)}")
@@ -32,9 +50,8 @@ module Switchboard
       Tmux.ensure_sidebar(Tmux::HOME)
       return failed(status, "home's sidebar didn't start", err, restore) unless settled(sleeper) { Tmux.window_sidebar_pane(Tmux::HOME) }
 
+      status = status.merge("server_found" => true) if found
       finish(status.merge("server" => Tmux.server_identity), "started", restore, out, "switchboard started; #{describe(restore)}")
-    rescue StandardError => e
-      failed(status, "#{e.class}: #{e.message}", err)
     end
 
     def tmux_on_path? = ENV["PATH"].to_s.split(":").any? { |d| File.executable?(File.join(d, "tmux")) }
@@ -81,17 +98,131 @@ module Switchboard
         "spawn_failed" => "the restore didn't start: run `switchboard resume-all`" }.fetch(restore, restore)
     end
 
+    # The record keeps boot's exit code: "started" with exit 1 means home came up but the
+    # restore didn't start, which readiness must report as a failure.
     def finish(status, outcome, restore, out, line)
-      BootStatus.write(status.merge("outcome" => outcome, "restore" => restore, "finished" => Time.now.to_i))
+      code = restore == "spawn_failed" ? 1 : 0
+      BootStatus.write(status.merge("outcome" => outcome, "restore" => restore, "finished" => Time.now.to_i, "exit" => code))
       out.puts line
-      restore == "spawn_failed" ? 1 : 0
+      code
     end
 
     def failed(status, message, err, restore = nil)
-      BootStatus.write(status.merge("outcome" => "failed", "error" => message, "restore" => restore, "finished" => Time.now.to_i).compact)
+      BootStatus.write(status.merge("outcome" => "failed", "error" => message, "restore" => restore,
+                                    "finished" => Time.now.to_i, "exit" => 1).compact)
+      # A launcher item reruns through launchd: a boot run by hand starts tmux outside Switchboard.app.
+      rerun = status["lan"] ? "switchboard login-item on" : "switchboard boot"
       err.puts "[boot-failed] #{message}; changed: #{restore ? 'a restore was queued' : 'nothing past the tmux server'}; " \
-               "fix: check `switchboard doctor`, then rerun `switchboard boot` (reference-cli.md#start-at-login-boot-failed)"
+               "fix: check `switchboard doctor`, then rerun `#{rerun}` (reference-cli.md#start-at-login-boot-failed)"
       1
+    end
+
+    # ---- the Local Network check (only for an item that runs through Switchboard.app) ----
+
+    LAN_BUDGET = 15 # seconds to wait while macOS asks; a deliberate "Don't Allow" pays this each login
+    SIGNALS = %w[TERM INT HUP].freeze
+    LAN_WHAT = {
+      "allowed" => "sessions started now may use your local network",
+      "undecided" => "macOS hasn't let Switchboard reach your local network yet (its prompt may be waiting, or it was denied)",
+      "offline" => "no network yet, so Local Network wasn't checked",
+      "unchecked" => "Local Network couldn't be checked"
+    }.freeze
+    LAN_FIX = {
+      "undecided" => "answer the Local Network prompt on this Mac's screen (it reaches running sessions); if there's none, " \
+                     "switch Switchboard off and on in System Settings > Privacy & Security > Local Network, which applies " \
+                     "from the next start of the tmux server (log out and in, or restart tmux when nothing in it needs to " \
+                     "keep running); then check with `switchboard doctor --lan`",
+      "offline" => "once the network is up, run `switchboard doctor --lan`; if it reports a refused packet, see " \
+                   "reference-cli.md#lan-check-undecided",
+      "unchecked" => "run `switchboard doctor --lan` to check again"
+    }.freeze
+
+    # Before the server starts, so it's born after the user's answer: `lan` goes into the
+    # status hash (waiting first, for readiness to report), so every later write keeps it.
+    def check_lan(status, launcher_id, out, sleeper, lan)
+      status["lan"] = { "outcome" => "waiting", "launcher_id" => launcher_id }
+      BootStatus.write(status)
+      result = trapping_signals(status) { lan.call(budget: LAN_BUDGET, sleeper: sleeper) }
+      status["lan"] = result.merge("launcher_id" => launcher_id)
+      BootStatus.write(status)
+      out.puts lan_line(result)
+    end
+
+    def lan_line(result)
+      outcome = result["outcome"]
+      line = "[lan-#{outcome}] #{LAN_WHAT.fetch(outcome, outcome)}; waited #{result['waited']}s, errno #{result['errno'] || 'none'}"
+      line += "; fix: #{LAN_FIX[outcome]}" if LAN_FIX[outcome]
+      "#{line} (reference-cli.md#lan-check-#{outcome})"
+    end
+
+    # A bootout during the wait ends boot with a signal Ruby's rescue never sees: record it
+    # (keeping `lan`) so the status never stays "waiting", then die by it as before.
+    def trapping_signals(status)
+      old = SIGNALS.to_h { |sig| [sig, Signal.trap(sig) { |signo| stopped(status, signo) }] }
+      yield
+    ensure
+      old&.each { |sig, handler| Signal.trap(sig, handler || "DEFAULT") }
+    end
+
+    def stopped(status, signo)
+      BootStatus.write(status.merge("outcome" => "failed", "error" => "stopped by SIG#{Signal.signame(signo)} during the Local Network check",
+                                    "finished" => Time.now.to_i, "exit" => 128 + signo))
+      Signal.trap(signo, "DEFAULT")
+      Process.kill(signo, Process.pid)
+    end
+
+    # ---- folder prompts at the keyboard (only for a reload someone is watching) ----
+
+    PROTECTED = %w[Documents Desktop Downloads].freeze
+    NETWORK_FS = %w[smbfs nfs afpfs webdav cifs].freeze
+    FOLDER_BOUND = 10 # seconds: an unanswered folder prompt blocks the listing until it's answered
+
+    # Lists (never reads) each registered project folder macOS protects, so its "Switchboard
+    # would like to access…" prompt appears while someone is at the keyboard rather than at an
+    # unattended login. One child for all of them, stopped at the first denial, and killed at
+    # the bound so a waiting prompt or a dead mount can't outlive the reload.
+    def touch_folders(sleeper:, dirs: protected_project_dirs, bound: FOLDER_BOUND)
+      return if dirs.empty?
+
+      pid = Process.spawn("/bin/sh", "-c", 'for d; do ls -- "$d" >/dev/null 2>&1 || exit 1; done', "sh", *dirs,
+                          in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true)
+      (bound * 10).ceil.times do
+        return pid = nil if Process.wait(pid, Process::WNOHANG)
+
+        sleeper.call(0.1)
+      end
+    rescue SystemCallError
+      nil
+    ensure
+      # Also on a TERM mid-pass: the child has its own process group, so nothing else reaps it.
+      kill_group(pid) if pid
+    end
+
+    def kill_group(pid)
+      Process.kill("KILL", -pid)
+      Process.wait(pid)
+    rescue SystemCallError
+      nil
+    end
+
+    # Chosen by path alone: a stat of a folder whose prompt is unanswered, or on a dead mount,
+    # would block boot itself, so only the bounded child touches the filesystem.
+    def protected_project_dirs(projects = Config.new.projects, mounts: local_mounts)
+      roots = PROTECTED.map { |d| File.join(Dir.home, d) }
+      projects.filter_map { |p| p["path"] }.map { |d| File.expand_path(d) }.uniq.select do |dir|
+        roots.any? { |r| dir == r || dir.start_with?("#{r}/") } || (dir.start_with?("/Volumes/") && mounts.call(dir))
+      end
+    rescue StandardError
+      []
+    end
+
+    # Is the volume holding `dir` local? Network filesystems can hang a listing on a dead mount.
+    def local_mounts
+      table = `/sbin/mount 2>/dev/null`.lines.filter_map { |l| l.match(/ on (.+) \((\w+)/)&.captures }
+      lambda do |dir|
+        point, type = table.select { |m, _| dir == m || dir.start_with?("#{m}/") }.max_by { |m, _| m.length }
+        point && !NETWORK_FS.include?(type)
+      end
     end
   end
 end

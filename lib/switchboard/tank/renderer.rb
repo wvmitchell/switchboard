@@ -59,21 +59,21 @@ module Switchboard
         frame = model.frame
         put(0, 0, (frame / 6).even? ? "~" * w : ("~-" * (w / 2 + 1))[0, w], scene.("36"))
         put(0, layout.sand, ("_.-·" * w)[0, w], scene.("33")) if layout.sand.positive?
-        weeds(layout, frame, scene)
-        ship(layout, frame, scene)
-        model.bubbles.each { |b| put(b.x, b.y, b.ch, "2") }
-        sign(layout, model.population, night)
+        # Everything with a depth is painted back to front, so a creature passes in front of
+        # and behind the scenery and the other creatures; ties keep this order.
+        items = []
+        weed_items(layout, frame, scene, items)
+        items << [Layout::SHIP_Z, -> { ship(layout, frame, scene) }] if layout.ship_x
+        items << [Layout::SIGN_Z, -> { sign(layout, model.population, night) }] if layout.sign
+        items << [Layout::ROCK_Z, -> { rock(layout, scene) }] if layout.rock_x
+        model.bubbles.each { |b| items << [b.z, -> { put(b.x, b.y, b.ch, "2") }] }
         if layout.creatures?
-          order = model.draw_order(now: now)
-          order.each { |c| model.sprite(c).each_with_index { |line, i| put(c.x, c.y + i, line, sgr_for(c, model)) } }
-          rock(layout, scene)
-          order.each do |c|
-            mark = model.tap_mark(c, now: now)
-            put(mark[0], mark[1], "·tap·", "2") if mark
+          model.draw_order(now: now).each do |c|
+            items << [c.z, -> { put_pose(c.x + c.draw_dx.to_i, c.y, model.pose(c), palette_for(c)) }]
           end
-        else
-          rock(layout, scene)
         end
+        items.each_with_index.sort_by { |(z, _), i| [z, i] }.each { |(_, paint), _| paint.call }
+        tap_marks(model, now) if layout.creatures?
         put(1, layout.sand, BANNER[0, [w - 2, 0].max], "2", opaque: true) if banner && layout.sand.positive?
         put(w - hint.size - 1, 0, hint, "2", opaque: true) if hint && w > hint.size + 2
         if waterline && w > 4
@@ -85,21 +85,45 @@ module Switchboard
 
       private
 
-      def sgr_for(c, _model)
+      # A creature colour per mask key. The body keeps every state rule: dim for a blank
+      # workspace, bold-bright while unviewed. Accents dim with it but never go bold, so bold
+      # still means unviewed; the round fish's spots are always its own colour, dimmed.
+      def palette_for(c)
         color = c.color
-        return "2;#{color}" if c.state.nil? && !c.egg
-        return "1;#{TankSnapshot::COLORS.include?(BRIGHT[color]) ? BRIGHT[color] : color}" if c.unviewed
-
-        color.to_s
+        dim = c.state.nil? && !c.egg
+        base = if dim then "2;#{color}"
+               elsif c.unviewed then "1;#{TankSnapshot::COLORS.include?(BRIGHT[color]) ? BRIGHT[color] : color}"
+               else color.to_s
+               end
+        (c.accents || {}).each_with_object({ base: base }) do |(key, accent), pal|
+          pal[key] = accent == :dim ? "2;#{color}" : (dim ? "2;#{accent}" : accent.to_s)
+        end
       end
 
-      def weeds(layout, frame, scene)
+      def weed_items(layout, frame, scene, items)
         layout.weeds.each_with_index do |x, k|
-          tall = [Sprites::WEED_HEIGHTS[k], layout.sand - 2].min
-          tall.times do |t|
-            sway = ((frame / 8) + t + k).even?
-            put(x, layout.sand - 1 - t, sway ? ")" : "(", scene.("32"))
-          end
+          items << [Layout::WEED_Z.fetch(k, 0.5), lambda {
+            tall = [Sprites::WEED_HEIGHTS[k], layout.sand - 2].min
+            tall.times do |t|
+              sway = ((frame / 8) + t + k).even?
+              put(x, layout.sand - 1 - t, sway ? ")" : "(", scene.("32"))
+            end
+          }]
+        end
+      end
+
+      # `·tap·` marks go over everything, and never over each other: when two would overlap,
+      # they take turns, a second at a time.
+      def tap_marks(model, now)
+        placed = []
+        marks = model.creatures.sort_by(&:id).filter_map { |c| (spot = model.tap_mark(c, now: now)) && spot }
+        marks.rotate(model.frame / Model::FPS % [marks.size, 1].max).each do |x, y|
+          x = x.round
+          y = y.round
+          next if placed.any? { |px, py| py == y && (px - x).abs < 6 }
+
+          placed << [x, y]
+          put(x, y, "·tap·", "2")
         end
       end
 
@@ -108,12 +132,12 @@ module Switchboard
         rows = Sprites::SHIP.size
         top = layout.sand - rows + 1 # its keel sinks one row into the sand
         room = top - 2
-        Sprites::SHIP.each_with_index do |(line, role), i|
+        Sprites::SHIP.each_with_index do |(_line, role), i|
           next if room.negative? && i < -room # a short tank shows only the hull
           next if top + i < 1
 
           sgr = { pennant: "31", wood: "33", rigging: "2" }.fetch(role)
-          put(x + (i < 5 ? i / 2 : 2), top + i, line, role == :rigging ? sgr : scene.(sgr))
+          put_pose(x, top + i, [Sprites::SHIP_CELLS[i]], { base: role == :rigging ? sgr : scene.(sgr) })
         end
         px, prow = Sprites::PORTHOLE
         return if top + prow < 1
@@ -143,9 +167,27 @@ module Switchboard
 
       def rock(layout, scene)
         x = layout.rock_x or return
-        Sprites::ROCK.each_with_index do |line, i|
+        Sprites::ROCK.each_index do |i|
           y = layout.sand - Sprites::ROCK.size + i
-          put(x, y, line, scene.("90")) if y >= 1
+          put_pose(x, y, [Sprites::ROCK_CELLS[i]], { base: scene.("90") }) if y >= 1
+        end
+      end
+
+      # A creature's pose: see-through cells are skipped, opaque blanks hide what's behind,
+      # and an unknown key draws in the body colour.
+      def put_pose(x, y, pose, palette)
+        x = x.round
+        y = y.round
+        pose.each_with_index do |row, i|
+          yy = y + i
+          next unless yy.between?(0, @h - 1)
+
+          row.each_with_index do |(ch, key), j|
+            xx = x + j
+            next if key.nil? || !xx.between?(0, @w - 1)
+
+            @grid[yy][xx] = key == :blank ? Cell.new(" ", nil) : Cell.new(ch, palette.fetch(key) { palette[:base] })
+          end
         end
       end
 

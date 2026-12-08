@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "json"
 require "open3"
@@ -17,6 +18,11 @@ module Switchboard
   # from the installing shell into the plist. PATH is captured too, minus anything inside a
   # project or a temporary folder, which could otherwise choose the tmux or git that runs
   # unattended at every login.
+  #
+  # The item starts through Switchboard.app, a frozen launcher, so macOS credits the tmux
+  # server with that app's Local Network permission (a bare login shell can't hold one). The
+  # plist records which launcher bytes it was written for (ID_VAR) or that the user opted out
+  # (OPT_OUT_VAR); both are cross-version contracts.
   module LoginItem
     LABEL = "com.github.wvmitchell.switchboard"
     SHELLS = %w[zsh bash fish sh].freeze
@@ -27,6 +33,13 @@ module Switchboard
     SHELL_CHECK = 10       # seconds a login shell may take to start before install warns
     LOG_ROTATE = 1_048_576 # bytes: install moves a bigger boot.log to boot.log.1
     ORIGIN_FLAG = "--from-login-item"
+    ID_VAR = "SWITCHBOARD_LAUNCHER_ID"
+    OPT_OUT_VAR = "SWITCHBOARD_LAUNCHER"
+    IDENTITY_VARS = [ID_VAR, OPT_OUT_VAR].freeze
+    LAUNCHER_SUFFIX = "Switchboard.app/Contents/MacOS/Switchboard"
+    SPAWN_FAILED = "[launcher-spawn-failed]"
+    READY_DEADLINE = 45 # seconds: the 15s LAN wait, the login shell, boot's settles, the sidebar
+    LC_UUID = 0x1b
 
     # A refusal or failure: its stable token, the message, and the fix.
     Problem = Struct.new(:token, :message, :fix, :exit, keyword_init: true)
@@ -36,7 +49,7 @@ module Switchboard
       "unknown-flag" => 2,
       "login-item-macos-only" => 1, "login-item-homebrew-only" => 1, "login-item-not-installed-bin" => 1,
       "login-item-disabled" => 1, "login-item-write-failed" => 1, "login-item-load-failed" => 1,
-      "boot-failed" => 1, "restore-network-timeout" => 1
+      "boot-failed" => 1, "restore-network-timeout" => 1, "launcher-spawn-failed" => 127, "launcher-missing" => 0
     }.freeze
 
     # The one stderr line for a problem, in delete's [token] ...; changed: ...; fix: ... shape.
@@ -95,9 +108,82 @@ module Switchboard
       roots.compact.reject(&:empty?).map { |r| Paths.real_prefix(File.expand_path(r)) }.uniq
     end
 
+    # ---- the launcher ----
+
+    # This install's Switchboard.app executable, at its stable (opt/) path, or nil.
+    def launcher_path(root = Installer.repo_root)
+      path = File.join(root, "launcher", LAUNCHER_SUFFIX)
+      File.executable?(path) ? path : nil
+    end
+
+    # Is an argument the launcher? A suffix match, so an item whose app is gone still parses.
+    def launcher?(arg) = arg.to_s.end_with?("/#{LAUNCHER_SUFFIX}")
+
+    # The shell an item starts through, in either shape. An older release's rewrite of a
+    # launcher item leaves `-l` where the shell was; that reads as the fallback shell, so the
+    # next upgrade heals the item instead of writing a shell named `-l`.
+    def shell_of(args)
+      return args&.first unless launcher?(args&.first)
+
+      args[1].to_s.empty? || args[1].start_with?("-") ? FALLBACK_SHELL : args[1]
+    end
+
+    # Which bytes macOS is asked about: the binary's per-slice LC_UUIDs (the identity the
+    # permission follows; a re-sign keeps them) and Info.plist (an edit to it re-prompts).
+    def revision(exe)
+      uuids = macho_uuids(File.binread(exe))
+      return nil if uuids.empty?
+
+      info = File.binread(File.expand_path("../Info.plist", File.dirname(exe)))
+      Digest::SHA256.hexdigest((uuids + [Digest::SHA256.hexdigest(info)]).join("\n"))
+    rescue SystemCallError
+      nil
+    end
+
+    # LC_UUID of each slice of a (universal) 64-bit Mach-O, read with no tools.
+    def macho_uuids(bytes)
+      if bytes[0, 4]&.unpack1("N") == 0xcafebabe
+        (0...bytes[4, 4].unpack1("N")).flat_map { |i| macho_uuids(bytes[bytes[16 + (i * 20), 4].unpack1("N")..].to_s) }
+      elsif bytes[0, 4]&.unpack1("V") == 0xfeedfacf
+        pos = 32
+        bytes[16, 4].unpack1("V").times do
+          cmd, size = bytes[pos, 8].unpack("VV")
+          return [bytes[pos + 8, 16].unpack1("H*").upcase] if cmd == LC_UUID
+          return [] if size.to_i.zero?
+
+          pos += size
+        end
+        []
+      else
+        []
+      end
+    rescue NoMethodError, TypeError, ArgumentError
+      []
+    end
+
+    # The plist for a shell, binary and captured settings: through the launcher (with its
+    # revision) unless opted out or the app is missing, which write today's shape.
+    def render(shell:, bin:, env:, log:, opted_out:, launcher: launcher_path)
+      rev = launcher && !opted_out ? revision(launcher) : nil
+      ids = opted_out ? { OPT_OUT_VAR => "off" } : (rev ? { ID_VAR => rev } : {})
+      plist(shell: shell, bin: bin, env: env.reject { |k, _| IDENTITY_VARS.include?(k) }.merge(ids), log: log, launcher: rev && launcher)
+    end
+
+    def opted_out?(data = read) = data&.dig("EnvironmentVariables", OPT_OUT_VAR) == "off"
+
+    # :launcher, :opted_out, :old (the pre-feature shape, with this install's app present),
+    # :missing (today's shape because the app is missing), or nil without an item.
+    def shape(data = read)
+      args = data&.dig("ProgramArguments") or return nil
+      return :launcher if launcher?(args.first)
+      return :opted_out if opted_out?(data)
+
+      launcher_path ? :old : :missing
+    end
+
     # The plist, as text: one function, so install's "is it current" and doctor's are the same.
-    def plist(shell:, bin:, env:, log:)
-      args = [shell, "-l", "-c", "exec #{Shellwords.escape(bin)} boot #{ORIGIN_FLAG}"]
+    def plist(shell:, bin:, env:, log:, launcher: nil)
+      args = [launcher, shell, "-l", "-c", "exec #{Shellwords.escape(bin)} boot #{ORIGIN_FLAG}"].compact
       vars = { "LANG" => "en_US.UTF-8" }.merge(env)
       <<~XML
         <?xml version="1.0" encoding="UTF-8"?>
@@ -173,7 +259,9 @@ module Switchboard
     # Write and load the item. Returns [exit code, lines for stdout, problems for stderr].
     # `changed` in the result says whether the plist was written (the macOS-chain note prints
     # only then).
-    def on(config, bin: ENV["SWITCHBOARD_BIN"].to_s)
+    # `launcher`: true (--launcher), false (--no-launcher), or nil to keep the item's choice,
+    # so the fix lines that say "rerun `login-item on`" never undo an opt-out.
+    def on(config, bin: ENV["SWITCHBOARD_BIN"].to_s, launcher: nil)
       problem = refusal
       return [problem.exit, [], [problem], false] if problem
 
@@ -185,15 +273,22 @@ module Switchboard
       lines << "using #{sh} (#{ENV['SHELL']} isn't one of #{SHELLS.join(', ')})" if sh != ENV["SHELL"].to_s
       lines << "#{sh} -l -c true </dev/null didn't finish in #{SHELL_CHECK}s: something in your login files waits for input, and would hang every login" unless shell_returns?(sh)
 
-      content = plist(shell: sh, bin: bin, env: captured_env.merge("PATH" => path), log: log_path)
+      before = read
+      opted_out = launcher.nil? ? opted_out?(before) : !launcher
+      content = render(shell: sh, bin: bin, env: captured_env.merge("PATH" => path), log: log_path, opted_out: opted_out)
+      warnings = opted_out || launcher_path ? [] : [missing_problem]
       state = status
-      return [0, lines + ["login item: already on (#{plist_path})"], [], false] if state == :loaded && current?(content)
+      if state == :loaded && current?(content) && loaded_current? != :stale && !last_start_failed?
+        return [0, lines + ["login item: already on (#{plist_path})"], warnings, false]
+      end
       return [1, lines, [disabled_problem], false] if state == :disabled
 
       write(content)
-      launchctl("bootout", service) if state == :loaded
+      gone = unload(state) and return [1, lines, warnings + [gone], true]
+      nonce = BootRequest.write
       code, more, problems = load_now
-      [code, lines + more, problems, true]
+      notes = lan_note(before, content, code.zero? && more.first&.start_with?("login item on") ? :loaded : :next_login)
+      [code, lines + more + notes, warnings + problems, true, code.zero? && more.first&.start_with?("login item on") ? nonce : nil]
     rescue SystemCallError => e
       [1, [], [Problem.new(token: "login-item-write-failed", message: "couldn't write #{plist_path}: #{e.message}",
                            fix: "check that folder's permissions, then rerun `switchboard login-item on`", exit: 1)], false]
@@ -212,6 +307,24 @@ module Switchboard
 
       Problem.new(token: "login-item-not-installed-bin", message: "start at login is written by the installed switchboard",
                   fix: "run `switchboard login-item on` from a plain shell, not this checkout", exit: 1)
+    end
+
+    def missing_problem
+      Problem.new(token: "launcher-missing",
+                  message: "Switchboard.app is missing at #{File.join(Installer.repo_root, 'launcher', LAUNCHER_SUFFIX)}, so sessions " \
+                           "started at login won't reach your local network",
+                  fix: "brew reinstall wvmitchell/switchboard/switchboard, then switchboard login-item on", exit: 0)
+    end
+
+    # Bootout the loaded job; a Problem if it's still registered afterwards.
+    def unload(state)
+      return nil unless state == :loaded
+
+      launchctl("bootout", service)
+      return nil unless status == :loaded
+
+      Problem.new(token: "login-item-load-failed", message: "launchctl bootout left the old login item loaded; the new item is written",
+                  fix: "rerun `switchboard login-item on`, or log out and back in", exit: 1)
     end
 
     def disabled_problem
@@ -253,7 +366,7 @@ module Switchboard
       return [0, ["login item: already off"]] if state == :absent
 
       _out, err, st = launchctl("bootout", service) if %i[loaded disabled].include?(state)
-      FileUtils.rm_f([plist_path, BootStatus.path, log_path, "#{log_path}.1"])
+      FileUtils.rm_f([plist_path, BootStatus.path, BootRequest.path, log_path, "#{log_path}.1"])
       return [0, ["login item off: switchboard no longer starts at login"]] if st.nil? || st.success? || err.match?(/no such process|not find/i)
 
       [0, ["login item removed; launchctl bootout said: #{err.strip} (it's gone at your next login)"]]
@@ -261,12 +374,15 @@ module Switchboard
 
     # The installed plist rewritten for `bin`, keeping its shell, settings and log path, or nil
     # when there's no item (or it can't be read).
+    # An item always renders in the current shape (so a pre-feature item migrates), with the
+    # current launcher revision (so new launcher bytes reload while someone is at the keyboard),
+    # except an opted-out one, which stays opted out.
     def expected(data = read, bin: ENV["SWITCHBOARD_BIN"].to_s)
       args = data&.dig("ProgramArguments")
       return nil unless args.is_a?(Array) && args.first && data["StandardOutPath"]
 
       env = (data["EnvironmentVariables"] || {}).reject { |k, _| k == "LANG" }
-      plist(shell: args.first, bin: bin, env: env, log: data["StandardOutPath"])
+      render(shell: shell_of(args), bin: bin, env: env, log: data["StandardOutPath"], opted_out: opted_out?(data))
     end
 
     # An item that starts another binary than this one (an upgrade moved it), or written by an
@@ -278,18 +394,156 @@ module Switchboard
       !want.nil? && !current?(want)
     end
 
-    # [ok, what happened]: rewrite a stale item and reload it.
-    def reensure
-      want = expected or return [false, "couldn't read #{plist_path}; rerun `switchboard login-item on`"]
-      state = status
-      write(want)
-      launchctl("bootout", service) if state == :loaded
-      return [true, "updated (switched off in Login Items, so it stays off)"] if state == :disabled
+    # Should `upgrade` rewrite or reload the item? Only a Homebrew install's own binary does (a
+    # clone first on PATH must never take over the item); and only for a stale plist, or a
+    # registration that isn't what's on disk: a loaded job that differs, or an enabled item a
+    # failed migration left unloaded while someone is logged in.
+    def refreshable?
+      return false unless Installer.homebrew? && Installer.installed_bin? && File.exist?(plist_path)
+      return true if stale?
 
+      case status
+      when :loaded then loaded_current? == :stale
+      when :not_loaded then gui_session?
+      else false
+      end
+    end
+
+    # [ok, what happened, notes, stderr lines]: rewrite the item in the current shape and reload it.
+    def reensure
+      before = read
+      want = expected(before) or return [false, "couldn't read #{plist_path}; rerun `switchboard login-item on`", [], []]
+      state = status
+      warnings = opted_out?(before) || launcher_path ? [] : [LoginItem.line(missing_problem, "the item is rewritten in today's shape")]
+      write(want)
+      gone = unload(state) and return [false, LoginItem.line(gone, "the item is rewritten"), [], warnings]
+      return [true, "updated (switched off in Login Items, so it stays off)", lan_note(before, want, :disabled), warnings] if state == :disabled
+
+      BootRequest.write
       code, lines, problems = load_now
-      code.zero? ? [true, "updated; #{lines.last}"] : [false, LoginItem.line(problems.first, "the item is rewritten")]
+      return [false, LoginItem.line(problems.first, "the item is rewritten"), [], warnings] unless code.zero?
+
+      [true, "updated; #{lines.last}", lan_note(before, want, lines.last.start_with?("login item on") ? :loaded : :next_login), warnings]
     rescue SystemCallError => e
-      [false, "couldn't update #{plist_path}: #{e.message}"]
+      [false, "couldn't update #{plist_path}: #{e.message}", [], []]
+    end
+
+    # ---- what launchd has loaded ----
+
+    # :current, :stale or :unknown: is the loaded job the plist on disk? Arguments and the whole
+    # environment are compared here and never printed (a captured proxy URL can hold a
+    # password). launchctl's print format isn't documented, so one this can't read is :unknown,
+    # and callers fall back to the plist on disk: an unrecognized shape is no signal.
+    def loaded_current?(data = read)
+      out, _err, st = launchctl("print", service)
+      return :unknown unless st&.success? && data
+
+      args = print_block(out, "arguments") or return :unknown
+      return :stale unless args == data["ProgramArguments"]
+
+      env = print_block(out, "environment")&.to_h { |l| l.split(" => ", 2) } or return :unknown
+      want = data["EnvironmentVariables"] || {}
+      # Every key we manage, so one the new plist dropped but launchd still holds is stale too.
+      (ENV_KEYS + IDENTITY_VARS + want.keys).uniq.all? { |k| env[k] == want[k] } ? :current : :stale
+    end
+
+    def print_block(out, name)
+      m = out.match(/^\t#{name} = \{\n(.*?)^\t\}/m) or return nil
+      m[1].lines.map { |l| l.chomp.sub(/\A\t\t/, "") }
+    end
+
+    # Did the item's last start fail? A failed boot record, or the launcher's own spawn
+    # failure as the log's last word (zsh exits 126/127 too, so the code alone proves nothing).
+    # A SIGTERM from a bootout or a logout isn't a failure.
+    def last_start_failed?
+      BootStatus.last_login&.dig("outcome") == "failed" || spawn_failed?
+    end
+
+    def spawn_failed?
+      File.read(log_path).lines.map(&:strip).reject(&:empty?).last.to_s.start_with?(SPAWN_FAILED)
+    rescue SystemCallError
+      false
+    end
+
+    # ---- after a reload ----
+
+    # Wait for this launch's boot (the record carrying `nonce`), up to the deadline.
+    # [exit code, lines for stdout, lines for stderr].
+    def await_ready(nonce, deadline: READY_DEADLINE, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+                    sleeper: ->(s) { sleep s })
+      start = clock.call
+      loop do
+        rec = BootStatus.last_login
+        return ready(rec) if rec && rec["nonce"] == nonce && rec["outcome"] != "starting"
+
+        code = exited_with
+        if code && code != 0
+          return [1, [], ["start at login exited #{code} before switchboard started; changed: the item is written and loaded; " \
+                          "fix: check `switchboard doctor` (log: #{log_path})"]]
+        end
+        if clock.call - start >= deadline
+          return [0, ["start at login: still starting (it may be waiting on the Local Network prompt on this Mac's screen); " \
+                      "check with `switchboard login-item status`"], []]
+        end
+
+        sleeper.call(0.5)
+      end
+    end
+
+    # The job's last exit code once it has exited since loading, else nil.
+    def exited_with
+      out, _err, st = launchctl("print", service)
+      return nil unless st&.success?
+
+      out[/^\s*last exit code = (-?\d+)/, 1]&.to_i
+    end
+
+    def ready(rec)
+      lan = lan_clause(rec["lan"])
+      if rec["outcome"] == "failed"
+        return [1, [], ["[boot-failed] #{rec['error']}; changed: the item is written and loaded; fix: check `switchboard doctor`, " \
+                        "then rerun `switchboard login-item on` (reference-cli.md#start-at-login-boot-failed)"]]
+      end
+      if rec["exit"].to_i != 0
+        return [1, [], ["[boot-failed] home came up, but the restore didn't start; changed: the item is written and loaded; " \
+                        "fix: run `switchboard resume-all` (reference-cli.md#start-at-login-boot-failed)"]]
+      end
+      if rec["outcome"] == "already_running" || rec["server_found"]
+        what = "start at login: a tmux server was already running; it keeps its current Local Network access until its next start"
+        return [0, [[what, lan].compact.join("; ")], []]
+      end
+      [0, [["start at login: running in the background; run `switchboard` to attach", lan].compact.join("; ")], []]
+    end
+
+    def lan_clause(lan)
+      case lan&.dig("outcome")
+      when nil then nil
+      when "allowed" then "Local Network: allowed"
+      when "undecided"
+        "Local Network: undecided after #{lan['waited']}s (answer the prompt on this Mac's screen, or switch Switchboard off and on " \
+          "in System Settings > Privacy & Security > Local Network)"
+      when "offline" then "Local Network: not checked (no network yet)"
+      else "Local Network: couldn't be checked (errno #{lan['errno'] || 'none'}); run `switchboard doctor --lan`"
+      end
+    end
+
+    # What the user should expect after a reload, only when the shape or the launcher changed
+    # (never on a plain bin-path rewrite), worded by what the load did.
+    def lan_note(before, after, load)
+      was = before&.dig("ProgramArguments")&.first
+      now = after[%r{<string>([^<]*/#{Regexp.escape(LAUNCHER_SUFFIX)})</string>}, 1]
+      return [] unless now
+
+      old_id = before&.dig("EnvironmentVariables", ID_VAR)
+      new_id = after[%r{<key>#{ID_VAR}</key>\s*<string>([^<]+)</string>}, 1]
+      return [] if launcher?(was) && old_id == new_id
+
+      ask = { loaded: "allow \"Switchboard\" if macOS asks now (the prompt is on this Mac's own screen)",
+              next_login: "macOS asks at your next login, on this Mac's own screen",
+              disabled: "the item is switched off in Login Items, so nothing asks until it's on" }.fetch(load)
+      ["Local Network: sessions started at login now go through Switchboard.app; #{ask}. They get local network access " \
+       "from the next login. macOS's \"can run in the background\" notice and any folder prompts now name Switchboard " \
+       "too. If something can't reach your network: docs/howto-install-and-upgrade.md#no-route-to-host-after-login-errno-65"]
     end
 
     # Does a login shell start and exit with no terminal? One that waits on a prompt would
