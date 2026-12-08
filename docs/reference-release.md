@@ -144,13 +144,41 @@ reason=new version
 `packaging/homebrew/switchboard.rb`:
 
 - **Depends on** `gh`, `git`, `ruby` (macOS system Ruby is 2.6; switchboard needs ≥ 3.3), `tmux`.
-- **Installs** `bin/`, `lib/`, `switchboard.tmux` into `libexec`, rewrites
+- **Installs** `bin/`, `lib/`, `switchboard.tmux` and `launcher/` into `libexec`, rewrites
   `bin/switchboard`'s shebang to Homebrew Ruby, and links `switchboard` and `sb`
   into Homebrew's `bin`.
-- **Caveats** tell the user to run `switchboard install`, how to move from a clone,
+- **Caveats** lead with starting at login (`switchboard install --at-login`, then allow
+  "Switchboard"), tell the user to run `switchboard install`, to run `switchboard upgrade`
+  after `brew upgrade`, how to move from a clone,
   and to run `switchboard uninstall` before `brew uninstall`.
 - **Test** checks `switchboard --version` (any `X.Y.Z` for `--HEAD` builds) and
   that `install --print-tmux` writes the `opt/` fragment path, never a `Cellar` one.
+
+## The launcher (Switchboard.app)
+
+`launcher/` holds the app the login item starts through (see
+[After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login)): its source
+(`src/main.c`), the prebuilt, universal, ad-hoc signed `Switchboard.app`, and `MANIFEST`, which
+records the sha256 of the source and every bundle file, each slice's LC_UUID, and the
+toolchain that built it. macOS ties a user's Local Network permission to the app's exact
+bytes, so **any change to the bundle may make macOS ask every user again**. Change it only on
+purpose, and never change its bundle ID.
+
+- **Rebuild:** `packaging/launcher/build`, which builds reproducibly and rewrites `MANIFEST`.
+  An offline test fails when any bundle file no longer matches `MANIFEST`.
+- **Verify:** `packaging/launcher/build --verify` rebuilds into a separate folder and compares
+  the bytes with the committed bundle; it stops with a clear message when the installed Xcode
+  or clang differs from the one `MANIFEST` records. `formula.yml` runs it on every run
+  (release waits on that workflow), not yet blocking until a run on the pinned runner has
+  confirmed identical bytes; `packaging/launcher/check` runs the
+  committed binary (exit status, the spawn-failure line, signals, the `-` fallback, both
+  architectures, the signature and the UUIDs).
+- **When GitHub retires the pinned runner or Xcode:** re-pinning means rebuilding, and a
+  rebuild is a launcher change with its re-prompt cost, so re-pin only alongside a launcher
+  change that's needed anyway. Until then, the committed bytes stay valid.
+
+The formula installs `launcher/` into `libexec`, and its test checks that the app is there,
+that `codesign -v` passes, and that each slice's UUID matches `MANIFEST`.
 
 ## Related
 

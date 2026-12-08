@@ -773,6 +773,41 @@ safe today; each is narrow).
   a notification (or a line a phone sees) saying "restored 9, 1 monitor not looping" makes the
   outcome visible. *Start in:* `resume-all --booted`'s finish, `osascript` notification;
   needs notification-permission testing. **Priority:** P3.
+- **Start every tmux server through Switchboard.app, not only the login item's.** *Why:* a
+  server started over ssh (or from a terminal without Local Network permission) can't reach the
+  LAN, and no app can be granted it over ssh; if switchboard started tmux through the frozen
+  stub (for example via `launchctl asuser`/`submit`), every server would carry Switchboard's
+  grant. *Start in:* the Local Network agent-app work (the stub and `LoginItem` shape), then
+  `switchboard`'s server start; needs a live test that an ssh-launched submit is credited to
+  the bundle. **Priority:** P3.
+- **Make the launcher's `--verify` step blocking.** *Why:* `formula.yml`'s rebuild-and-compare
+  is the only check tying the committed Switchboard.app to `launcher/src/main.c`; every blocking
+  check compares against MANIFEST, which the same build writes. It runs `continue-on-error`
+  until the pinned macos-26 runner shows one byte-identical rebuild. *Start in:* read that
+  step's result on a formula run, then drop `continue-on-error`. **Priority:** P1.
+- **`switchboard` from a terminal while start at login waits on Local Network.** *Why:* the
+  hint prints and the attach clears it at once, and the server it starts keeps the terminal's
+  access. *Start in:* `CLI#lan_wait_hint`: wait on BootStatus until the check settles (up to
+  `Boot::LAN_BUDGET`), then attach to the server boot starts. **Priority:** P2.
+- **A first start at login with no network never raises the prompt.** *Why:* the probe sends
+  nothing offline and the launcher exits, and a prompt is raised only while the app is alive,
+  so the grant waits for the next login or a `login-item on`. *Start in:* boot recording
+  `unchecked` with no physical address; `doctor --lan` or the status line could say to rerun
+  `login-item on` once online. Needs the post-release offline-boot check first. **Priority:** P2.
+- **The Local Network check at login usually runs before Wi-Fi joins.** *Why:* seen on the first
+  reboot after 0.96.0: boot ran seconds after login, found no physical address and recorded
+  `offline` (waited 0), though the server was allowed, so `login-item status` reports "offline"
+  at an ordinary login instead of the real answer. The network wait (`NetWait`) only runs later,
+  in Restore. *Start in:* `Boot#check_lan`: poll `LanProbe.physical_address` within
+  `LAN_BUDGET` before calling it offline, and fold the remaining budget into the send loop.
+  It also narrows the offline-first-start item above. **Priority:** P2.
+- **Boot's smaller edges from the 0.96.0 ship reviews.** *Why:* each fails safe today. A TERM
+  outside the LAN wait leaves the record `starting` until readiness times out (trap across
+  `start`); `await_ready` can read the record just before boot's failed one lands (re-read once
+  on a non-zero exit); `LanProbe.physical_address` takes the lowest `en` address, not the default
+  route's interface; an older release's rewrite moves a bash or fish item to zsh at the next
+  upgrade without saying so. *Start in:* `Boot.run`, `LoginItem.await_ready`, `LanProbe`,
+  `LoginItem.shell_of`. **Priority:** P3.
 - **A monitors-only policy for unattended restores.** *Why:* start at login brings back every
   running workspace, so an ordinary coding agent that was mid-turn carries on with nobody there.
   *Start in:* a `resume_on_restart: monitors` value read by `resume-all --booted`. **Priority:** P3.
@@ -832,6 +867,23 @@ safe today; each is narrow).
   writes (`lock-command`). The snapshot is only fresh while home is visible, so the
   screensaver needs its own writer, or a home sidebar that keeps publishing while
   locked. *Effort:* human M / CC S. **Priority:** P3.
+- **`switchboard tank --audition`: preview every creature, pose and colour in the
+  terminal.** *Why:* once the big creatures land, changing their art means building a
+  scratch script or a populated sandbox. *Start in:* the seeded scene from the tank tests;
+  draw each species' poses facing both ways, in every look colour. *Effort:* human M / CC S.
+  **Priority:** P3.
+- **The puffer inflates on a sparkle leap.** *Why:* each species could celebrate a landed
+  turn in its own way, and the round fish is the obvious first. *Start in:* a new inflated
+  pose in `Sprites`, shown for the leap's frames. It needs an art pass. *Effort:* human S /
+  CC S. **Priority:** P3.
+- **A sidebar jump to the next waiting workspace.** *Why:* a creature tapping the glass
+  says something needs you, but nothing takes you from the creature to its row. *Start
+  in:* a `Keymap::ACTIONS` entry (added last) that moves the cursor to the next `◆` row.
+  *Effort:* human S / CC S. **Priority:** P3.
+- **A `tank_scale: auto | small` config key, if the motion proves too busy.** *Why:* the
+  animated creatures sit beside your work all day; `home_tank: false` is the only quieter
+  option today. *Start in:* the `SWITCHBOARD_TANK_SCALE` override the model already reads.
+  Add it only if daily use asks for it. *Effort:* human S / CC S. **Priority:** P3.
 
 ## Folder projects follow-ups
 

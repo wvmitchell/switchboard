@@ -552,6 +552,7 @@ Everything switchboard writes, and how to redirect it. State dirs follow XDG.
 | Which Claude process declared each `∞` (so an in-place `/restart` keeps it) | `$XDG_STATE_HOME/switchboard/monitoring-owner` → `~/.local/state/switchboard/monitoring-owner` | `$SWITCHBOARD_MONITORING_OWNER_DIR` |
 | What was running per tmux server, the pending restore list and the last restore's results | `$XDG_STATE_HOME/switchboard/resume-server` → `~/.local/state/switchboard/resume-server` | `$SWITCHBOARD_RESUME_SERVER_DIR` |
 | What the last `switchboard boot` did (read by `doctor`) | `$XDG_STATE_HOME/switchboard/boot.json` → `~/.local/state/switchboard/boot.json` | `$SWITCHBOARD_BOOT_FILE` (a file path) |
+| A reload's note to the `boot` it starts (a one-time nonce; deleted when read) | `$XDG_STATE_HOME/switchboard/boot-request.json` → `~/.local/state/switchboard/boot-request.json` | `$SWITCHBOARD_BOOT_REQUEST` (a file path) |
 | The login item's output (`boot.log`, and `boot.log.1` once it passes 1 MB) | `$XDG_STATE_HOME/switchboard/boot.log` → `~/.local/state/switchboard/boot.log` | `$SWITCHBOARD_BOOT_LOG` (a file path; fixed in the item when it's written) |
 | The login item | `~/Library/LaunchAgents/com.github.wvmitchell.switchboard.plist` | none |
 | Background-create records (`n` and `switchboard new` dispatches) | `$XDG_STATE_HOME/switchboard/creation` → `~/.local/state/switchboard/creation` | `$SWITCHBOARD_CREATION_DIR` |
@@ -595,6 +596,7 @@ A few more files and behaviors can be redirected the same way:
 | How long a restore waits for an agent's provider to answer before resuming it | none when a sidebar starts it, about 2 minutes by hand, no limit at login | `$SWITCHBOARD_RESTORE_NET_WAIT` (seconds, `0` for none) |
 | The address a restore checks before resuming an agent | `api.anthropic.com:443` (Claude), `api.openai.com:443` (Codex), or the `$HTTPS_PROXY` host unless `$NO_PROXY` covers the provider | `$SWITCHBOARD_NET_PROBE` (`host:port`) |
 | The hour the home tank draws (its scenery dims from 19:00 to 07:00) | the clock's | `$SWITCHBOARD_TANK_HOUR` (a whole hour, 0 to 23, read by the tank; to see the night tank by day) |
+| The size of the home tank's creatures | big when there's room for them, small when the tank is crowded or small | `$SWITCHBOARD_TANK_SCALE` (`big` or `small`, read by the tank; `big` still gives way when the pane is too small for big creatures) |
 | Colored ✓ / – / ✗ / ! marks in `doctor`, `install` and `upgrade` | colored on a terminal, plain when piped or logged | `$NO_COLOR` set to anything non-empty keeps them plain on a terminal too |
 
 An exported-but-empty variable counts as unset for every file and folder location above.

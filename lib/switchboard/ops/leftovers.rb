@@ -30,7 +30,7 @@ module Switchboard
     # (Restore.forget) instead of removing a file. boot.json and boot.log describe the last
     # `switchboard boot`, and `login-item off` removes them.
     GLOBAL = %w[collapse branch_fold full_header width project_order prs latest.json sounds sb-agent-hook delete-traces
-                tank-*.json tank.log resume-canary resume-server boot.json boot.log boot.log.1].freeze
+                tank-*.json tank.log resume-canary resume-server boot.json boot-request.json boot.log boot.log.1].freeze
     TRACE_AGE = 7 * 86_400
 
     # file: the entry's file; path: the folder it belongs to (nil for pid-keyed rows);

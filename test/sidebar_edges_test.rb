@@ -20,10 +20,10 @@ module Switchboard
 
     # on_scan with inert defaults so each test names only what it exercises.
     def scan(e, now, nodes: [], monitoring: Set.new, config: Config.new,
-             current_path: nil, notify_pending: {}, announce_sounds: true, refresh_prs: true)
+             current_path: nil, notify_pending: {}, announce_sounds: true, refresh_prs: true, offstage: {})
       e.on_scan(now, monitoring: monitoring, nodes: nodes, config: config,
                 current_path: current_path, notify_pending: notify_pending,
-                announce_sounds: announce_sounds, refresh_prs: refresh_prs)
+                announce_sounds: announce_sounds, refresh_prs: refresh_prs, offstage: offstage)
     end
 
     # The live-probe sequence (2.1.327): a background subagent's tool call writes `done`
@@ -31,17 +31,46 @@ module Switchboard
     # Value: protects=the overwrite rings nothing and the real finish rings once; fails_when=the edge tracker diffs raw hook states or the merge drops the session override; why_new=no test drives merge and edges together; seam=none; no_claim=real scan timing
     def test_a_dialog_overwritten_by_a_subagent_rings_only_its_real_finish
       e = edges
-      confirmed = Set.new
+      confirmed = {}
       steps = [[{ "/a" => :thinking }, "busy"], [{ "/a" => :waiting }, "waiting"],
                [{ "/a" => :done }, "waiting"], [{ "/a" => :done }, "idle"]]
       fired = stub_method(Sound, :play, ->(*, **) {}) do
         steps.map do |raw, status|
           sessions = { "/a" => [{ status: status, pid: 7, status_at: Time.now.to_f * 1000 }] }
-          _, hooks, confirmed = Presence.merge_waiting(raw, raw, {}, sessions, confirmed)
+          merge = Presence.merge_waiting(agents: raw, hook_states: raw, stale: {}, sessions: sessions, confirmed: confirmed)
+          hooks = merge.hook_states
+          confirmed = merge.confirmed
           scan(e, hooks)
         end
       end
       assert_equal [[], ["/a"], [], ["/a"]], fired, "the dialog rings, the overwrite doesn't, the finish does"
+    end
+
+    # The edge input merge_waiting hands over around an answered dialog. Counted as real
+    # Sound.play calls, so a hand-off hold (which removes the chime, not the edge) shows up.
+    # Value: protects=answering rings nothing, the finish rings once, a second dialog rings, a rested answer is silent; fails_when=the answer feeds :waiting or a resting edge; why_new=no edge test covered an answered dialog; seam=none; no_claim=real scan timing (sequences fed directly)
+    def test_an_answered_dialog_rings_only_where_it_should
+      w = real_dir("a")
+      cases = {
+        "answer then finish" => [[{ w => :waiting }, {}], [{ w => :thinking }, {}],
+                                 [{ w => :thinking }, {}], [{ w => :done }, {}]],
+        "answer then a background hand-off" => [[{ w => :waiting }, {}], [{ w => :thinking }, {}],
+                                                [{ w => :done }, { w => Process.pid }]],
+        "answer then a second dialog" => [[{ w => :waiting }, {}], [{ w => :thinking }, {}],
+                                          [{ w => :waiting }, {}]],
+        "answer then rest" => [[{ w => :waiting }, {}], [{ w => :thinking }, {}], [{}, {}]]
+      }
+      expected = { "answer then finish" => [0, 0, 0, 1], "answer then a background hand-off" => [0, 0, 0],
+                   "answer then a second dialog" => [0, 0, 1], "answer then rest" => [0, 0, 0] }
+      cases.each do |name, steps|
+        e = edges(prev: {})
+        rings = steps.map do |hooks, offstage|
+          plays = 0
+          stub_method(Sound, :play, ->(*, **) { plays += 1 }) { scan(e, hooks, offstage: offstage) }
+          plays
+        end
+        assert_equal expected[name], rings, name
+      end
     end
 
     # --- completion_edges: a worktree newly at a resting state (issue #19) ----

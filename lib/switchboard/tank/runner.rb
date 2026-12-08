@@ -26,7 +26,7 @@ module Switchboard
         @bin = bin
         @in = stdin
         @out = stdout
-        @model = Model.new
+        @model = Model.new(scale: ENV["SWITCHBOARD_TANK_SCALE"])
         @renderer = Renderer.new
         @paste = Sidebar::PasteFrame.new
         @wake_r, @wake_w = IO.pipe
@@ -76,6 +76,7 @@ module Switchboard
             poll_snapshot
             steps = idle? ? IDLE_STEPS : 1
             steps.times { @model.step(now: Time.now.to_f) }
+            @model.animate(now: Time.now.to_f, night: Renderer.night?(hour), steps: steps)
             draw
             timeout = steps.to_f / FPS
             if clock - @last_vis >= VIS_POLL
@@ -103,7 +104,8 @@ module Switchboard
         end
       end
 
-      def idle? = clock - @last_change >= IDLE_AFTER
+      # Quiet for a while and nothing working or waiting: drop the frame rate.
+      def idle? = clock - @last_change >= IDLE_AFTER && !@model.busy?(Time.now.to_f)
 
       def snapshot_mtime
         File.mtime(TankSnapshot.path)
@@ -199,6 +201,18 @@ module Switchboard
         HANDOFF
       end
 
+      FALLBACK = ["switchboard tank paused after an error.", "  switchboard doctor          says why",
+                  "  switchboard reload-sidebars restarts it", "  ↵                           a shell here"].freeze
+
+      # Touches nothing that drew the failed frame (the model, the renderer); once per resize.
+      def plain_fallback
+        @resized = false
+        @out.write("\e[0m\e[2J\e[H#{FALLBACK.join("\r\n")}\r\n")
+        @out.flush
+      rescue StandardError
+        nil
+      end
+
       # After an error: one log line, a still frame that says so, and only Enter or a
       # signal from here on. The next reload or respawn starts fresh.
       def still(error)
@@ -211,8 +225,8 @@ module Switchboard
 
           begin
             draw(banner: true) if @resized
-          rescue StandardError
-            nil # a still frame that can't draw is still a quiet pane
+          rescue StandardError, SystemStackError, NoMemoryError
+            plain_fallback # the drawing itself is what broke: say what to do in plain text
           end
           ready = IO.select([@in, @wake_r], nil, nil, 1)
           next unless ready

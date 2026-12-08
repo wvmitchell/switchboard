@@ -44,16 +44,17 @@ Claude's mapping (`ClaudeHook::EVENTS`) is the interesting part (Codex's, which 
   `PreToolUse` fires *before* a tool runs, and the permission prompt comes *after*
   it — so it can't be what clears the "waiting" state. `PostToolUse` and
   `PostToolUseFailure` fire *after* the granted tool finishes (whichever way it
-  went), the earliest hook past the prompt — so the dot flips back to blue only
-  once that tool is done.
+  went): the earliest hook past the prompt. For Claude the session file moves the
+  dot sooner, the moment you answer ([how long the ◆ lasts](#how-long-the--lasts)).
 - `PermissionRequest` → **waiting**. It fires the moment Claude asks for
   permission, so the dot turns magenta without waiting for Notification's
   delayed `permission_prompt` (about 6 seconds). The reporter prints nothing, and
   a hook with no output leaves the decision to you, so it only observes the
-  prompt. The trade-off: no hook fires between your approval and the tool
-  finishing, so after approving a long command (a build, a test run) the dot
-  stays magenta until it ends. Auto mode doesn't fire it for calls it approves
-  on its own.
+  prompt. No hook fires when you answer, so for Claude the session file says when
+  the dialog closed ([how long the ◆ lasts](#how-long-the--lasts)). Codex, and a
+  Claude with no session file to read, have only the hooks: after approving a long
+  command (a build, a test run) their dot stays magenta until it ends. Auto mode
+  doesn't fire it for calls it approves on its own.
 - `Notification` → the special **notify** mode. The reporter pulls the
   `notification_type` value out of the payload (one `sed` over stdin) and
   compares it exactly, reporting **waiting** only for a prompt that needs an
@@ -262,7 +263,52 @@ a session file it can't read changes nothing.
 Claude sits idle. When the session file confirmed the dialog and every session now reads
 a settled `idle`, the `◆` rests as `●`, silently, about two seconds after the Esc. Only a
 dialog the session file reported clears this way, so it can never hide a `◆` it didn't
-see.
+see. The confirmation lasts while the hook keeps saying `waiting`, even when the report
+is rewritten (the six-second Notification, or a `PermissionRequest` that lands just
+after a scan read `waiting`): an open dialog reads `waiting`, never `idle`, so a settled
+`idle` means it closed.
+
+**Answering clears it, even when no scan saw the dialog.** Nothing fires when you
+approve, but about 100ms later the session file goes from `waiting` to `busy`, and stays
+`busy` while the approved tool runs. The sidebar scans every three seconds, so a quick
+approval can fall between two scans and the session is never seen at `waiting`. So the
+rule doesn't need to see it: a `busy` or `shell` written after the hook report means the
+dialog was answered, and the row turns to the spinner without a chime. A `busy` from
+before the report is just the turn that asked, so it can't hide a `◆`. The comparison is
+exact, the report file's nanosecond mtime against the session's millisecond
+`statusUpdatedAt`; a filesystem that keeps only whole-second mtimes gives no evidence.
+A dialog left open past the hook's 15-minute freshness still clears when you answer it,
+as long as a scan saw it open: the `busy` then has to follow that very report.
+
+The answer belongs to that one report: its file's inode and mtime, since the reporter
+replaces the file on every write. Until the hook moves on, the row stays answered. A
+failed session read keeps the spinner rather than ringing the dialog again, a settled
+`idle` or a session that's gone (an Esc during the tool, or the agent exiting) rests it
+as `●` without a chime, and a hot reload carries it into the new code. A new report is a
+new request, so it draws `◆` and rings whatever came before.
+
+The rule has a few edges, each failing toward a spinner rather than a missed `◆`:
+
+- A background subagent's approved tool shows the spinner, not `◷`, until its own
+  `PostToolUse` writes the hand-off. An Esc while background work runs reads `busy` too,
+  so it spins until that work ends. And the spinner comes from the session, not a hook's
+  `thinking`, so the check that rests a frozen pane's stale spinner doesn't apply: an
+  approved tool you interrupt keeps spinning until its session settles.
+- Only permission prompts and AskUserQuestion were checked to read `waiting` while open.
+  A `waiting` from an MCP elicitation or a background agent needing input could be closed
+  by an unrelated `busy` while it's still open. Switching to the pane shows the real
+  prompt.
+- An approval right at six seconds, as the `permission_prompt` Notification rewrites
+  the report, reads as a new request: the `◆` lasts for the tool's run and rings again.
+- Off screen, the session read skips the process check, so a hidden sidebar draws the
+  answer to a dialog it never saw open without recording it, and the next visible scan
+  records it.
+- `shell` is treated like `busy`; only `busy` was seen after an approval.
+
+Codex, a Claude with no session file, and a setup whose own hook auto-approves never
+get this evidence, so their `◆` still lasts until the approved tool ends. Two hooked
+agents in one worktree remain unsupported: they share one hook file. So do worktrees nested
+inside another tracked one.
 
 **For Codex and hook-only Claude** there is no session file to ask, so `AgentState`
 keeps a `waiting` report past its TTL for as long as the agent's process is still
@@ -1334,6 +1380,42 @@ variables switchboard itself reads, captured from the shell you turned it on in:
 config and state live, where Claude and Codex keep theirs, and a proxy. Your `PATH` is
 captured too, minus anything inside a project or a temporary folder: a program found there
 would run unattended at every login, chosen by whatever that folder holds.
+
+**Why it starts through Switchboard.app.** Since macOS 15, a program needs permission to reach
+devices on the local network, and macOS credits that permission to the *responsible* app: the
+one a command-line process was started from. Started from iTerm, tmux borrows iTerm's. Started
+by launchd through a login shell, it has no app at all, so every tool in a restored session
+(Homebrew's Python, a NAS client, a dev server) fails with a misleading `No route to host`
+(errno 65). So the item starts with a tiny app, `Switchboard.app`, whose only job is to start
+the login shell and wait for it. launchd running an app's executable directly makes that app
+responsible, and the tmux server started under it keeps the permission after the app exits,
+for as long as the server lives. The first time, macOS asks once, in Switchboard's name, on
+the Mac's own screen; the prompt waits there until someone answers, and the answer reaches
+sessions that are already running.
+
+Before it starts the tmux server, `boot` checks the answer by sending one mDNS query (the
+router is exempt from the permission, so it can't be the test), from the Mac's Wi-Fi or
+Ethernet interface: VM bridges keep routes when Wi-Fi is off, and a query through one would
+look allowed with no network at all. While macOS is still asking, it waits up to 15 seconds,
+so a server started right after a "yes" is born with it; it never stops `boot` from starting.
+
+macOS ties the permission to the app's exact bytes, its Mach-O UUID and its Info.plist: a
+rebuilt app is a new app, asked about again, even with the same bundle ID. So the app is built
+once and committed prebuilt, with its source and a manifest beside it, and changes only on
+purpose. When it does change, `switchboard upgrade` reloads the item while you're at the
+keyboard, so the one new prompt lands then rather than at an unattended login. The app runs
+whatever command it's given, so any program running as you could start it and borrow
+Switchboard's permissions, Local Network and any folder access you granted it, just as it
+could script a terminal app that holds them; these permissions aren't a boundary against your
+own code, and the app sits where anyone who could replace it could already replace
+`switchboard` itself. `switchboard login-item on --no-launcher` leaves it out, for a Mac
+whose policy won't run an ad-hoc signed app at login.
+
+Folder prompts change name too: a session started at login that opens a project in Documents,
+Desktop, Downloads or on an external volume is now asked about in Switchboard's name, not
+zsh's. During the reload an upgrade or `login-item on` does, `boot` lists (never reads) any of
+your projects in those places, so those prompts appear while you're there; a listing still
+waiting on an unanswered prompt is stopped after ten seconds.
 
 **What it doesn't do.** It brings switchboard back once you're logged in, so the promise is
 "at login". Coming back after a power cut with nobody there also needs macOS to start up after a

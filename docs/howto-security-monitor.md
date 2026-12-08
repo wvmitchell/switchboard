@@ -189,8 +189,10 @@ baselines track those lines, one per contract. How each works is in the explanat
 - the Claude and Codex **hook contract** ([agent presence § Hook delivery](explanation-agent-presence.md#hook-delivery-splits-by-agent-claude-per-worktree-codex-global)),
 - the sessions-file **⇅ remote link** (`bridgeSessionId`, `procStart`;
   [agent presence § Remote links](explanation-agent-presence.md#remote-links-the-)),
-- the sessions-file **◷ `status`** field
-  ([agent presence § Waiting on background work](explanation-agent-presence.md#waiting-on-background-work-the-)),
+- the sessions-file **◷ `status`** field and its `statusUpdatedAt`, including the
+  `waiting` → `busy` flip when you answer a dialog
+  ([agent presence § Waiting on background work](explanation-agent-presence.md#waiting-on-background-work-the-),
+  [§ How long the ◆ lasts](explanation-agent-presence.md#how-long-the--lasts)),
 - the **session-name sync**, which types `/rename` into Claude's pane after reading its
   screen ([explanation-session-name-sync](explanation-session-name-sync.md)). Its tests replay recorded Claude screens in
   `test/fixtures/session_name`; the versions those came from, and the last live check,
@@ -324,6 +326,16 @@ Re-verifying one doesn't advance the others.
   anything that touches what `lib/` uses (hooks, format variables, pane options, key
   tables, `send-keys`, `capture-pane`); search `lib/` for a command when in doubt. When
   the installed tmux moves, run `bin/test-smoke`, which drives the real thing.
+
+- **macOS Local Network permission**, which the login item's Switchboard.app relies on
+  ([agent presence § After a reboot](explanation-agent-presence.md#after-a-reboot-starting-at-login)):
+  `sw_vers -productVersion`, and Apple's beta and release notes for "Local Network",
+  "TCC" or "privacy" changes. On each new macOS major release's **beta**, not just the final
+  release, re-run the experiment in CLAUDE.md's list: the permission credited to an app
+  launchd starts directly, keyed by its bytes, accepted ad-hoc signed, kept by a daemonized
+  tmux, and answered prompts reaching running servers. `switchboard doctor --lan` is the
+  quick detector on the maintainer's Mac. If a release starts keying the permission on a
+  signing identity, the pre-decided fix is Developer ID signing; open an issue.
 
 A drift finding proposes the follow-up: "re-verify X live, then update the 'last
 verified' line in CLAUDE.md", or "open an issue".

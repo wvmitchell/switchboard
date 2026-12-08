@@ -204,14 +204,15 @@ module Switchboard
     # whole fleet reloads at once; past PAYLOAD_MAX the baseline is dropped, keeping the cursor,
     # and so is announce: an empty notify cursor on an announcing first scan would re-ring
     # every alert.
-    def encode(cursor: nil, offset: 0, hook_states: {}, notify: {}, announce: false)
+    def encode(cursor: nil, offset: 0, hook_states: {}, notify: {}, announce: false, answered: {})
       data = { "v" => VERSION, "cursor" => cursor&.transform_values { |v| v && utf8(v) }, "offset" => offset,
                "hook_states" => hook_states.to_h { |k, v| [utf8(k), v.to_s] },
-               "notify" => notify.to_h { |k, t| [utf8(k), [t.to_i, t.nsec]] }, "announce" => announce }
+               "notify" => notify.to_h { |k, t| [utf8(k), [t.to_i, t.nsec]] }, "announce" => announce,
+               "answered" => answered.to_h { |k, (ino, t)| [utf8(k), [ino, [t.to_i, t.nsec]]] } }
       raw = JSON.generate(data)
       return raw if raw.bytesize <= PAYLOAD_MAX
 
-      JSON.generate(data.merge("hook_states" => {}, "notify" => {}, "announce" => false))
+      JSON.generate(data.merge("hook_states" => {}, "notify" => {}, "answered" => {}, "announce" => false))
     end
 
     def utf8(value)
@@ -219,7 +220,7 @@ module Switchboard
     end
 
     # A payload that was handed over but couldn't be read is still a reload, not a launch.
-    BLANK = { cursor: nil, offset: 0, hook_states: {}, notify: {}, announce: false }.freeze
+    BLANK = { cursor: nil, offset: 0, hook_states: {}, notify: {}, announce: false, answered: {} }.freeze
 
     # The payload as a symbol-keyed hash, or nil for anything not worth trusting (absent,
     # oversized, unparseable, an unknown version). Fields are filtered one by one, so a
@@ -236,7 +237,9 @@ module Switchboard
           .select { |k, v| k.is_a?(String) && STATES.include?(v) }.transform_values(&:to_sym),
         notify: (data["notify"].is_a?(Hash) ? data["notify"] : {})
           .filter_map { |k, v| [k, mtime_from(v)] if k.is_a?(String) && mtime_from(v) }.to_h,
-        announce: data["announce"] == true }
+        announce: data["announce"] == true,
+        answered: (data["answered"].is_a?(Hash) ? data["answered"] : {})
+          .filter_map { |k, v| [k, report_from(v)] if k.is_a?(String) && report_from(v) }.to_h }
     rescue JSON::ParserError, EncodingError
       nil
     end
@@ -255,6 +258,14 @@ module Switchboard
 
       cursor = value.slice(*CURSOR_FIELDS)
       cursor.values.all? { |v| v.nil? || v.is_a?(String) } && cursor["kind"].is_a?(String) ? cursor : nil
+    end
+
+    # An answered hook report, [inode, [seconds, nanoseconds]] (AgentState#last_hook_reports).
+    def report_from(value)
+      ino, time = value
+      return nil unless value.is_a?(Array) && value.size == 2 && ino.is_a?(Integer)
+
+      (mtime = mtime_from(time)) && [ino, mtime]
     end
 
     # A notify cursor is a marker mtime, carried as exact [seconds, nanoseconds]: a float

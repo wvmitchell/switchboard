@@ -10,6 +10,74 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.96.1] — a Claude ◆ clears when you answer it (2026-12-07)
+
+### Fixed
+- When you answer a Claude permission prompt or question, its `◆` turns to the spinner
+  within a scan, instead of staying up until the approved command finishes. This works
+  even when you answer between two of the sidebar's scans, and the finish still rings
+  once, never twice.
+- Rejecting a prompt with Esc still rests the `◆` as `●` silently, now also after
+  Claude's six-second reminder rewrote the prompt's report.
+- A prompt left open more than 15 minutes clears on its answer too.
+- A hot reload of the sidebar keeps an answered prompt answered, so it doesn't ring
+  again.
+
+## [0.96.0] — Sessions started at login can reach your local network (2026-12-07)
+
+### Added
+- Start at login now runs through Switchboard.app, a small launcher that ships with the
+  Homebrew formula. macOS gives Local Network access to the app that starts a process, and a
+  login item had none to give, so sessions it started couldn't reach devices on your network
+  (`No route to host`). The first login after upgrading asks once to allow Switchboard to find
+  devices on your local network; after that, every session at login has it. The launcher is a
+  frozen, auditable C program of about 80 lines, committed prebuilt with its source, and CI
+  rebuilds it to check the bytes match.
+- At login, switchboard checks Local Network access before starting tmux and waits up to 15
+  seconds for you to answer the prompt. The result is in `switchboard login-item status` and
+  `doctor`, with a reason and a fix when access was refused.
+- `switchboard doctor --lan` tests whether the running tmux server can reach your local
+  network, and says what to change when it can't.
+- `switchboard login-item on --no-launcher` keeps the old shape (no app, no prompt), and
+  `--launcher` puts the app back. `install --at-login --no-launcher` does the same at install.
+- `login-item on` waits until the boot it started is running, and says how it went.
+
+### Changed
+- `switchboard upgrade` moves an existing login item onto the launcher and reloads it, and
+  `doctor` and `login-item status` say when launchd is still running an older copy of the item
+  than the file on disk.
+- Folder prompts for projects in Documents, Desktop, Downloads or on an external volume now
+  name Switchboard. The reload that `upgrade` or `login-item on` does lists those projects once,
+  so their prompts appear while you're there to answer them; a listing still waiting on a
+  prompt is stopped after ten seconds.
+
+## [0.95.3] — The home tank's creatures are bigger, animated and have depth (2026-12-07)
+
+### Changed
+- The home tank's fish and crab are redrawn at about twice the size, with more detail and a
+  second color on their fins, eyes, stripes or spines. Each creature's body keeps its own color,
+  which still shows its workspace's state. It's dimmed with no agent and bold until you look.
+- Tails and claws move through three poses, and how fast they go follows the state. A thinking
+  agent's fish swishes fast, a resting one lazily, and a blank one slowest of all. Every
+  creature keeps its own pace and resting fish sometimes coast, so the tank never beats in
+  unison. Calm creatures slow down further at night.
+- The tank has depth. Creatures drift nearer and farther as they swim, passing in front of and
+  behind the ship, the rock, the sign, the weed and each other. Bodies, the rock and the ship's
+  hull are solid, so nothing shows through them. A creature waiting on you still comes to the
+  glass, in front of everything, and the one under the sidebar cursor swims forward while it wiggles.
+- A crowded or small tank draws today's small, one-color creatures instead, switching back once
+  there's room. `SWITCHBOARD_TANK_SCALE=big` or `small` forces a size, but a pane too small
+  for big creatures still gets small ones.
+- After ten quiet minutes the tank slows its frame rate unless something is thinking or waiting
+  on you; an unread finished turn no longer keeps it at full speed.
+
+### Fixed
+- A crab waiting at the glass no longer drops back to the sand between taps, and two creatures
+  waiting on the same side of the tank take separate rows, so both `·tap·` marks stay readable.
+- A newly hatched fish no longer grows past the edge of the tank while it wiggles.
+- If drawing the tank ever fails, its paused screen now says in plain text to run
+  `switchboard doctor`, `switchboard reload-sidebars`, or press Enter for a shell.
+
 ## [0.95.1] — doctor stops warning about a /resume, and about folder projects' PR badges (2026-12-06)
 
 ### Fixed
