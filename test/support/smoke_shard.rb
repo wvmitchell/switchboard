@@ -13,6 +13,7 @@ module Switchboard
 
     # Seconds per file from a serial run on a Mac: relative weights, not CI timings.
     WEIGHTS = {
+      "answered_dialog_smoke_test.rb" => 12,
       "boot_smoke_test.rb" => 4,
       "codex_hook_smoke_test.rb" => 1,
       "delete_smoke_test.rb" => 19,
