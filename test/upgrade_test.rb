@@ -458,7 +458,7 @@ module Switchboard
     end
 
     def test_codex_is_left_alone_when_the_user_never_opted_in
-      stub_method(CodexHook, :install_global, -> { flunk "must not write codex config" }) do
+      stub_method(CodexHook, :install_global, ->(**) { flunk "must not write codex config" }) do
         assert Upgrade.refresh_codex
       end
     end
@@ -467,7 +467,8 @@ module Switchboard
     # as its own; fails_when=the installed-binary gate on the reporter is dropped;
     # why_new=D1 item 4; seam=installed_bin? (PATH lookup)
     def test_leftovers_include_a_stale_reporter_script_only_for_the_installed_binary
-      File.write(HookFile.ensure_script, "#!/bin/sh\n# old\n")
+      HookFile.ensure_script
+      File.write(HookFile.script_path, "#!/bin/sh\n# old\n")
       stub_method(Installer, :wired_fragment, ->(*) { nil }) do
         stub_method(Installer, :installed_bin?, -> { true }) { assert Upgrade.leftovers? }
         stub_method(Installer, :installed_bin?, -> { false }) { refute Upgrade.leftovers? }
@@ -801,7 +802,7 @@ module Switchboard
     def test_another_binary_never_rewrites_a_current_codex_block
       CodexHook.install_global
       stub_method(Installer, :installed_bin?, -> { false }) do
-        stub_method(CodexHook, :install_global, -> { flunk "must not write codex config" }) { assert Upgrade.refresh_codex }
+        stub_method(CodexHook, :install_global, ->(**) { flunk "must not write codex config" }) { assert Upgrade.refresh_codex }
       end
     end
 
@@ -891,7 +892,7 @@ module Switchboard
       ENV["SWITCHBOARD_BIN"] = "/new/bin/switchboard" # stale block: a success would ask for trust
       [:unsafe, :conflict, nil].each do |refusal|
         ok, out = stub_method(Installer, :installed_bin?, -> { true }) do
-          stub_method(CodexHook, :install_global, -> { refusal }) { quietly { Upgrade.refresh_codex } }
+          stub_method(CodexHook, :install_global, ->(**) { refusal }) { quietly { Upgrade.refresh_codex } }
         end
         refute ok, refusal.inspect
         refute_includes out, "/hooks` in codex once", refusal.inspect

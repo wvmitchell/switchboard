@@ -938,36 +938,69 @@ module Switchboard
     # Wire agent-state hooks into a single worktree's local agent settings
     # (scoped, never global). Defaults to the worktree you're standing in.
     # The CLI reads the config anyway, so a folder project that lost every marker still
-    # resolves to it, never to a repo around it.
+    # resolves to it, never to a repo around it. Shared wiring (the reporter every hooked
+    # worktree runs, the global codex block) is only replaced by the installed binary; a
+    # checkout wires its worktree and says what it left alone. False (exit 1) only when the
+    # worktree wasn't wired, or the installed binary's own codex repair was refused.
     def enable_hooks(path = nil)
-      worktree = Model.hook_root(path || ".", config: config) or return warn("not inside a git worktree or a folder session (pass a path)")
+      target = path || "."
+      worktree = Model.hook_root(target, config: config)
+      unless worktree
+        warn "not inside a git worktree or a folder session: #{File.expand_path(target)} (pass a path)"
+        return false
+      end
 
-      AgentHooks.enable(worktree) # claude, per-worktree
+      own = Installer.installed_bin?
+      reporter = HookFile.script_path
+      had, ran = File.file?(reporter), File.executable?(reporter)
+      AgentHooks.enable(worktree, shared: own)
       # current?, not enabled?: an older release's hooks would still read as enabled after a
       # rewrite that failed (an unparseable or unwritable file).
       unless ClaudeHook.current?(worktree)
         Installer.bad "claude hooks not enabled in #{worktree} — fix #{ClaudeHook.settings_path(worktree)}, then re-run"
         return false
       end
-      unless HookFile.script_current? # ensure_script swallows a failed write
+      unless own ? HookFile.script_current? : (File.file?(reporter) && File.executable?(reporter))
         Installer.bad Installer.reporter_unwritable
         return false
       end
       puts "enabled agent-state hooks in #{worktree}"
-      puts "  reporter: #{HookFile.script_path}"
+      puts "  reporter: #{reporter}#{reporter_note(had, ran)}"
       puts "  claude: #{ClaudeHook.settings_path(worktree)} — a running claude picks it up on its own"
-      # Codex is GLOBAL (one ~/.codex/config.toml block — codex can't see project hooks in
-      # linked worktrees). Re-ensure it if already opted in (self-heal); else point at install.
-      if CodexHook.installed?
-        result = CodexHook.install_global
-        if result == CodexHook.config_path
-          puts "  codex:  #{CodexHook.config_path} (global) — run `/hooks` in codex to approve"
+      enable_codex_hooks(own)
+    end
+
+    def reporter_note(had, ran)
+      return " — created from #{ENV['SWITCHBOARD_BIN'] || 'switchboard'}" unless had
+      return " — kept (another release's, expected from a checkout; the installed switchboard refreshes it)" unless HookFile.script_current?
+
+      ran ? "" : " — permissions repaired"
+    end
+
+    # Codex is GLOBAL (one ~/.codex/config.toml block — codex can't see project hooks in
+    # linked worktrees). The installed binary re-ensures it if already opted in (self-heal);
+    # any other binary leaves it alone, and never fails the worktree it just wired over it.
+    def enable_codex_hooks(own)
+      path = CodexHook.config_path
+      return puts("  codex:  couldn't read #{path} — check its permissions") if File.exist?(path) && !File.readable?(path)
+      return puts("  codex:  not enabled — `switchboard install --codex-hooks` adds the global block") unless CodexHook.installed?
+      return puts("  codex:  #{path} (global) — not touched inside the sandbox") if ENV["SWITCHBOARD_SANDBOX"]
+
+      unless own
+        state = CodexHook.block_state # structural problems only: every block reads stale from here
+        if %i[unsafe collision].include?(state)
+          Installer.report_codex_install(state, reensure: true, command: Installer.installed_command("install"))
         else
-          Installer.report_codex_install(result, reensure: true, verb: "enable-hooks") # a refusal must not read as success
-          return false # …nor exit 0 (claude's hooks above are still wired)
+          puts "  codex:  #{path} (global) — left alone: #{Installer.binaries} (its doctor checks it)"
         end
+        return nil
+      end
+      result = CodexHook.install_global(mode: :refresh, replace_reporter: true)
+      if result == path
+        puts "  codex:  #{path} (global) — run `/hooks` in codex to approve"
       else
-        puts "  codex:  not enabled — `switchboard install --codex-hooks` adds the global block"
+        Installer.report_codex_install(result, reensure: true, verb: "enable-hooks") # a refusal must not read as success
+        false # …nor exit 0 (claude's hooks above are still wired)
       end
     end
 

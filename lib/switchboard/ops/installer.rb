@@ -121,11 +121,12 @@ module Switchboard
 
     def install(no_tmux: false, print_tmux: false, conf: nil, codex_hooks: nil)
       puts "switchboard install"
+      owner = ownership # before step_symlink, which can put this binary on PATH itself
       step_symlink
       wire_tmux(no_tmux: no_tmux, print_tmux: print_tmux, conf: conf)
       step_init
-      codex_ok = step_codex_hooks(codex_hooks) != false # a declined prompt or no codex is fine
-      hooks_ok = refresh_wiring
+      codex_ok = step_codex_hooks(codex_hooks, owner) != false # a declined prompt or no codex is fine
+      hooks_ok = refresh_wiring(replace: owner == :self)
       warn_path
       warn_tmux_version
       broken = Config.new.load_error
@@ -146,17 +147,15 @@ module Switchboard
     # set — they're only written at worktree creation / enable-hooks, so they'd otherwise
     # stay on whatever release created them. False when a worktree couldn't be updated, the
     # reporter couldn't be written while something runs it, or the config didn't parse.
-    def refresh_wiring
+    def refresh_wiring(replace: installed_bin?)
       reporter_ok = true
-      if installed_bin? # every hooked worktree runs this one shared script
-        HookFile.ensure_script
-        unless HookFile.script_current?
-          msg = reporter_unwritable
-          # Only something that runs it makes that a failure; with nothing hooked it's a warning.
-          (reporter_ok = !reporter_needed?) ? note("#{msg} (nothing is hooked yet)") : bad(msg)
-        end
+      outcome = HookFile.ensure_script(replace_reporter: replace) # every hooked worktree runs this one shared script
+      unless replace ? HookFile.script_current? : outcome != :failed
+        msg = reporter_unwritable
+        # Only something that runs it makes that a failure; with nothing hooked it's a warning.
+        (reporter_ok = !reporter_needed?) ? note("#{msg} (nothing is hooked yet)") : bad(msg)
       end
-      config_readable? && step_rewire_hooks && reporter_ok
+      config_readable? && step_rewire_hooks(replace) && reporter_ok
     end
 
     # An unparseable config reads as no projects, so the hook refresh would skip every
@@ -176,11 +175,11 @@ module Switchboard
     # Hooks call back into the binary that wrote them, so only the installed `switchboard`
     # may rewrite them: run from a dogfood checkout, this would point every worktree at a
     # path that disappears with it.
-    def step_rewire_hooks
+    def step_rewire_hooks(allowed = installed_bin?)
       hooked = hooked_worktrees
       return true if hooked.empty?
-      unless installed_bin?
-        note "worktree hooks: not refreshed — #{Switchboard.env('SWITCHBOARD_BIN')} isn't the `switchboard` on your PATH"
+      unless allowed
+        note "worktree hooks: not refreshed — #{Switchboard.env('SWITCHBOARD_BIN')} wasn't the `switchboard` on your PATH when this started"
         return true
       end
 
@@ -230,9 +229,33 @@ module Switchboard
     end
 
     # Is the running binary the `switchboard` a shell would run?
-    def installed_bin?
+    def installed_bin? = ownership == :self
+
+    # Who owns the `switchboard` command, seen from this process: :self (a shell runs this
+    # binary), :none (nothing on PATH, e.g. a fresh clone install) or :other. Only :self may
+    # replace shared wiring (the global codex block, the reporter); the others may only add.
+    def ownership
+      found = path_switchboard or return :none
+      bin = ENV["SWITCHBOARD_BIN"].to_s
+      !bin.empty? && File.identical?(found, bin) ? :self : :other
+    end
+
+    def path_switchboard
       found = `command -v #{COMMAND_NAME} 2>/dev/null`.strip
-      !found.empty? && ENV["SWITCHBOARD_BIN"].to_s != "" && File.identical?(found, ENV["SWITCHBOARD_BIN"])
+      found.empty? ? nil : found
+    end
+
+    # For a line about shared wiring left alone: which binary ran, which one is installed.
+    def binaries
+      running = ENV["SWITCHBOARD_BIN"].to_s.empty? ? "a switchboard with SWITCHBOARD_BIN unset" : ENV["SWITCHBOARD_BIN"]
+      "this is #{running}; the installed switchboard is #{path_switchboard || 'none on PATH'}"
+    end
+
+    # The command to run from the installed binary, by absolute path (a bare `switchboard`
+    # from a checkout's shell can be the checkout).
+    def installed_command(args)
+      found = path_switchboard or return "switchboard #{args} (install switchboard first)"
+      "#{Shellwords.escape(found)} #{args}"
     end
 
     # Re-run the switchboard tmux fragment in the running server, from any shell — the
@@ -260,32 +283,64 @@ module Switchboard
     # Codex can't discover project-local hooks in linked worktrees, so its agent-state
     # hooks ship as ONE block in the user's global `~/.codex/config.toml`. Writing the
     # user's global config is opt-in: ask (default no on a non-tty / `--no-codex-hooks`).
-    # `consent`: nil ⇒ prompt, true ⇒ yes (`--codex-hooks`), false ⇒ skip.
-    def step_codex_hooks(consent)
+    # `consent`: nil ⇒ prompt, true ⇒ yes (`--codex-hooks`), false ⇒ skip. `owner` is
+    # `ownership` from before install touched PATH: only :self rewrites an existing block or
+    # the reporter, and :other doesn't add a first block that would call this binary.
+    def step_codex_hooks(consent, owner = ownership)
       return unless codex_present?
       return if consent == false # --no-codex-hooks: hands off, even a block that's already there
+      return note("codex hooks: not touched inside the sandbox") if ENV["SWITCHBOARD_SANDBOX"]
 
+      if File.exist?(CodexHook.config_path) && !File.readable?(CodexHook.config_path)
+        bad "codex hooks: couldn't read #{CodexHook.config_path} — check its permissions"
+        return false
+      end
       # Already opted in → re-ensure the block (idempotent + byte-stable, so codex's
       # hash-keyed `/hooks` trust survives) so `install` doubles as a repair path: it
       # refreshes a block left stale by an upgrade or a moved reporter script. No re-prompt
       # — consent was given when it was first added.
-      return report_codex_install(CodexHook.install_global, reensure: true) if CodexHook.installed?
+      # Read once: a block appearing between two reads would hand a non-owner the re-ensure.
+      return owner == :self ? reensure_codex : leave_codex_alone if CodexHook.installed?
 
+      if owner == :other
+        bad "codex hooks: not added from here — #{binaries}; run `#{installed_command('install --codex-hooks')}`"
+        return false
+      end
       ok_to_write = consent || prompt_yes?("Install codex hooks globally for agent status monitoring? Writes a managed block to #{CodexHook.config_path}.")
       unless ok_to_write
         note "codex hooks skipped — re-run `install --codex-hooks` to opt in later"
         return
       end
 
-      report_codex_install(CodexHook.install_global, reensure: false)
+      report_codex_install(CodexHook.install_global(mode: :create, replace_reporter: owner == :self), reensure: false)
     end
 
-    def report_codex_install(result, reensure:, verb: "install")
+    # The installed binary's re-ensure (install, upgrade). Changed command bytes need codex's
+    # trust again, so say so.
+    def reensure_codex(verb: "install")
+      stale = CodexHook.block_state == :stale
+      ok = report_codex_install(CodexHook.install_global(mode: :refresh, replace_reporter: true), reensure: true, verb: verb)
+      note "codex's hook commands changed — run `/hooks` in codex once to trust them again" if ok && stale
+      ok
+    end
+
+    # Another binary leaves an existing block alone. It doesn't judge staleness (every block
+    # reads stale from a binary it doesn't name), only a block install itself would refuse.
+    def leave_codex_alone
+      state = CodexHook.block_state
+      return report_codex_install(state, reensure: true, command: installed_command("install")) if %i[unsafe collision].include?(state)
+
+      note "codex hooks: #{CodexHook.config_path} left alone — #{binaries} (its doctor checks it)"
+      nil
+    end
+
+    def report_codex_install(result, reensure:, verb: "install", command: "switchboard #{verb}")
       case result
       when :collision then bad "codex hooks: #{CodexHook.config_path} already has its own [hooks] — left untouched"
       when :unsafe    then bad "codex hooks: left #{CodexHook.config_path} untouched, can't be rewritten safely — " \
-                               "#{CodexHook::UNSAFE_ADVICE} `switchboard #{verb}`"
-      when :conflict  then bad "codex hooks: #{CodexHook.config_path} changed while switchboard was writing it (codex wrote to it) — re-run `switchboard #{verb}`"
+                               "#{CodexHook::UNSAFE_ADVICE} `#{command}`"
+      when :conflict  then bad "codex hooks: #{CodexHook.config_path} changed while switchboard was writing it — re-run `#{command}`"
+      when :reporter_failed then bad "codex hooks: not written — the agent-state reporter #{HookFile.script_path} isn't a usable file (check it and its directory's permissions)"
       when nil        then bad "codex hooks: couldn't write #{CodexHook.config_path}"
       else
         ok(reensure ? "codex hooks re-ensured (global): #{CodexHook.config_path}" : "codex hooks installed: #{CodexHook.config_path}")

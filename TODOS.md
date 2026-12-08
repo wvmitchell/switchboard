@@ -27,10 +27,17 @@ safe today; each is narrow).
   *Why:* `-C` doesn't override them, so upgrade run with them exported (inside a git hook)
   acts on another repo. *Start in:* `Upgrade.clone_pull`/`clone_behind?`/`stamp`/`git_out`.
   **Priority:** P2.
-- **Other binaries still rewrite the shared reporter.** *Why:* `HookFile.enable` (enable-hooks,
-  `Creator.work`) and `CodexHook.install_global` call `ensure_script` from any binary, so a
-  dogfood checkout flips the reporter and the installed `upgrade` re-finishes. *Start in:*
-  gate on `Installer.installed_bin?` unless the script is missing. **Priority:** P2.
+- **A checkout `install` can take over tmux and PATH from the Homebrew install.** *Why:*
+  `bin/switchboard install` from a dogfood checkout rewrites the tmux marker (keys and
+  server hooks bound to the checkout) and may create `~/.local/bin/switchboard` ahead of
+  Homebrew, before any codex gate runs; deleting the worktree then breaks the sidebar
+  key. A Homebrew recovery command printed after such a takeover can then refuse itself
+  (PATH now resolves to the checkout). *Start in:* `Installer.install`, decide takeover
+  once before the first shared write. **Priority:** P2.
+- **`switchboard sandbox` doesn't redirect `CODEX_HOME`.** *Why:* a first
+  `install --codex-hooks` inside the sandbox writes the sandbox reporter's path into the
+  real `~/.codex/config.toml`, and detach deletes that reporter. Redirecting costs codex
+  its login inside the sandbox. *Start in:* `Sandbox` env (`sandbox.rb:77`). **Priority:** P2.
 - **Confirm a running Claude picks up hooks after an atomic rename.** *Why:* `write_json`
   now replaces settings.local.json by rename and the output says "a running Claude picks the
   change up on its own"; unverified live. *Start in:* rewrite mid-session, check a new hook

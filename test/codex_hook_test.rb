@@ -193,6 +193,7 @@ module Switchboard
     # temp+rename can't tear, so a mismatch means someone else wrote; seam=none
     def test_install_never_restores_over_a_write_that_lands_after_ours
       File.write(config, %(model = "gpt-5.5"\n))
+      HookFile.ensure_script # the reporter is written first; this pins the config write
       codex_wins = ->(p, c) { File.write(MarkerBlock.real_target(p), "#{c}[desktop]\nx = 1\n") }
       stub_method(MarkerBlock, :atomic_write, codex_wins) do
         assert_equal :conflict, CodexHook.install_global
@@ -363,7 +364,8 @@ module Switchboard
       File.write(config, %(model = "x"\n))
       block_with(trust)
       before = body
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       inner = "#{CodexHook::NOTE_MARK}\n[hooks]\n#{CodexHook.toml_hooks(script, ENV['SWITCHBOARD_BIN'] || 'switchboard')}\n\n#{trust.strip}"
       CodexHook.install_global
       assert_equal MarkerBlock.build(MarkerBlock.strip(before, CodexHook::BEGIN_MARK, CodexHook::END_MARK),
@@ -608,7 +610,8 @@ module Switchboard
     # can't see it disagree with the block; seam=none; no_claim=that real codex numbers
     # groups this way (headless codex can't approve hooks — the trust fixture is the evidence)
     def test_expected_trust_keys_match_the_emitted_groups
-      emitted = CodexHook.toml_hooks(HookFile.ensure_script, "switchboard").lines.flat_map do |line|
+      HookFile.ensure_script
+      emitted = CodexHook.toml_hooks(HookFile.script_path, "switchboard").lines.flat_map do |line|
         event, groups = line.split(" = ", 2)
         snake = { "UserPromptSubmit" => "user_prompt_submit", "PreToolUse" => "pre_tool_use",
                   "PostToolUse" => "post_tool_use", "PermissionRequest" => "permission_request",
@@ -705,6 +708,7 @@ module Switchboard
 
     def test_install_returns_nil_and_leaves_the_file_when_the_write_raises
       File.write(config, %(model = "x"\n))
+      HookFile.ensure_script # the reporter is written first; this pins the config write
       stub_method(MarkerBlock, :atomic_write, ->(*) { raise IOError, "disk full" }) do
         assert_nil CodexHook.install_global
       end
@@ -1024,7 +1028,8 @@ module Switchboard
     end
 
     def test_guard_suppresses_the_reporter_under_a_claude_parent
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       cmd = HookFile.command_entries(CodexHook::EVENTS, script, "switchboard", guard: CodexHook::GUARD)
                     .find { |e| e[:event] == "PreToolUse" }[:command]
       dir = path("wt")

@@ -41,11 +41,16 @@ changes. Five steps:
    hooks in linked worktrees, so its hooks are global, not per-worktree). Prompts
    for consent; default no on a non-tty. After installing, run `/hooks` in codex
    once to trust them (or start codex with `--dangerously-bypass-hook-trust`).
-   If the block is already there, it's re-ensured without a prompt. Tables codex
+   If the block is already there, it's re-ensured without a prompt, and only when
+   install runs as the `switchboard` on your PATH (judged before install links
+   itself there); any other binary leaves it alone and says which binary is
+   installed. A checkout doesn't add a first block while another install owns the
+   command: it prints that install's command instead. Tables codex
    itself wrote inside the block (`[desktop]`, `[plugins."…"]`, …) are moved,
    unchanged and in order, to just above it, and your `/hooks` approvals are kept.
 5. Update the Claude hooks in existing worktrees that already have them, as
-   `switchboard upgrade` does (only when run as the `switchboard` on your PATH).
+   `switchboard upgrade` does (only when run as the `switchboard` on your PATH,
+   judged before install links itself there).
 
 | Flag | Effect |
 |------|--------|
@@ -57,7 +62,8 @@ changes. Five steps:
 
 If a codex write is attempted and refused or fails (your own `[hooks]` outside the
 block, a block switchboard can't rewrite safely, codex writing the file mid-install,
-or a file it can't write),
+a file it can't read or write, a reporter script it can't write, or a first block
+asked of a checkout while another install owns the command),
 the other steps still run, the closing line reads `Done, except the codex hooks
 (✗ above)`, and `install` exits 1. The ✗ line says what to fix.
 
@@ -117,7 +123,8 @@ branch with no upstream):
    The first three run only when the running binary is the `switchboard` on your PATH,
    because the hooks and the reporter call back into whichever binary wrote them; from
    any other copy (a clone's `bin/switchboard`, say) the worktree hooks are skipped with
-   a note, and the reporter and codex block are left as they are.
+   a note, a missing reporter is added, and an existing reporter and the codex block are
+   left as they are.
 
 Already current, it prints `switchboard X is up to date` and exits 0, unless the setup
 is stale (old worktree hooks, hook slots or the toggle key not live, a `tmux_keys`
@@ -486,12 +493,25 @@ switchboard creates gets this automatically.
 Codex is **not** wired here: it can't discover project-local hooks in a linked
 worktree, so its hooks ship as one global block in `~/.codex/config.toml`,
 installed once via `switchboard install --codex-hooks` (or the install prompt).
-`enable-hooks` re-ensures that global block if it's already present, and exits 1
-if that codex write is refused (the Claude hooks are still wired). It also exits 1
-when the Claude hooks couldn't be written (a settings file that isn't valid JSON or
-UTF-8, has a malformed hooks section, can't be read, isn't a regular file under 4 MiB,
-or can't be written: fix it, then re-run; `doctor` names the reason) or the reporter
-script couldn't be.
+Run as the `switchboard` on your PATH, `enable-hooks` re-ensures that global
+block if it's already present, and exits 1 if that codex write is refused (the
+Claude hooks are still wired).
+
+The block and the agent-state reporter are shared by every workspace, so only the
+installed binary replaces them. Run from anything else (a dogfood checkout's
+`bin/switchboard`), `enable-hooks` wires the worktree, adds the reporter only if it's
+missing, and leaves the rest alone, naming the binary that ran and the installed one;
+the codex line never changes its exit code. To try reporter changes, run
+`bin/switchboard sandbox` from the checkout root: its reporter lives in throwaway XDG
+data, so the checkout's copy is written there (codex's own config is still the real
+one, and the sandbox never touches it). There's no flag to make a checkout take over
+shared wiring: a clone install on your PATH already counts as installed.
+
+`enable-hooks` exits 1 when the worktree wasn't wired: the path isn't inside a
+git worktree or a folder session, the Claude hooks couldn't be written (a
+settings file that isn't valid JSON or UTF-8, has a malformed hooks section,
+can't be read, isn't a regular file under 4 MiB, or can't be written: fix it,
+then re-run; `doctor` names the reason), or the reporter script couldn't be.
 
 ### `switchboard disable-hooks [path]`
 Remove switchboard's Claude hooks from a worktree, leaving any other settings

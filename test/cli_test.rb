@@ -431,8 +431,13 @@ module Switchboard
     end
 
     # enable-hooks wires claude per-worktree and POINTS AT install for codex when the global
-    # block is absent; once the block exists it self-heals (re-ensures) and says "(global)".
+    # block is absent; once the block exists the installed binary self-heals it (re-ensures)
+    # and says "(global)". A checkout's side: test/shared_wiring_test.rb.
     def test_enable_hooks_reports_codex_global_state
+      stub_method(Installer, :installed_bin?, -> { true }) { enable_hooks_reports_codex_global_state }
+    end
+
+    def enable_hooks_reports_codex_global_state
       ENV["CODEX_HOME"] = path("codexhome")
       FileUtils.mkdir_p(ENV["CODEX_HOME"])
       repo = temp_git_repo
@@ -449,7 +454,7 @@ module Switchboard
       # why_new=only the success path was covered; seam=stub install_global
       { unsafe: "can't be rewritten safely", conflict: "changed while switchboard was writing it",
         collision: "already has its own [hooks]", nil => "couldn't write" }.each do |result, text|
-        out3 = stub_method(CodexHook, :install_global, -> { result }) { Dir.chdir(repo) { capture { CLI.enable_hooks } } }
+        out3 = stub_method(CodexHook, :install_global, ->(**) { result }) { Dir.chdir(repo) { capture { CLI.enable_hooks } } }
         refute_match(/run `\/hooks` in codex to approve/, out3, "#{result.inspect} must not read as success")
         assert_includes out3, text, "#{result.inspect} is reported as a failure"
       end
@@ -457,13 +462,13 @@ module Switchboard
       # Value: protects=a refused codex re-ensure fails the command for scripts too (exit 1) while
       # success exits 0; fails_when=enable_hooks stops returning false on a refusal; why_new=only the
       # printed text was pinned; seam=stub install_global; no_claim=claude's wiring (asserted above)
-      stub_method(CodexHook, :install_global, -> { :unsafe }) do
+      stub_method(CodexHook, :install_global, ->(**) { :unsafe }) do
         e = assert_raises(SystemExit) { Dir.chdir(repo) { capture { CLI.run(["enable-hooks"]) } } }
         assert_equal 1, e.status
       end
       Dir.chdir(repo) { capture { CLI.run(["enable-hooks"]) } } # the real block: no exit
 
-      # A stale block (another checkout's bin) is rewritten and reads as success, not a refusal.
+      # The installed binary rewrites a stale block (another checkout's bin): success, not a refusal.
       ENV["SWITCHBOARD_BIN"], was = "/elsewhere/bin/switchboard", ENV["SWITCHBOARD_BIN"]
       assert_equal :stale, CodexHook.block_state
       out4 = Dir.chdir(repo) { capture { CLI.run(["enable-hooks"]) } }
@@ -471,6 +476,39 @@ module Switchboard
       assert_equal :current, CodexHook.block_state
     ensure
       ENV["SWITCHBOARD_BIN"] = was if defined?(was)
+    end
+
+    # Value: protects=the global codex block keeps calling the installed binary when a dev
+    # checkout runs enable-hooks; fails_when=enable_hooks re-ensures the block from any binary;
+    # why_new=a checkout's enable-hooks repointed the real block at itself; seam=installed_bin? stub
+    def test_enable_hooks_from_a_checkout_leaves_the_global_codex_block_alone
+      ENV["CODEX_HOME"] = path("codexhome")
+      FileUtils.mkdir_p(ENV["CODEX_HOME"])
+      repo = temp_git_repo
+      ENV["SWITCHBOARD_BIN"] = "/opt/homebrew/bin/switchboard"
+      stub_method(Installer, :installed_bin?, -> { true }) { CodexHook.install_global }
+      before = File.read(CodexHook.config_path)
+
+      ENV["SWITCHBOARD_BIN"] = path("checkout", "bin", "switchboard")
+      out = stub_method(Installer, :installed_bin?, -> { false }) { Dir.chdir(repo) { capture { CLI.enable_hooks } } }
+
+      assert_equal before, File.read(CodexHook.config_path), "a checkout must not rewrite the global block"
+      refute_includes File.read(CodexHook.config_path), path("checkout")
+      assert_match(/codex:.*left alone/, out)
+    end
+
+    # Value: protects=the shared reporter every hooked worktree runs is never replaced by a
+    # checkout's copy (refresh_wiring's rule, which enable-hooks bypassed); fails_when=HookFile.enable
+    # writes the script from any binary; why_new=same bug, second shared write; seam=installed_bin? stub
+    def test_enable_hooks_from_a_checkout_leaves_the_shared_reporter_alone
+      HookFile.ensure_script
+      script = HookFile.script_path
+      File.write(script, "#!/bin/sh\n# the installed release's reporter\n")
+      File.chmod(0o755, script)
+      repo = temp_git_repo
+      ENV["SWITCHBOARD_BIN"] = path("checkout", "bin", "switchboard")
+      stub_method(Installer, :installed_bin?, -> { false }) { Dir.chdir(repo) { capture_io { CLI.enable_hooks } } }
+      assert_equal "#!/bin/sh\n# the installed release's reporter\n", File.read(script)
     end
 
     # disable-hooks clears claude per-worktree; the "codex is global — uninstall removes it"

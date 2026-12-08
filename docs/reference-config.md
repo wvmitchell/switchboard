@@ -566,9 +566,10 @@ whatever the config says (the test suites and debugging use it).
 
 The data-dir paths (reporter script, sound WAVs) are deliberately install-independent,
 so they survive a `git pull` upgrade or a `brew upgrade`. Both self-heal, by
-slightly different means: the reporter script is rewritten whenever it's missing or
-its contents have drifted from the embedded version (atomically, so a hook running it
-at that moment isn't broken), while the sound
+slightly different means: the reporter script is written whenever it's missing, and
+the installed `switchboard` replaces it when its contents have drifted from the
+embedded version (atomically, so a hook running it at that moment isn't broken; any
+other copy leaves a drifted one alone), while the sound
 WAVs carry `ASSET_VERSION` in their filename — a version bump writes new files and
 the stale ones are simply never referenced again.
 

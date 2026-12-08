@@ -234,10 +234,7 @@ module Switchboard
     def refresh_codex
       return true unless CodexHook.installed? && Installer.installed_bin?
 
-      stale = CodexHook.block_state == :stale
-      ok = Installer.report_codex_install(CodexHook.install_global, reensure: true, verb: "upgrade")
-      Installer.note "codex's hook commands changed — run `/hooks` in codex once to trust them again" if ok && stale
-      ok
+      Installer.reensure_codex(verb: "upgrade")
     end
 
     def reload_tmux

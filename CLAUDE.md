@@ -89,8 +89,10 @@ The ones that broke something before. Each doc above explains why.
   `SandboxTest`, `IsolatedServer`, the ppid-scoped sidebar reap and `SWITCHBOARD_SANDBOX`.
 - **Only announcing, on-screen scans ring.** Catch-up and off-screen scans re-baseline
   silently, so a completion is heard once. `warm_reload` is not `reload` with flags.
-- **Only the installed binary rewrites shared wiring** (`Installer.installed_bin?`), and
-  `HookFile.refresh` only updates, never adds or clobbers.
+- **Only the installed binary replaces shared wiring** (the codex block, the reporter;
+  `Installer.ownership`, which `install` reads before it touches PATH). Any other binary
+  only adds what's missing (`test/shared_wiring_guard_test.rb`), and `HookFile.refresh`
+  only updates, never adds or clobbers.
 - **The global codex block is consent-only.** Codex writes its trust approvals and its own
   tables inside our markers: carry them, refuse (`:unsafe`) what a line move could change,
   and never advise deleting the block by hand.
@@ -117,7 +119,8 @@ The ones that broke something before. Each doc above explains why.
   (binary or Info.plist) only on purpose, because a changed bundle re-prompts every user,
   and never change its bundle ID (observed on macOS 26.6.2).
 - **Cross-version contracts**: a newer sidebar accepts every older resume payload;
-  `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1` and the
+  `@sb_reload`, `@sb_reload_failed`, `@sb_caps`, `@sb_folders`, `SIGUSR1`, the reporter's
+  `sb-agent-hook <state>` (argv only; any state written verbatim) and the
   `.switchboard-project`/`.switchboard-session` markers (one JSON object each, `v: 1`;
   new keys only) never change meaning; `Creation`
   records stay readable by older launchers. The refusal tokens of `delete`, `add`/`clone`/

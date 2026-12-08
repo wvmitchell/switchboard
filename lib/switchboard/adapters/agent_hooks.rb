@@ -17,8 +17,9 @@ module Switchboard
 
     ADAPTERS = [ClaudeHook].freeze
 
-    def enable(worktree)
-      ADAPTERS.each { |adapter| safely(adapter, :enable, worktree) }
+    # `shared:` lets the enable replace the shared reporter: pass it only from the installed binary.
+    def enable(worktree, shared: false)
+      ADAPTERS.each { |adapter| safely(adapter, :enable, worktree, shared: shared) }
     end
 
     def disable(worktree)
@@ -43,8 +44,8 @@ module Switchboard
     # settings file — HookFile only rescues Corrupt) must not abort the loop nor crash the
     # caller (enable-hooks has no outer rescue). Degrade with a warn. (`enabled?` rescues
     # to false internally.)
-    def safely(adapter, action, worktree)
-      adapter.public_send(action, worktree)
+    def safely(adapter, action, worktree, **kw)
+      adapter.public_send(action, worktree, **kw)
     rescue StandardError => e
       warn "switchboard: #{adapter.label} hook #{action} failed (#{e.message})"
       nil
