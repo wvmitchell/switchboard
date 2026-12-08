@@ -10,6 +10,23 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.97.0] — `bin/test -j` runs the suite about four times faster (2026-12-07)
+
+### Added
+- `bin/test -j 4` runs the offline suite one process per test file, four at a time: about 52 s
+  instead of 3 min 20 s on a laptop, with the same tests and counts. A failing file's output,
+  a rerun command for it, and the five slowest files print at the end. Ctrl-C stops every
+  child, including processes the tests started. `bin/test` alone still runs serially.
+- `SMOKE_SHARD=i/N bin/test-smoke` runs one of N slices of the real-tmux smoke layer. A red
+  slice prints the commands that rerun it and each failing file.
+
+### Changed
+- CI: the Ruby 4.0 job runs `bin/test -j 4`, and the Ruby 3.3 job stays serial so state
+  leaking from one test file into another still shows up. The smoke layer runs as four
+  blocking jobs of about a minute each instead of one of about four. CI runs once per push to
+  a pull request (not twice) and a new push cancels the previous run.
+- `restart_rc_test` drops two real waits: 13.7 s down to 1.7 s.
+||||||| 68a3690
 ## [0.96.1] — a Claude ◆ clears when you answer it (2026-12-07)
 
 ### Fixed

@@ -89,9 +89,9 @@ module Switchboard
       # kill_server pid-kills too (recycle-guarded), so a kill-server that doesn't take
       # can't leave a socketless daemon behind — and it can only reach OUR throwaway
       # server, so the isolated_socket? gate is no longer load-bearing here.
-      shells = pane_pids if @sock_dir
+      procs = pane_processes if @sock_dir
       IsolatedServer.kill_server(@sock_dir) if @sock_dir
-      await_exit(shells)
+      await_exit(procs)
       FileUtils.remove_entry(@sock_dir) if @sock_dir && File.directory?(@sock_dir)
     ensure
       super                                  # SandboxTest: restore ENV + remove the state dir
@@ -297,14 +297,23 @@ module Switchboard
     # The pane shells outlive kill-server by a beat: SIGHUP'd zsh still writes
     # .zsh_history into the sandbox HOME (macOS /etc/zshrc pins HISTFILE there) while
     # SandboxTest#teardown deletes it — ENOENT/ENOTEMPTY mid-walk. So teardown waits
-    # (bounded) for them to exit before anything is removed.
-    def pane_pids
-      tmux("list-panes", "-a", "-F", fmt("pane_pid")).lines.map(&:to_i).select(&:positive?)
+    # (bounded) for them to exit before anything is removed, and for what they started:
+    # the home tank runs as a child of its pane's launcher shell and can still be exiting.
+    def pane_processes
+      panes = tmux("list-panes", "-a", "-F", fmt("pane_pid")).lines.map(&:to_i).select(&:positive?)
+      table = Processes.table || {}
+      tree = panes.dup
+      loop do
+        more = table.select { |pid, row| tree.include?(row[:ppid]) && !tree.include?(pid) }.keys
+        break tree if more.empty?
+
+        tree.concat(more)
+      end
     rescue StandardError
       []
     end
 
-    def await_exit(pids, timeout: 3)
+    def await_exit(pids, timeout: 5)
       deadline = monotonic + timeout
       pids.to_a.each do |pid|
         loop do

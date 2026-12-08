@@ -999,13 +999,18 @@ module Switchboard
           stub_method(Tmux, :session_clients, ->(_id) { [] }) do
             stub_method(Tmux, :kill_session_id, write) do
               stub_method(Agents, :scan_pids, -> { {} }) do
-                _out, err = capture_io { code = CLI.delete(["feat"]) }
+                # No real ps: a machine-wide scan fails closed under churn (`bin/test -j`) and reads as busy.
+                stub_method(Processes, :table, -> { {} }) do
+                  stub_method(Processes, :in_tree, ->(*, **) { [] }) do
+                    _out, err = capture_io { code = CLI.delete(["feat"]) }
+                  end
+                end
               end
             end
           end
         end
       end
-      assert_equal 8, code
+      assert_equal 8, code, err
       assert_match(/\A\[changed-during-delete\]/, err)
       assert File.exist?(@wt)
       assert_empty PendingDelete.pending([@wt])

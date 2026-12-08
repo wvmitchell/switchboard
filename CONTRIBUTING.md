@@ -38,7 +38,8 @@ up an edit without detaching.
 The suite is stdlib Minitest (it ships with Ruby), so there's nothing to install.
 
 ```sh
-bin/test                              # the whole suite
+bin/test -j 4                         # the whole suite, 4 processes, one per file
+bin/test                              # the whole suite, serially in one process
 bin/test test/config_test.rb          # one file (or several)
 bin/test --seed 123 -n /sanitize/     # minitest flags pass straight through
 ```
@@ -46,6 +47,12 @@ bin/test --seed 123 -n /sanitize/     # minitest flags pass straight through
 `bin/test` puts `test/` on the load path and loads the requested files; minitest's
 `autorun` hook runs them and sets the exit status, so CI and `&&` chains see
 failures.
+
+With `-j`, each test file runs in its own process (bare `-j` uses one per core, up
+to 8). A failing file ends with the command that reruns just that file with the
+same seed. Separate processes can't see one file leaving state behind for the
+next, so CI's Ruby 3.3 job runs serially: a failure only that job shows reproduces
+with `bin/test --seed <seed from the log>` (the whole suite, serially), not one file.
 
 ### Tests run fully offline, against a sandbox
 
@@ -98,11 +105,15 @@ timing, attach/detach). Those live in a separate **real-tmux smoke layer** under
 
 ```sh
 bin/test-smoke                 # boots a real tmux server, drives the real binary end-to-end
+SMOKE_SHARD=2/4 bin/test-smoke # one shard of four, as CI runs it
 ```
 
 It's deliberately **out of `bin/test`** (which globs `test/*_test.rb`, non-recursive)
-so the fast offline suite stays the inner loop, and it has its own **blocking** CI
-job. `SmokeCase` (`test/smoke/smoke_helper.rb`) subclasses `SandboxTest` to reuse the
+so the fast offline suite stays the inner loop, and it runs as four **blocking** CI
+jobs, one shard each. A red shard's log ends with the command that reruns it locally
+(`SMOKE_SHARD=i/4 bin/test-smoke --seed S`) and, per failing file,
+`env -u SMOKE_SHARD bin/test-smoke --seed S <file>`, each prefixed with
+`SMOKE_REQUIRE_TMUX=1` so a box without tmux fails instead of skipping. `SmokeCase` (`test/smoke/smoke_helper.rb`) subclasses `SandboxTest` to reuse the
 env wall-off verbatim, then boots an isolated server (a **short** `TMUX_TMPDIR` +
 the default socket — macOS caps unix socket paths, and bare-`tmux` must reach the
 same server inside panes and in subcommands), attaches a real client via the stdlib
@@ -159,7 +170,8 @@ without it and asserts an untrusted block writes no state (the case behind `doct
    that fails before and passes after.
 3. `bin/test` is green locally.
 4. Open a PR against `main`. CI (`.github/workflows/test.yml`) runs the suite on
-   Ruby 3.3 and 4.0.
+   Ruby 3.3 and 4.0. CI starts once the PR is open (a draft is enough; a branch push
+   alone runs nothing), and a new push cancels the PR's previous run.
 
 Keep changes focused. If you spot adjacent tech debt, note it in
 [TODOS.md](TODOS.md) (which records *what*, *why*, and *where to start* for

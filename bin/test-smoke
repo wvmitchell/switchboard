@@ -9,6 +9,7 @@
 #
 #   bin/test-smoke                 # the whole smoke layer
 #   bin/test-smoke -n /close/      # minitest flags pass straight through
+#   SMOKE_SHARD=2/4 bin/test-smoke # shard 2 of 4 (CI splits the layer this way)
 #
 # Needs a real tmux. With no tmux on PATH it SKIPS (exit 0) so a tmux-less dev box isn't a
 # hard failure — UNLESS SMOKE_REQUIRE_TMUX=1 (set by CI), where a missing tmux is a hard
@@ -16,6 +17,26 @@
 test_dir  = File.expand_path("../test", __dir__)
 smoke_dir = File.join(test_dir, "smoke")
 $LOAD_PATH.unshift(test_dir, smoke_dir)
+
+# SMOKE_SHARD=i/N picks one shard's files. Checked first, before the tmux gate and before
+# any test loads, so a bad value fails loudly and an empty shard never runs an empty suite.
+shard = ENV["SMOKE_SHARD"].to_s
+unless shard.empty?
+  require_relative "../test/support/smoke_shard"
+  sharding = Switchboard::SmokeShard
+  begin
+    if ARGV.any? { |a| a.end_with?("_test.rb") }
+      raise sharding::UsageError, "SMOKE_SHARD picks the files itself; drop SMOKE_SHARD or the file arguments"
+    end
+    all_smoke = Dir[File.join(smoke_dir, "*_test.rb")].sort
+    shard_files = sharding.pick(shard, all_smoke)
+  rescue sharding::UsageError, sharding::EmptyShard => e
+    warn "bin/test-smoke: #{e.message}"
+    exit(e.is_a?(sharding::UsageError) ? 2 : 1)
+  end
+  shard_seed = sharding.seed_from(ARGV) ||
+               (sharding.seed_from([], ENV) || rand(1..0xFFFF)).to_s.tap { |s| ARGV.push("--seed", s) }
+end
 
 tmux = system("command -v tmux >/dev/null 2>&1")
 unless tmux
@@ -35,6 +56,7 @@ files = if file_args.empty?
         else
           file_args.map { |f| File.exist?(f) ? f : File.join(smoke_dir, File.basename(f)) }
         end
+files = shard_files if shard_files
 
 # Clean up after any earlier INTERRUPTED run before booting fresh servers: a Ctrl-C /
 # kill mid-run skips per-test teardown and leaves an isolated tmux server (and its
@@ -42,5 +64,9 @@ files = if file_args.empty?
 # Sweeps only dirs whose owning pid is dead, so a concurrent run is never disturbed.
 require "smoke_helper"
 Switchboard::SmokeCase.sweep_stale_servers
+if shard_files
+  puts sharding.start_line(shard, shard_files, all_smoke.size, shard_seed)
+  sharding.install_repro_reporter(shard, shard_seed, sharding.without_seed(ARGV))
+end
 
 files.each { |f| require File.expand_path(f) }

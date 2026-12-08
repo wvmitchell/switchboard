@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# bin/test: run alone (a real machine-wide process scan; it fails closed under heavy churn)
 
 require_relative "test_helper"
 

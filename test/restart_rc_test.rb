@@ -19,7 +19,7 @@ module Switchboard
 
     def setup
       super
-      %w[CONFIRM RC_CONFIRM RC_OFF_CONFIRM].each { |k| ENV["SWITCHBOARD_RESTART_#{k}"] = "0" }
+      %w[CONFIRM RC_CONFIRM RC_OFF_CONFIRM RC_MENU_APPEAR].each { |k| ENV["SWITCHBOARD_RESTART_#{k}"] = "0" }
     end
 
     def teardown
@@ -344,6 +344,9 @@ module Switchboard
     # pane in a tmux mode; why_new=Menu.disconnect failure paths had no test; seam=FakeRCPane;
     # no_claim=Claude's real menu timing
     def test_disconnect_is_never_pressed_off_the_row_or_through_a_blocked_pane
+      # No redraw wait here: this test's cursor never moves. (A setup-wide 0 would break
+      # test_a_menu_that_redraws_late_still_reaches_disconnect, whose fake redraws late.)
+      ENV["SWITCHBOARD_RESTART_RC_MENU_REDRAW"] = "0"
       stuck = FakeRCPane.new
       stuck.menu = 2
       stuck.status = "waiting"

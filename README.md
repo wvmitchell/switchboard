@@ -123,7 +123,7 @@ The full set lives in [`docs/`](docs/README.md):
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) (and [AGENTS.md](AGENTS.md) for AI coding agents).
-Tests are stdlib Minitest: `bin/test`. `bin/switchboard sandbox` runs your checkout's
+Tests are stdlib Minitest: `bin/test` (`bin/test -j 4` splits them across processes). `bin/switchboard sandbox` runs your checkout's
 sidebar in a throwaway tmux that can't touch your real sessions.
 
 Licensed under [MIT](LICENSE).
