@@ -257,6 +257,74 @@ module Switchboard
       assert_equal "secret", File.read(target)
     end
 
+    # Value: protects=add-only still restores a lost exec bit (else every hook exits 126) and
+    # never rewrites another release's bytes; fails_when=the chmod moves under replace_reporter,
+    # or add-only rewrites a stale file; why_new=only :failed was asserted; seam=none
+    def test_add_only_reporter_outcomes
+      FileUtils.mkdir_p(File.dirname(HookFile.script_path))
+      assert_equal :created, HookFile.ensure_script
+      assert_equal :kept, HookFile.ensure_script
+      File.write(HookFile.script_path, OLD_REPORTER)
+      File.chmod(0o644, HookFile.script_path)
+      assert_equal :repaired, HookFile.ensure_script
+      assert File.executable?(HookFile.script_path)
+      assert_equal OLD_REPORTER, File.read(HookFile.script_path)
+      assert_equal :replaced, HookFile.ensure_script(replace_reporter: true)
+      assert HookFile.script_current?
+    end
+
+    # Value: protects=a fresh clone install (ownership :none) still gets the reporter its
+    # worktrees will run; fails_when=refresh_wiring gates ensure_script on replace again;
+    # why_new=add-only from a non-owner is new; seam=none
+    def test_refresh_wiring_from_a_non_owner_adds_a_missing_reporter
+      ok, = quietly { Installer.refresh_wiring(replace: false) }
+      assert ok
+      assert HookFile.script_current?
+    end
+
+    # Value: protects=a checkout's enable-hooks doesn't report success over a reporter no hook
+    # can run; fails_when=the non-owner branch skips the usable-file check; why_new=only the
+    # owner's script_current? check was exercised; seam=ownership
+    def test_enable_hooks_from_a_checkout_fails_when_the_reporter_is_unusable
+      ENV["SWITCHBOARD_BIN"] = @checkout
+      FileUtils.mkdir_p(HookFile.script_path) # a directory where the script goes
+      repo = temp_git_repo
+      code, out = as(:other) { Dir.chdir(repo) { run_cli("enable-hooks") } }
+      assert_equal 1, code
+      assert_includes out, Installer.reporter_unwritable
+      refute_includes out, "enabled agent-state hooks"
+    end
+
+    # Value: protects=install from a non-owner fails (not a quiet note) on a block install itself
+    # would refuse, and says to install first when nothing is on PATH; fails_when=leave_codex_alone
+    # notes every state, or installed_command loses its fallback; why_new=only the CLI twin was
+    # pinned; seam=path_switchboard stub (the dev machine's PATH has one)
+    def test_install_from_a_non_owner_fails_on_an_unsafe_block
+      installed_wiring!
+      File.write(CodexHook.config_path, File.read(CodexHook.config_path).sub("[hooks]", "[hooks]\nmine = 1"))
+      before = File.read(CodexHook.config_path)
+      ok, out = stub_method(Installer, :path_switchboard, -> {}) do
+        with_codex { quietly { Installer.step_codex_hooks(nil, :none) } }
+      end
+      assert_equal false, ok
+      assert_equal before, File.read(CodexHook.config_path)
+      assert_includes out, "`switchboard install (install switchboard first)`"
+    end
+
+    # Value: protects=an unreadable codex config is named as such by install, not "couldn't
+    # write"; fails_when=step_codex_hooks drops its readable check; why_new=only enable-hooks'
+    # twin was pinned; seam=none
+    def test_install_reports_an_unreadable_codex_config
+      skip "root reads anything" if Process.uid.zero?
+      File.write(CodexHook.config_path, "x = 1\n")
+      File.chmod(0o000, CodexHook.config_path)
+      ok, out = with_codex { quietly { Installer.step_codex_hooks(nil, :self) } }
+      assert_equal false, ok
+      assert_includes out, "couldn't read #{CodexHook.config_path}"
+    ensure
+      File.chmod(0o600, CodexHook.config_path) if File.exist?(CodexHook.config_path)
+    end
+
     # Value: protects=the cross-version reporter contract (argv state, stdin optional);
     # fails_when=the reporter rejects a state it doesn't know or blocks on stdin; why_new=Eng; seam=none
     def test_reporter_writes_an_unknown_state_verbatim
