@@ -610,7 +610,8 @@ module Switchboard
     # can't see it disagree with the block; seam=none; no_claim=that real codex numbers
     # groups this way (headless codex can't approve hooks — the trust fixture is the evidence)
     def test_expected_trust_keys_match_the_emitted_groups
-      emitted = CodexHook.toml_hooks(HookFile.ensure_script, "switchboard").lines.flat_map do |line|
+      HookFile.ensure_script
+      emitted = CodexHook.toml_hooks(HookFile.script_path, "switchboard").lines.flat_map do |line|
         event, groups = line.split(" = ", 2)
         snake = { "UserPromptSubmit" => "user_prompt_submit", "PreToolUse" => "pre_tool_use",
                   "PostToolUse" => "post_tool_use", "PermissionRequest" => "permission_request",

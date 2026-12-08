@@ -175,6 +175,19 @@ module Switchboard
       assert_equal OLD_REPORTER, File.read(HookFile.script_path)
     end
 
+    # Value: protects=a non-owner never reaches the re-ensure when a block appears mid-step;
+    # fails_when=step_codex_hooks reads installed? twice again; why_new=review (Codex); seam=ownership
+    def test_a_block_appearing_mid_step_never_hands_a_non_owner_the_re_ensure
+      reads = [false, true] # absent on the first read, present from then on
+      rewrote = false
+      stub_method(CodexHook, :installed?, -> { reads.size > 1 ? reads.shift : reads.first }) do
+        stub_method(CodexHook, :install_global, ->(**) { rewrote = true }) do
+          with_codex { quietly { Installer.step_codex_hooks(true, :other) } }
+        end
+      end
+      refute rewrote, "a non-owner must not rewrite the block"
+    end
+
     # Value: protects=a checkout can't point a first block at itself while another install
     # owns the command (uc1); fails_when=:other takes the consent path; why_new=uc1; seam=ownership
     def test_first_codex_opt_in_from_a_checkout_refuses_when_another_install_owns_the_command

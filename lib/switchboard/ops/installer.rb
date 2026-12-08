@@ -179,7 +179,7 @@ module Switchboard
       hooked = hooked_worktrees
       return true if hooked.empty?
       unless allowed
-        note "worktree hooks: not refreshed — #{Switchboard.env('SWITCHBOARD_BIN')} isn't the `switchboard` on your PATH"
+        note "worktree hooks: not refreshed — #{Switchboard.env('SWITCHBOARD_BIN')} wasn't the `switchboard` on your PATH when this started"
         return true
       end
 
@@ -299,8 +299,8 @@ module Switchboard
       # hash-keyed `/hooks` trust survives) so `install` doubles as a repair path: it
       # refreshes a block left stale by an upgrade or a moved reporter script. No re-prompt
       # — consent was given when it was first added.
-      return leave_codex_alone if CodexHook.installed? && owner != :self
-      return reensure_codex if CodexHook.installed?
+      # Read once: a block appearing between two reads would hand a non-owner the re-ensure.
+      return owner == :self ? reensure_codex : leave_codex_alone if CodexHook.installed?
 
       if owner == :other
         bad "codex hooks: not added from here — #{binaries}; run `#{installed_command('install --codex-hooks')}`"
