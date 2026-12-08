@@ -100,7 +100,8 @@ module Switchboard
       @links = {}          # worktree path => [RemoteLink::Link] — live /remote-control links (⇅)
       @link_fp_cache = {}  # session file => [[mtime, size, ino], record]: the warm gate's stamp-gated parse
       @session_fp_cache = {} # ...the same for ClaudeSessions.fingerprint (◷)
-      @waiting_confirmed = Set.new # paths whose ◆ a Claude session confirmed (Presence.merge_waiting)
+      @waiting_confirmed = {} # path => hook report whose ◆ a Claude session confirmed (Presence.merge_waiting)
+      @waiting_answered = {}  # path => hook report whose dialog was answered (Presence.merge_waiting)
       @pending_delete = Set.new # worktree paths being deleted right now — hidden from the
                            # tree while a detached daemon runs `git worktree remove` off the
                            # input loop (shared PendingDelete marker, hydrated every rebuild)
@@ -487,9 +488,10 @@ module Switchboard
       finished = false # set on both normal exits; a signal or exit propagating leaves it false
       ws_paths = @nodes.select { |n| n.kind == "ws" }.map(&:path)
       scan = Presence.scan(ws_paths, agent_state: @agent_state, hooks_only: hooks_only, cheap: !@visible,
-                                     confirmed: @waiting_confirmed)
+                                     confirmed: @waiting_confirmed, answered: @waiting_answered)
       @agents = scan.agents
       @waiting_confirmed = scan.confirmed
+      @waiting_answered = scan.answered
       @session_fresh = scan.fresh
       @offstage_raw = scan.handoff
       @offstage = settled_offstage(scan.offstage)      # what ◷ draws: the hook's done has settled
@@ -937,13 +939,15 @@ module Switchboard
     end
 
     # What the new image needs that isn't on disk: where the cursor was, the agent-edge
-    # baseline (D1), and whether its first scan may ring.
+    # baseline (D1), which answered dialogs that baseline already counts as answered, and
+    # whether its first scan may ring.
     # Never raises: a reload that can't build its payload hands over none rather than closing
     # the pane. A cursor still waiting for its row (reloaded again before the first rebuild)
     # travels as it came.
     def resume_payload
       CodeReload.encode(cursor: @resume_cursor || cursor_identity, offset: @offset,
-                        announce: @reloader.announce?(visible: @visible), **@edges.baseline)
+                        announce: @reloader.announce?(visible: @visible), answered: @waiting_answered,
+                        **@edges.baseline)
     rescue StandardError
       CodeReload.encode
     end
@@ -969,6 +973,7 @@ module Switchboard
     # What the payload carries over, applied before the first scan (also `sidebar --check`).
     def apply_resume(payload)
       @edges.restore_baseline(hook_states: payload[:hook_states], notify: payload[:notify], scanned: payload[:announce])
+      @waiting_answered = payload[:answered] || {} # else an answered ◆ could ring again after the reload
       @resume_cursor = payload[:cursor]
       @offset = payload[:offset]
     end

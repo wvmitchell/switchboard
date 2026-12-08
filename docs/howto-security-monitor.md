@@ -189,8 +189,10 @@ baselines track those lines, one per contract. How each works is in the explanat
 - the Claude and Codex **hook contract** ([agent presence § Hook delivery](explanation-agent-presence.md#hook-delivery-splits-by-agent-claude-per-worktree-codex-global)),
 - the sessions-file **⇅ remote link** (`bridgeSessionId`, `procStart`;
   [agent presence § Remote links](explanation-agent-presence.md#remote-links-the-)),
-- the sessions-file **◷ `status`** field
-  ([agent presence § Waiting on background work](explanation-agent-presence.md#waiting-on-background-work-the-)),
+- the sessions-file **◷ `status`** field and its `statusUpdatedAt`, including the
+  `waiting` → `busy` flip when you answer a dialog
+  ([agent presence § Waiting on background work](explanation-agent-presence.md#waiting-on-background-work-the-),
+  [§ How long the ◆ lasts](explanation-agent-presence.md#how-long-the--lasts)),
 - the **session-name sync**, which types `/rename` into Claude's pane after reading its
   screen ([explanation-session-name-sync](explanation-session-name-sync.md)). Its tests replay recorded Claude screens in
   `test/fixtures/session_name`; the versions those came from, and the last live check,

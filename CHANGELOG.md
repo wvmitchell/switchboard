@@ -10,6 +10,19 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.96.1] — a Claude ◆ clears when you answer it (2026-12-07)
+
+### Fixed
+- When you answer a Claude permission prompt or question, its `◆` turns to the spinner
+  within a scan, instead of staying up until the approved command finishes. This works
+  even when you answer between two of the sidebar's scans, and the finish still rings
+  once, never twice.
+- Rejecting a prompt with Esc still rests the `◆` as `●` silently, now also after
+  Claude's six-second reminder rewrote the prompt's report.
+- A prompt left open more than 15 minutes clears on its answer too.
+- A hot reload of the sidebar keeps an answered prompt answered, so it doesn't ring
+  again.
+
 ## [0.96.0] — Sessions started at login can reach your local network (2026-12-07)
 
 ### Added

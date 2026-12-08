@@ -19,17 +19,18 @@ module Switchboard
     # PostToolUseFailure all assert "thinking": PreToolUse fires BEFORE a tool runs
     # — and the permission prompt comes after it, so it can't clear magenta once
     # you answer. PostToolUse (tool succeeded) / PostToolUseFailure (tool errored)
-    # fire AFTER the granted tool FINISHES — the earliest hook past the prompt — so the
-    # dot flips from magenta back to blue only then, whichever way the tool went (no hook
-    # fires at the moment you answer a permission prompt).
+    # fire AFTER the granted tool FINISHES — the earliest hook past the prompt, whichever
+    # way the tool went. No hook fires the moment you answer; for Claude the session file
+    # does (Presence.merge_waiting), so the dot turns blue then.
     # PermissionRequest fires the moment Claude asks, so it turns the dot magenta (and
     # rings `waiting`) without Notification's ~6s permission_prompt delay. The reporter
     # prints nothing, and a hook with no output leaves the decision to the user, so it
-    # observes the prompt without answering it. The accepted cost: after an instant
-    # approval of a long tool (a build), the dot stays magenta until that tool finishes.
+    # observes the prompt without answering it. With no session file to read (Codex, or
+    # Claude without one), the dot stays magenta until an approved tool finishes.
     # Auto mode never fires it for calls it approves itself (verified live, 2.1.303). A prompt
-    # rejected with Esc interrupts the turn (no PostToolUse/Stop), so the dot also stays
-    # magenta until the next prompt or the idle_prompt Notification (→ done). And if the user's
+    # rejected with Esc interrupts the turn (no PostToolUse/Stop), so the hook keeps reading
+    # waiting: Presence rests the dot once a session it saw at the dialog settles idle, else
+    # it stays magenta until the next prompt or the idle_prompt Notification (→ done). And if the user's
     # OWN PermissionRequest hook auto-approves, no dialog shows but the dot still reads waiting
     # (with its chime/bold) until the tool finishes — the hooks run in parallel, so ours can't
     # know the other one answered. The state file is last-writer-wins: a sibling tool call's

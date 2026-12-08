@@ -26,8 +26,8 @@ You get *something* for free and *something better* by opting in:
   never your global `~/.claude`); **Codex** is one global block in
   `~/.codex/config.toml`, because codex can't discover project-local hooks in a
   linked worktree (and switchboard worktrees are all linked). For Claude the dot
-  turns magenta the moment it asks for permission, and stays magenta until the tool
-  you approved finishes. For Codex the magenta
+  turns magenta the moment it asks for permission, and turns back the moment you
+  answer. For Codex the magenta
   "waiting" dot rides its permission gates, so it shows whenever the agent blocks on
   you for approval; a session command that bypasses *all* approvals won't surface it.
 
@@ -186,6 +186,11 @@ one-time global install above. Observation-only agents show a dot but stay silen
   worktree's hooks predate the instant permission-prompt hook. Run `switchboard
   upgrade` (or `switchboard enable-hooks` there); `doctor` flags such a worktree as
   `claude hooks here (<project>/<name>) are out of date`.
+- **The ◆ stays after I approve.** For Claude it should turn to a spinner within one
+  scan (about three seconds). Codex, and a Claude whose session file switchboard can't
+  read, keep the ◆ until the approved tool finishes; that's expected. If a Claude
+  worktree keeps it, run `switchboard doctor` from inside that worktree. A spinner
+  while a question is still open is the other rare case: the pane shows the prompt.
 - **Codex dots don't move.** Check `doctor`. If it says the block is stale, re-run
   `switchboard install` from the install you use first. Then run `/hooks` in codex
   and approve the switchboard hooks. Do that even when `doctor` shows every hook

@@ -536,6 +536,10 @@ deletes* it before anything spawns.
   `PRESENCE_TTL`, and the notify cursor. The notify markers' mtimes are carried exactly as
   `[sec, nsec]`, because `File.mtime` has nanoseconds, and a cursor that comes back a hair
   early re-rings the alert it already rang.
+- **The answered dialogs** (`answered`): each worktree whose `◆` you've answered, with the
+  hook report it belongs to (the file's inode and its mtime as `[sec, nsec]`). Without it,
+  the new image's first scan could draw that `◆` again and ring it
+  ([how long the ◆ lasts](explanation-agent-presence.md#how-long-the--lasts)).
 - **`announce`.** It's true only if the old image was visible and ran an announcing scan
   within `REFRESH` + `ANNOUNCE_GRACE`. Otherwise the first reload is silent, so a switch-in
   reload never replays chimes another pane already rang. A missing field reads as silent.
@@ -549,8 +553,8 @@ refuse:
 
 - **Bad bytes are scrubbed.** Names that aren't valid UTF-8 get scrubbed, because git branch
   names can be any bytes, `JSON.generate` raises on them, and the whole fleet reloads at once.
-- **An oversized payload drops the baseline.** Past `PAYLOAD_MAX`, the baseline is dropped,
-  the cursor is kept, and `announce` goes false. With no notify cursor left, an announcing
+- **An oversized payload drops the baseline.** Past `PAYLOAD_MAX`, the baseline and the
+  answered dialogs are dropped, the cursor is kept, and `announce` goes false. With no notify cursor left, an announcing
   first scan would re-ring every alert, so a chime or alert landing during that reload is
   baselined silently. Dispatch pings are durable, so they still ring on the next scan.
 - **A pending cursor travels as is.** A cursor still waiting for its row is passed on
