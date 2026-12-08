@@ -10,6 +10,24 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.96.2] — A clone's switchboard no longer rewires your installed one (2026-12-08)
+
+### Fixed
+- Running `enable-hooks`, `install` or the sidebar's `n` from a copy of switchboard
+  that isn't the one on your PATH (a clone's `bin/switchboard`, say) no longer
+  repoints your global codex hooks or the shared agent-state reporter at that copy, so
+  deleting the clone can't break every workspace's dots. That copy still adds a
+  reporter that's missing, and says which binary ran and which one is installed when
+  it leaves something alone.
+- A first codex block asked of a clone while another install owns the `switchboard`
+  command is refused, with the installed switchboard's own command to run instead.
+- `enable-hooks` exits 1 when the path isn't inside a git worktree or folder session,
+  and names the path it tried.
+- An unreadable `~/.codex/config.toml` is now reported as unreadable, not as hooks
+  that were never enabled.
+- `install` repairing a codex block whose commands changed now reminds you to run
+  `/hooks` in codex once to trust them again, as `upgrade` already did.
+
 ## [0.96.1] — a Claude ◆ clears when you answer it (2026-12-07)
 
 ### Fixed

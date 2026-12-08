@@ -1,5 +1,5 @@
 # frozen_string_literal: true
 
 module Switchboard
-  VERSION = "0.96.1"
+  VERSION = "0.96.2"
 end
