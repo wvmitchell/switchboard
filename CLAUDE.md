@@ -26,7 +26,8 @@ agents: write them as readable explanation, not this file's compressed style.
 ## Commands
 
 ```sh
-bin/test                   # the offline stdlib-Minitest suite (bin/test <file> for one)
+bin/test -j 4              # the offline stdlib-Minitest suite, one process per file
+bin/test                   # the same suite serially, in one process (bin/test <file> for one)
 bin/test-smoke             # the real-tmux smoke layer (boots its own server; needs tmux)
 bin/switchboard sandbox    # dogfood THIS checkout's sidebar in a throwaway tmux, torn down on detach
 bin/switchboard doctor     # check tmux/git/gh, config, install wiring, hooks, links
@@ -38,7 +39,7 @@ Every command and flag: [docs/reference-cli.md](docs/reference-cli.md).
 **Tests.** Every `bin/test` test runs **offline**: `SandboxTest` (`test/test_helper.rb`)
 walls off config, XDG dirs, git global, `HOME` and `TMUX` into a tmpdir, and
 `temp_git_repo` makes throwaway repos (tmux/gh shell-outs are stubbed). The smoke layer
-(`test/smoke/`, `SmokeCase`, its own blocking CI job) drives the real binary on an
+(`test/smoke/`, `SmokeCase`, four blocking CI jobs, one `SMOKE_SHARD` each) drives the real binary on an
 isolated tmux socket through a PTY client — the bug class the stubs can't reach. It stays
 out of `bin/test` so the offline suite is the inner loop. Env overrides for running
 locally without touching real state:

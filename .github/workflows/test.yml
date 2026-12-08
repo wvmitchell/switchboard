@@ -1,13 +1,22 @@
 name: test
 
 on:
+  # main only: a branch gets its run from its pull request, so a PR commit runs once.
+  # release.yml gates on main's push runs.
   push:
+    branches: [main]
   pull_request:
   # Weekly, with no push needed: catches drift outside the repo (a runner image
   # retired, a new setup-ruby/Ruby build) on a quiet week. Monday 10:17 UTC,
   # just before the morning monitor check reads it.
   schedule:
     - cron: '17 10 * * 1'
+
+# A new push to a PR cancels that PR's older run. Keyed by PR number (fork branches can
+# share a name); main and scheduled runs key by run id, so none is ever cancelled.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -19,31 +28,40 @@ jobs:
         # The stdlib-Minitest suite on the documented floor (3.3, the oldest Ruby
         # still getting security fixes upstream — #35) and the newest release, the
         # one Homebrew's `ruby` hands formula installs. No `bundle install` — the
-        # whole point is zero gem dependencies on a clean runner.
+        # whole point is zero gem dependencies on a clean runner. 4.0 runs one process
+        # per file (`-j 4`, fast); 3.3 stays serial in one process, so CI still catches
+        # one file's state leaking into another, which separate processes can't see.
         include:
-          - { ruby: '3.3', os: ubuntu-latest }
-          - { ruby: '4.0', os: ubuntu-latest }
+          - { ruby: '3.3', os: ubuntu-latest, jobs: '' }
+          - { ruby: '4.0', os: ubuntu-latest, jobs: '-j 4' }
     name: ruby ${{ matrix.ruby }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: ${{ matrix.ruby }}
-      - run: ruby bin/test
+      - run: ruby bin/test ${{ matrix.jobs }}
 
   # The real-tmux smoke layer (issue #104): boots an actual tmux server on an isolated
   # socket and drives the real binary through the create -> switch -> toggle -> new-window
   # -> close-pane -> quit lifecycle — the bug class the stubbed offline suite structurally
-  # can't reach (#64 is the regression guard). A separate, BLOCKING job: real-tmux is too
-  # slow for the inner loop, but a lifecycle regression should still turn the build red.
+  # can't reach (#64 is the regression guard). Four separate, BLOCKING jobs, one shard each
+  # (SMOKE_SHARD, see test/support/smoke_shard.rb): real-tmux is too slow for the inner
+  # loop, but a lifecycle regression should still turn the build red. The N in
+  # SMOKE_SHARD is a literal that test/smoke_shard_test.rb checks against the shard list.
   # SMOKE_REQUIRE_TMUX=1 so a missing tmux fails loudly instead of silently passing.
   smoke:
     runs-on: ubuntu-latest
-    name: smoke (real tmux)
+    name: smoke (real tmux) ${{ matrix.shard }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # A stalled apt mirror once hung this job; fail fast instead of GitHub's 6-hour default.
     timeout-minutes: 15
     env:
       SMOKE_REQUIRE_TMUX: "1"
+      SMOKE_SHARD: ${{ matrix.shard }}/4
       TERM: xterm-256color
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

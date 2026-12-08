@@ -222,6 +222,10 @@ module Switchboard
           Boot.touch_folders(sleeper: ->(_) { raise SignalException, "TERM" }, dirs: [path], bound: 5)
         end
       end
+      # The KILLed `sleep` is an orphaned zombie until init reaps it (slower under load, e.g.
+      # bin/test -j), and a zombie still answers kill(0): poll for the group to go, bounded.
+      deadline = Time.now + 5
+      sleep 0.05 while (Process.kill(0, -pid) rescue false) && Time.now < deadline
       assert_raises(Errno::ESRCH) { Process.kill(0, -pid) }
     end
 

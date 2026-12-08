@@ -26,8 +26,9 @@ no build step.
 
 ## Before you start
 
-- Run the suite: `bin/test` (stdlib Minitest, fully offline). One file:
-  `bin/test test/foo_test.rb`.
+- Run the suite: `bin/test -j 4` (stdlib Minitest, fully offline, one process per
+  file). One file: `bin/test test/foo_test.rb`. A failure prints the command that
+  reruns it.
 - Tests extend `SandboxTest` (`test/test_helper.rb`), which walls all real state
   (config, XDG, git global, `HOME`, tmux) into a tmpdir. New state must route
   through an env-overridable path so the sandbox can redirect it.
