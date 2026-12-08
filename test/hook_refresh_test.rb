@@ -145,23 +145,16 @@ module Switchboard
       assert_equal :current, ClaudeHook.refresh(worktree)
     end
 
-    # Value: protects=a Claude write landing while refresh refreshes the reporter script;
-    # fails_when=the changed-file check runs before ensure_script; why_new=D1 item 3;
-    # seam=none (the concurrent write rides ensure_script itself)
-    def test_a_file_changed_while_the_reporter_is_refreshed_is_merged_not_lost
+    # Value: protects=a worktree refresh never replacing the shared reporter (its caller,
+    # Installer.refresh_wiring, owns that and gates it); fails_when=HookFile.refresh calls
+    # ensure_script again; why_new=the reporter moved out of refresh; seam=none
+    def test_refresh_leaves_the_shared_reporter_to_its_caller
       ENV["SWITCHBOARD_BIN"] = "/old/bin/switchboard"
       ClaudeHook.enable(worktree)
       ENV["SWITCHBOARD_BIN"] = "/new/bin/switchboard"
-      grant = settings.merge("permissions" => { "allow" => ["Bash(ls)"] })
-      original = HookFile.method(:ensure_script)
-      file = settings_path
-      claude_writes = lambda do # runs as HookFile, so no test helpers in here
-        File.write(file, JSON.pretty_generate(grant))
-        original.call
-      end
-      result = stub_method(HookFile, :ensure_script, claude_writes) { ClaudeHook.refresh(worktree) }
-      assert_equal :rewired, result
-      assert_equal({ "allow" => ["Bash(ls)"] }, settings["permissions"], "Claude's grant survives the rewrite")
+      File.write(HookFile.script_path, "#!/bin/sh\n# another release\n")
+      assert_equal :rewired, ClaudeHook.refresh(worktree)
+      assert_equal "#!/bin/sh\n# another release\n", File.read(HookFile.script_path)
       assert ClaudeHook.current?(worktree)
     end
 
@@ -324,7 +317,7 @@ module Switchboard
       File.chmod(0o644, script)
       real = File.method(:chmod)
       skip_final = ->(mode, f) { f == script ? 1 : real.call(mode, f) }
-      stub_method(File, :chmod, skip_final) { HookFile.ensure_script }
+      stub_method(File, :chmod, skip_final) { HookFile.ensure_script(replace_reporter: true) }
       assert_equal HookFile::SCRIPT.b, File.binread(script)
       assert_equal 0o755, File.stat(script).mode & 0o777
     end

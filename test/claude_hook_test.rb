@@ -174,7 +174,7 @@ module Switchboard
     # Output from a PermissionRequest hook can answer the prompt, so the reporter it runs must
     # print nothing — only record the state.
     def test_the_waiting_reporter_prints_nothing
-      out = IO.popen([HookFile.ensure_script, "waiting"], "r+", chdir: worktree) { |io| io.close_write; io.read }
+      out = IO.popen([HookFile.ensure_script && HookFile.script_path, "waiting"], "r+", chdir: worktree) { |io| io.close_write; io.read }
       assert_equal "", out
       assert_equal 0, $?.exitstatus, "a non-zero exit (2 above all) would answer the permission prompt"
       assert_equal ["waiting"], Dir.glob(File.join(AgentState.state_dir, "*")).map { |f| File.read(f).split("\t").first }
@@ -182,7 +182,7 @@ module Switchboard
       # A state dir it can't create still leaves the prompt to the user: silent, exit 0.
       File.write(path("blocker"), "")
       ENV["SWITCHBOARD_STATE_DIR"] = File.join(path("blocker"), "agents")
-      out = IO.popen([HookFile.ensure_script, "waiting"], "r+", chdir: worktree, err: File::NULL) { |io| io.close_write; io.read }
+      out = IO.popen([HookFile.ensure_script && HookFile.script_path, "waiting"], "r+", chdir: worktree, err: File::NULL) { |io| io.close_write; io.read }
       assert_equal "", out
       assert_equal 0, $?.exitstatus
     end
@@ -190,7 +190,8 @@ module Switchboard
     # Every enable / worktree create calls ensure_script; an up-to-date reporter must not be
     # rewritten (each rewrite is a window a running hook could straddle).
     def test_ensure_script_leaves_a_current_reporter_alone
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       ino = File.stat(script).ino
       HookFile.ensure_script
       assert_equal ino, File.stat(script).ino
@@ -208,7 +209,8 @@ module Switchboard
     # those; fails_when=a type is dropped, or matching drifts back to the whole payload;
     # why_new=no test ran the notify mode at all; seam=none
     def test_notify_mode_classifies_by_the_notification_type_value
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       cases = {
         %({"notification_type":"permission_prompt"}) => "waiting",
         %({"notification_type": "elicitation_dialog"}) => "waiting",
@@ -235,7 +237,8 @@ module Switchboard
     # agent_id filter is dropped, widened to PermissionRequest/Notification, or matches a
     # substring; why_new=the filter is new (D11, probed live on 2.1.310); seam=none
     def test_thinking_mode_ignores_a_subagent_s_tool_calls
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       report = lambda do |mode, payload, before: nil|
         FileUtils.rm_rf(Dir.glob(File.join(AgentState.state_dir, "*")))
         IO.popen([script, before], "r+", chdir: worktree) { |io| io.close_write } if before
@@ -338,14 +341,15 @@ module Switchboard
     # strip_ours now lives on the shared HookFile engine (both adapters delegate to it).
     def test_strip_ours_is_idempotent_and_keeps_foreign
       groups = [{ "hooks" => [{ "type" => "command", "command" => "x" },
-                              { "type" => "command", "command" => "#{HookFile.ensure_script} thinking" }] }]
+                              { "type" => "command", "command" => "#{HookFile.ensure_script && HookFile.script_path} thinking" }] }]
       once = HookFile.strip_ours(groups)
       assert_equal once, HookFile.strip_ours(once)
       assert_equal ["x"], once.flat_map { |g| g["hooks"].map { |h| h["command"] } }
     end
 
     def test_ensure_script_materializes_executable_reporter_under_xdg_data
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       assert File.exist?(script)
       assert script.start_with?(ENV["XDG_DATA_HOME"]), "reporter lives under sandboxed XDG_DATA_HOME"
       assert File.executable?(script)
@@ -357,10 +361,11 @@ module Switchboard
     # running sh resumes mid-way into the new text (syntax error, exit 2); why_new=only a fresh
     # write was pinned; seam=none; no_claim=sh's read buffering (the inode is the contract)
     def test_ensure_script_replaces_a_stale_reporter_without_touching_the_old_inode
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       File.write(script, "#!/bin/sh\n# old reporter\n")
       running = File.open(script) # what a hook mid-run holds
-      HookFile.ensure_script
+      HookFile.ensure_script(replace_reporter: true)
       assert_equal "#!/bin/sh\n# old reporter\n", running.read, "the running copy is untouched"
       assert_equal HookFile::SCRIPT, File.read(script)
       assert File.executable?(script)

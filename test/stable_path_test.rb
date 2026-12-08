@@ -63,7 +63,9 @@ module Switchboard
       FileUtils.mkdir_p(keg)
       %w[bin lib switchboard.tmux].each { |f| FileUtils.cp_r(File.expand_path("../#{f}", __dir__), keg) }
       FileUtils.mkdir_p(path("codex")) # install only writes the codex block where codex lives
-      env = { "CODEX_HOME" => path("codex"), "SWITCHBOARD_BIN" => nil }
+      # No other `switchboard` on PATH (a dev machine's Homebrew one would own the command).
+      clean = ENV["PATH"].split(":").reject { |d| File.executable?(File.join(d, "switchboard")) }.join(":")
+      env = { "CODEX_HOME" => path("codex"), "SWITCHBOARD_BIN" => nil, "PATH" => clean }
       IO.popen(env, [RbConfig.ruby, "#{keg}/bin/switchboard", "install", "--no-tmux", "--codex-hooks"],
                err: File::NULL, &:read)
       toml = File.read(File.join(path("codex"), "config.toml"))

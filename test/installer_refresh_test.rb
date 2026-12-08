@@ -117,7 +117,7 @@ module Switchboard
     # no_claim=CLI exit mapping (cli_test pins false → exit 1)
     def test_install_fails_and_says_so_when_worktree_hooks_couldnt_be_refreshed
       { false => "Done, except the agent-state hooks", true => "\nDone — " }.each do |hooks_ok, line|
-        ok, out = stub_method(Installer, :refresh_wiring, -> { hooks_ok }) do
+        ok, out = stub_method(Installer, :refresh_wiring, ->(**) { hooks_ok }) do
           quietly { Installer.install(no_tmux: true, codex_hooks: false) }
         end
         assert_equal hooks_ok, ok
@@ -242,7 +242,8 @@ module Switchboard
     # replaced by a dogfood checkout's copy; fails_when=refresh_wiring refreshes it from any
     # binary; why_new=D1 item 4; seam=installed_bin? (PATH lookup)
     def test_only_the_installed_binary_refreshes_the_reporter_script
-      script = HookFile.ensure_script
+      HookFile.ensure_script
+      script = HookFile.script_path
       File.write(script, "#!/bin/sh\n# someone else's reporter\n")
       as_installed(false) { quietly { Installer.refresh_wiring } }
       assert_equal "#!/bin/sh\n# someone else's reporter\n", File.read(script)
@@ -253,8 +254,8 @@ module Switchboard
     def test_install_names_both_failures_when_codex_and_hooks_fail
       ENV["CODEX_HOME"] = path("codexhome")
       FileUtils.mkdir_p(ENV["CODEX_HOME"])
-      out = stub_method(CodexHook, :install_global, -> { :unsafe }) do
-        stub_method(Installer, :refresh_wiring, -> { false }) do
+      out = stub_method(CodexHook, :install_global, ->(**) { :unsafe }) do
+        stub_method(Installer, :refresh_wiring, ->(**) { false }) do
           quietly { Installer.install(no_tmux: true, codex_hooks: true) }.last
         end
       end
@@ -374,7 +375,8 @@ module Switchboard
     # refresh_wiring ignores whether ensure_script took; why_new=state-machines cycle 1;
     # seam=none; no_claim=other write failures (disk full) beyond permissions
     def test_an_unwritable_reporter_fails_the_refresh_and_says_so
-      File.write(HookFile.ensure_script, "#!/bin/sh\n# an older release\n")
+      HookFile.ensure_script
+      File.write(HookFile.script_path, "#!/bin/sh\n# an older release\n")
       dir = File.dirname(HookFile.script_path)
       File.chmod(0o500, dir)
       ok, out = as_installed { quietly { Installer.refresh_wiring } }

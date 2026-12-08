@@ -1171,7 +1171,11 @@ module Switchboard
       FileUtils.mkdir_p(ENV["CODEX_HOME"])
     end
 
-    def with_codex(&blk) = stub_method(Installer, :codex_present?, -> { true }, &blk)
+    # As the installed binary: a checkout's side is test/shared_wiring_test.rb. Pinned, since
+    # the ambient PATH has a `switchboard` on a dev machine and none on CI.
+    def with_codex(&blk)
+      stub_method(Installer, :ownership, -> { :self }) { stub_method(Installer, :codex_present?, -> { true }, &blk) }
+    end
 
     def test_step_codex_hooks_skips_when_codex_absent
       codex_home!
@@ -1213,7 +1217,7 @@ module Switchboard
       CodexHook.install_global
       reensured = false
       with_codex do
-        stub_method(CodexHook, :install_global, lambda {
+        stub_method(CodexHook, :install_global, lambda { |**|
           reensured = true
           CodexHook.config_path
         }) do
@@ -1234,21 +1238,21 @@ module Switchboard
       with_codex do
         refusals = { :unsafe => false, :conflict => false, :collision => false, nil => false, CodexHook.config_path => true }
         refusals.each do |result, want|
-          assert_equal want, stub_method(CodexHook, :install_global, -> { result }) { run.(codex_hooks: true) }, result.inspect
+          assert_equal want, stub_method(CodexHook, :install_global, ->(**) { result }) { run.(codex_hooks: true) }, result.inspect
         end
         assert_equal true, run.(codex_hooks: false), "declined: not a failure"
         # The closing line agrees with the exit status: no plain "Done" after a refusal.
         { :unsafe => true, CodexHook.config_path => false }.each do |result, flagged|
-          out = stub_method(CodexHook, :install_global, -> { result }) { silently { Installer.install(no_tmux: true, codex_hooks: true) } }
+          out = stub_method(CodexHook, :install_global, ->(**) { result }) { silently { Installer.install(no_tmux: true, codex_hooks: true) } }
           assert_equal flagged, out.include?("Done, except the codex hooks"), result.inspect
         end
 
         CodexHook.install_global # already opted in: a plain `install` takes the re-ensure branch
         refusals.each do |result, want|
-          assert_equal want, stub_method(CodexHook, :install_global, -> { result }) { run.(codex_hooks: nil) }, "re-ensure #{result.inspect}"
+          assert_equal want, stub_method(CodexHook, :install_global, ->(**) { result }) { run.(codex_hooks: nil) }, "re-ensure #{result.inspect}"
         end
         # --no-codex-hooks is hands off even with a block installed: no rewrite, so no refusal.
-        stub_method(CodexHook, :install_global, -> { flunk "--no-codex-hooks must not rewrite the block" }) do
+        stub_method(CodexHook, :install_global, ->(**) { flunk "--no-codex-hooks must not rewrite the block" }) do
           assert_equal true, run.(codex_hooks: false)
         end
       end

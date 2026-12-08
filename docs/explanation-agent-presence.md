@@ -333,6 +333,24 @@ needs no per-worktree step — its global block already covers them.
 
 ## Inside the global codex block
 
+### Only the installed binary rewrites it
+
+The block's commands call back into whichever binary wrote them, and the reporter they
+exec is one file every hooked worktree shares. So a dogfood checkout that rewrote them
+would point everyone's hooks at code that disappears with the checkout. Each command
+asks once who owns `switchboard` on PATH: this binary, nothing, or another one
+(`Installer.ownership`; `install` asks before it links itself onto PATH). Only the owner
+replaces the block or the reporter. Anything else may add what's missing, a reporter or
+a first block the user consented to (unless another install owns the command, where it
+points at that install instead), and otherwise leaves both alone and says so. The writers
+default to add-only, so the permission is granted at the call site, and
+`test/shared_wiring_guard_test.rb` pins every grant. Two things to know:
+
+- A binary from before this rule still rewrites both until it's upgraded; doctor's
+  "reporter is from another release" row names the repair.
+- `n` asks from the sidebar's tmux server, so a server started without Homebrew on its
+  PATH only adds, and the reporter waits for the next `upgrade`.
+
 ### Trust survives a re-install
 
 Codex records each approval in `config.toml` itself, as

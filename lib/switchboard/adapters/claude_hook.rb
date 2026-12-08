@@ -59,7 +59,7 @@ module Switchboard
 
     def label = "claude"
     def settings_path(worktree) = HookFile.settings_path(worktree, SETTINGS_REL)
-    def enable(worktree) = HookFile.enable(worktree, SETTINGS_REL, EVENTS)
+    def enable(worktree, shared: false) = HookFile.enable(worktree, SETTINGS_REL, EVENTS, shared: shared)
     def disable(worktree) = HookFile.disable(worktree, SETTINGS_REL)
     def enabled?(worktree) = HookFile.enabled?(worktree, SETTINGS_REL)
     def current?(worktree) = HookFile.current?(worktree, SETTINGS_REL, EVENTS)

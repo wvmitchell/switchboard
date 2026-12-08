@@ -21,7 +21,7 @@ module Switchboard
     # decides at runtime whether it's planted. `switchboard disable-hooks` opts one worktree
     # out. Best-effort: a hook-wiring hiccup must never sink an otherwise-good worktree.
     def enable_hooks(dest)
-      AgentHooks.enable(dest)
+      AgentHooks.enable(dest, shared: Installer.installed_bin?) # only the installed binary replaces the shared reporter
       dest
     rescue StandardError
       dest

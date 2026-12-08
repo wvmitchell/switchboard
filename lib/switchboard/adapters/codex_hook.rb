@@ -95,17 +95,27 @@ module Switchboard
     # (codex wrote it mid-install). Best-effort: any other error degrades to nil (never
     # crashes install).
     #
+    # `mode:` is what the caller saw and asked for: :create (a first, consented block) refuses
+    # a block that appeared since, and :refresh refuses one that's gone since (an uninstall
+    # isn't undone) — both :conflict, judged on the snapshot this rewrites. The reporter its
+    # commands call is written first and only replaced with `replace_reporter:` (the installed
+    # binary); :reporter_failed, and no block, when it isn't usable.
+    #
     # Codex appends every NEW table it writes after the file's last table and before its
     # trailing comments (toml_edit), and our block sits at EOF with a comment for an end
     # marker — so codex's own [desktop] / [plugins."…"] tables land INSIDE our markers.
     # Install keeps them: they move, verbatim and in order, to just above the block (which
     # stays last, where `MarkerBlock.build` appends it). Codex's `[hooks.state…]` trust
     # tables always follow `[hooks]`, so they're carried inside the block.
-    def install_global
-      script = HookFile.ensure_script
+    def install_global(mode: nil, replace_reporter: false)
+      return :reporter_failed if HookFile.ensure_script(replace_reporter: replace_reporter) == :failed
+
       existed = File.exist?(config_path)
       body = existed ? read_config : ""
-      new_body = planned_install(body, script)
+      present = MarkerBlock.present?(body, BEGIN_MARK)
+      return :conflict if (mode == :create && present) || (mode == :refresh && !present)
+
+      new_body = planned_install(body, HookFile.script_path)
       return new_body if new_body.is_a?(Symbol) # :collision / :unsafe — the caller reports it
       return config_path if new_body == body # nothing to change: no write, no race window
 

@@ -146,21 +146,30 @@ module Switchboard
       false
     end
 
-    # Write the script out if missing or stale, mark it executable. Idempotent;
-    # cheap enough to call on every enable / worktree create. Atomic (temp + rename): sh reads a
-    # script as it runs, so rewriting it in place under a running hook (one blocked on stdin)
-    # would resume at a stale offset in the new text — a syntax error, exit 2 (a deny, to a
+    # Make sure the shared reporter exists and is executable. It's one file every hooked
+    # worktree and the codex block exec, so only the installed binary replaces another
+    # release's copy (`replace_reporter:`, granted by the caller); anyone may add a missing one.
+    # Returns :created, :replaced, :repaired (exec bit restored), :kept or :failed. lstat
+    # first: a symlink, FIFO or directory there is never read, written through or chmodded.
+    # Atomic (temp + rename): sh reads a script as it runs, so rewriting it in place under a
+    # running hook would resume at a stale offset — a syntax error, exit 2 (a deny, to a
     # PermissionRequest).
-    def ensure_script
+    def ensure_script(replace_reporter: false)
       path = script_path
-      if !File.exist?(path) || File.binread(path) != SCRIPT.b # bytes: SCRIPT isn't ASCII, the locale may be
+      stat = File.lstat(path) if File.exist?(path) || File.symlink?(path)
+      return :failed if stat && !stat.file?
+
+      if stat.nil? || (replace_reporter && File.binread(path) != SCRIPT.b) # bytes: SCRIPT isn't ASCII
         FileUtils.mkdir_p(File.dirname(path))
-        MarkerBlock.atomic_write(path, SCRIPT, mode: 0o755) # hooks exec it directly
+        MarkerBlock.atomic_write(path, SCRIPT, mode: 0o755, follow: false) # hooks exec it directly
+        return File.file?(path) && File.executable?(path) ? (stat ? :replaced : :created) : :failed
       end
+      return :kept if File.executable?(path)
+
       File.chmod(0o755, path)
-      path
+      :repaired
     rescue StandardError
-      path
+      :failed
     end
 
     # The adapter's delivery file for a worktree (e.g. ".claude/settings.local.json").
@@ -215,10 +224,11 @@ module Switchboard
     # Add our hooks to a worktree's local agent settings (merge-safe — leaves any
     # settings already there untouched) and keep the file out of git status.
     # `events` is the adapter's [event, state, matcher] map; `settings_rel` its file.
-    def enable(worktree, settings_rel, events)
-      script = ensure_script
+    # `shared:` lets this call replace another release's reporter (the installed binary only).
+    def enable(worktree, settings_rel, events, shared: false)
+      ensure_script(replace_reporter: shared)
       path = settings_path(worktree, settings_rel)
-      write_json(path, merged(load_settings(path), events, script, bin))
+      write_json(path, merged(load_settings(path), events, script_path, bin))
       ignore_local_settings(worktree, settings_rel)
       path
     rescue Corrupt => e
@@ -234,8 +244,8 @@ module Switchboard
     #
     # It only updates: a file without switchboard's hooks (disabled, or deleted since the
     # caller listed it) is left as it is, never re-hooked.
+    # The shared reporter isn't touched here: the caller (Installer.refresh_wiring) owns it.
     def refresh(worktree, settings_rel, events)
-      ensure_script # before the snapshot, so the changed-file check spans every step up to the write
       path = settings_path(worktree, settings_rel)
       return :corrupt if File.exist?(path) && !(readable_settings?(path) && File.readable?(path))
 
