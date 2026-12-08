@@ -787,6 +787,13 @@ safe today; each is narrow).
   so the grant waits for the next login or a `login-item on`. *Start in:* boot recording
   `unchecked` with no physical address; `doctor --lan` or the status line could say to rerun
   `login-item on` once online. Needs the post-release offline-boot check first. **Priority:** P2.
+- **The Local Network check at login usually runs before Wi-Fi joins.** *Why:* seen on the first
+  reboot after 0.96.0: boot ran seconds after login, found no physical address and recorded
+  `offline` (waited 0), though the server was allowed, so `login-item status` reports "offline"
+  at an ordinary login instead of the real answer. The network wait (`NetWait`) only runs later,
+  in Restore. *Start in:* `Boot#check_lan`: poll `LanProbe.physical_address` within
+  `LAN_BUDGET` before calling it offline, and fold the remaining budget into the send loop.
+  It also narrows the offline-first-start item above. **Priority:** P2.
 - **Boot's smaller edges from the 0.96.0 ship reviews.** *Why:* each fails safe today. A TERM
   outside the LAN wait leaves the record `starting` until readiness times out (trap across
   `start`); `await_ready` can read the record just before boot's failed one lands (re-read once
