@@ -195,7 +195,10 @@ tracks these lines; update them when you re-verify one.
   often it relaunches), and an answer reaches running servers; switching a denied app off
   and on in Settings doesn't reach a running server. The default gateway is exempt; with VM
   bridges present an offline mDNS send returns 0; an unanswered folder prompt blocks the
-  listing call. Verified live on macOS 26.6.2 (2026-12-07).
+  listing call. Verified live on macOS 26.6.2 (2026-12-07). The released v0.96.0 launcher,
+  across three reboots: a launcher-started server reaches the LAN with no new prompt, a
+  `--no-launcher` item's server is refused (errno 65), and a login with no network boots
+  (`lan` offline) and reaches the LAN once Wi-Fi returns (2026-12-07).
 - **launchd and tmux at login** (start at login): a RunAtLoad LaunchAgent runs at
   `bootstrap`; the tmux server it starts daemonizes and outlives the job and a later `bootout`;
   it isn't throttled (same priority as a terminal-started server); through `zsh -l -c` its panes
