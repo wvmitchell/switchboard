@@ -66,7 +66,7 @@ locally without touching real state:
 | Session-name sync (typing `/rename` into Claude's pane) | [explanation-session-name-sync](docs/explanation-session-name-sync.md) |
 | Resuming a workspace's conversation after a restart, and restoring live workspaces at start (`ResumeRecord`, `Resume`, `Restore`, `resume-check`, `resume-all`) | [explanation-agent-presence § Coming back after a restart](docs/explanation-agent-presence.md#coming-back-after-a-restart) |
 | Switchboard.app (the frozen launcher in `launcher/`), the Local Network check in `boot` (`LanProbe`), `doctor --lan`, rebuilding the app | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [reference-release § The launcher](docs/reference-release.md#the-launcher-switchboardapp) |
-| Start at login: `LoginItem` (the LaunchAgent), `boot`, `BootStatus`, the network wait (`NetWait`), the pending ledger, `note-live` | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [§ Coming back on its own](docs/explanation-agent-presence.md#coming-back-on-its-own) |
+| Start at login: `LoginItem` (the LaunchAgent), `boot` and its hold, `BootStatus`, the network wait (`NetWait`), the pending ledger, `note-live` | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [§ Coming back on its own](docs/explanation-agent-presence.md#coming-back-on-its-own) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
 | The home tank (aquarium): `TankSnapshot`, `Tank`, `HomeTank`, the launcher, restarts | [explanation-sidebar-views § The home tank](docs/explanation-sidebar-views.md#the-home-tank-aquarium) |
@@ -105,6 +105,8 @@ The ones that broke something before. Each doc above explains why.
 - **Dispatch never starts an agent on an un-set-up tree, and never destroys work**: the
   agent starts only through `Creation.authorize_launch`, and rollback removes only what it
   can prove is its own.
+- **A login item boot that started the server never exits while it lives** (`Boot#held`):
+  macOS 27 ends Switchboard.app's Local Network credit when the app exits.
 - **Delete never signals a process outside its tmux session**, forced or not: it names it
   and refuses (`[process-alive]`).
 - **A delete leaves nothing:** every per-workspace store is a row in `Leftovers`, which
@@ -194,7 +196,7 @@ tracks these lines; update them when you re-verify one.
   hooks fire there, and `codex resume --last` filters by cwd (checked live, 2026-12-04).
 - **Local Network permission** (Switchboard.app): launchd running an app's executable
   directly makes it the responsible app, ad-hoc signing is accepted, and a tmux server
-  started under it keeps the permission after the app exits and across a reboot. The
+  started under it keeps the permission after the app exits (macOS 26 only) and across a reboot. The
   permission follows the executable's LC_UUIDs and Info.plist: a rebuild is asked about
   again, even with the same bundle ID, while a re-sign or a new path isn't. A prompt is raised
   only while the app is alive, then waits on screen indefinitely (one per binary, however
@@ -204,7 +206,15 @@ tracks these lines; update them when you re-verify one.
   listing call. Verified live on macOS 26.6.2 (2026-12-07). The released v0.96.0 launcher,
   across three reboots: a launcher-started server reaches the LAN with no new prompt, a
   `--no-launcher` item's server is refused (errno 65), and a login with no network boots
-  (`lan` offline) and reaches the LAN once Wi-Fi returns (2026-12-07).
+  (`lan` offline) and reaches the LAN once Wi-Fi returns (2026-12-07). **macOS 27.2.1
+  (26B131) changed this**: the credit lasts only while the app lives. When it exits, the server,
+  its panes and new windows become responsible for themselves and are refused (errno 65), even
+  processes started while it lived; tmux 3.8a doesn't disclaim (imports only fork/forkpty/
+  setsid). So boot holds the app open beside the server it started (`switchboard-hold`, a `tmux
+  wait-for` client), which kept a server sending; a bootout ends that server's access for good
+  and leaves it running (checked live with a LaunchAgent, 2026-12-14). The released v0.97.2,
+  after a real login start: the hold runs beside the server, and the server reaches the LAN
+  (`doctor --lan` sent; 2026-12-14).
 - **launchd and tmux at login** (start at login): a RunAtLoad LaunchAgent runs at
   `bootstrap`; the tmux server it starts daemonizes and outlives the job and a later `bootout`;
   it isn't throttled (same priority as a terminal-started server); through `zsh -l -c` its panes

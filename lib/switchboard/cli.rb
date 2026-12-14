@@ -196,8 +196,14 @@ module Switchboard
                disabled: "switched off in System Settings > General > Login Items" }.fetch(state)
       boot = BootStatus.last_login
       last = boot ? "; last start at login #{Time.at(boot['at'].to_i).strftime('%b %-d %H:%M')}: #{boot['outcome']}" : ""
-      drift = state == :loaded && LoginItem.loaded_current? == :stale ? "; launchd still runs an older copy of it (`switchboard login-item on` reloads it)" : ""
+      drift = state == :loaded && LoginItem.loaded_current? == :stale ? login_item_drift : ""
       "login item: #{what}#{"; #{login_item_shape}" unless state == :absent}#{drift}#{last unless state == :absent}"
+    end
+
+    def login_item_drift
+      return "; launchd still runs an older copy of it (`switchboard login-item on` reloads it)" unless LoginItem.hold_state == :live
+
+      "; the file changed and loads at your next login (`switchboard login-item on` reloads it now, but #{LoginItem::RELOAD_COST})"
     end
 
     def login_item_shape

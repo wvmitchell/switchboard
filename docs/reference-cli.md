@@ -183,11 +183,16 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
 
   After loading, it waits (up to 45 seconds) for this launch's `boot` and says how it went:
   `running in the background; run switchboard to attach`, or that a tmux server was already
-  running and keeps its current Local Network access until its next start, each with the
-  Local Network check's result (allowed, undecided after 15s, or not checked while offline).
+  running, so its sessions keep whatever Local Network access that server has, each with the
+  Local Network check's result (allowed, refused in the tmux server, undecided after 15s, or
+  not checked while offline). A reload ends the access of a server the item started earlier
+  (see [`switchboard boot`](#switchboard-boot)), so after one the result usually reads refused
+  until your next login.
   A failed start prints `[boot-failed]` and exits 1; at the deadline it says it's still
   starting (perhaps waiting on the prompt) and exits 0. It says "already on" only when the
-  file, the job launchd has loaded and the last start all agree; otherwise it reloads.
+  file, the job launchd has loaded and the last start all agree; otherwise it reloads. When
+  the loaded item is holding the running tmux server, it first prints that reloading ends
+  that server's Local Network access until your next login, then reloads anyway: you asked.
 - **`on --no-launcher`** writes the item without Switchboard.app, for a Mac whose policy won't
   allow an ad-hoc signed app in the login chain. Sessions started at login then can't reach
   the local network. A plain `on` keeps this choice, and so does `upgrade`;
@@ -200,7 +205,11 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
   app missing and the reinstall to run); and the last start at login's result.
 
 `switchboard upgrade` points an existing item at the new version's binary, keeping what
-`on` captured. `switchboard uninstall` removes it. Before `brew uninstall`, run
+`on` captured. It reloads the item only when nothing depends on the loaded copy: while the
+item is holding the running tmux server (see [`switchboard boot`](#switchboard-boot)), it
+writes the file, says it loads at your next login, and leaves the running job alone, since a
+reload would end that server's Local Network access. `doctor` then shows the file as waiting
+for your next login, not as a broken registration. `switchboard uninstall` removes it. Before `brew uninstall`, run
 `switchboard login-item off` (or `switchboard uninstall`): Homebrew can't remove it.
 
 ### `switchboard boot`
@@ -225,7 +234,21 @@ Started by a login item that runs through Switchboard.app, `boot` first checks L
 by sending one mDNS query from the Mac's Wi-Fi or Ethernet interface, before it starts the
 tmux server, so the server is born after the answer. While macOS is still asking (or has
 been told no; the two look alike) it retries for up to 15 seconds, then carries on; it never
-stops `boot`. It logs one line to `boot.log`, below. A `boot` you run by hand doesn't check.
+stops `boot`. It logs one line to `boot.log`, below. Once the server is up it asks again from
+inside the server (as [`doctor --lan`](#doctor---lan) does), and logs a second line when the
+server's answer changes the result: `refused` when the server's packet was refused though
+`boot`'s own got through, `allowed` when a late answer let the server's through. A `boot` you
+run by hand doesn't check.
+
+When that login item `boot` started the tmux server itself, it then doesn't exit (whatever
+its result: a restore or sidebar that didn't come up still leaves a server to hold): it becomes a
+small shell (`switchboard-hold`) that waits until the server exits, because macOS 27 gives the
+server Switchboard.app's Local Network access only while the app runs, and the app runs as long
+as `boot` does. The login item therefore shows as running for as long as its server, and exits
+0 when the server does or when it's stopped. Stopping it (`login-item off`, a reload,
+`launchctl bootout`) ends that server's access until the login item starts the server again.
+`boot.json` records the hold's pid as `hold` and the launcher's as `launcher`. The second
+check's answer is in `boot.json` before its final outcome, so `login-item on` reports it.
 
 #### Local Network check results
 
@@ -234,6 +257,9 @@ outcomes, not refusals: none changes `boot`'s exit code.
 
 #### lan-check: allowed
 `[lan-allowed]`. macOS lets Switchboard reach the local network; the sessions this `boot` starts can too.
+
+#### lan-check: refused
+`[lan-refused]`, logged after the server is up. `boot`'s own query got through, but one sent from inside the tmux server was refused with errno 65, so the sessions can't reach the local network. Usually that's a server the login item didn't start this time: one already running, whose access is that of whatever started it (a terminal app, or an earlier login item start whose hold has since been stopped). Fix: run `switchboard doctor --lan`, which leads with the cause it can prove.
 
 #### lan-check: undecided
 `[lan-undecided]`. After 15 seconds the query was still refused: the prompt is waiting on the Mac's screen, or "Don't Allow" was chosen. Fix: answer the prompt on the Mac's own screen (an answer reaches running sessions too). If there's none, switch Switchboard off and on in System Settings > Privacy & Security > Local Network (it can show on while denied); that applies from the next start of the tmux server, so log out and in, or restart tmux when nothing in it needs to keep running. Then check with `switchboard doctor --lan`. A deliberate "Don't Allow" costs these 15 seconds at every login; `login-item on --no-launcher` stops it.
@@ -1051,7 +1077,10 @@ moves it onto Switchboard.app), a launcher whose bytes changed since the item wa
 upgrade reloads it, and macOS may ask again), Switchboard.app missing or gone (the reinstall to
 run, checked before the shell, so a missing app never reads as a missing shell), and a last
 start that failed, naming `[launcher-spawn-failed]` only when the launcher's own line is in
-`boot.log`. An opted-out item gets none of these.
+`boot.log`. An opted-out item gets none of these. A login item still running after a finished
+start is its hold on the tmux server it started (see [`switchboard boot`](#switchboard-boot)),
+shown as a passing line; when that hold has stopped while its server is still running, doctor
+says the server's Local Network access ended with it.
 
 #### doctor --lan
 
@@ -1066,7 +1095,7 @@ with one result line, and its exit code follows it:
 `[lan-sent]`, exit 0. A test packet from this tmux server was allowed.
 
 #### doctor-lan: refused
-`[lan-refused]`, exit 1. The packet was refused with errno 65. That's usually macOS's Local Network permission, but a VPN route can do the same, so first retry your real destination. The fix lines start from what doctor knows (the old shape: `switchboard upgrade`; the launcher changed: `switchboard upgrade`; the app missing: `brew reinstall`), otherwise: switch Switchboard (or, for a server you started from a terminal, that terminal app) off and on in System Settings > Privacy & Security > Local Network; that applies from the next start of the tmux server, so log out and in, or restart tmux when nothing in it needs to keep running. Restarting tmux comes last: it ends every job in the server.
+`[lan-refused]`, exit 1. The packet was refused with errno 65. That's usually macOS's Local Network permission, but a VPN route can do the same, so first retry your real destination. The fix lines start from what doctor knows (the old shape: `switchboard upgrade`; the launcher changed: `switchboard upgrade`; the app missing: `brew reinstall`; Switchboard.app no longer running beside the server the login item started, which on macOS 27 ends its access: log out and in, or `tmux kill-server` and `launchctl kickstart -k gui/<uid>/com.github.wvmitchell.switchboard` when nothing in tmux needs to keep running), otherwise: switch Switchboard (or, for a server you started from a terminal, that terminal app) off and on in System Settings > Privacy & Security > Local Network; that applies from the next start of the tmux server, so log out and in, or restart tmux when nothing in it needs to keep running. Restarting tmux comes last: it ends every job in the server.
 
 #### doctor-lan: unchecked
 `[lan-unchecked]`, exit 1. Nothing was tested, and the line says why: no tmux server running, not macOS, offline (no Wi-Fi or Ethernet address), an errno that isn't the permission's answer, or no answer from the probe (with the server's socket and tmux version, and a `tmux -S <socket> run-shell 'echo ok'` check). An older `switchboard` ignores `--lan` and exits 0 with none of these lines, so a script should look for the token rather than the exit code alone.

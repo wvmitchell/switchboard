@@ -96,7 +96,7 @@ module Switchboard
 
     attr_reader :order
 
-    def boot(lan: nil, folders: ->(**) {})
+    def boot(lan: nil, folders: ->(**) {}, in_server: -> { "0" }, holder: ->(ch) { @held = ch })
       out = StringIO.new
       err = StringIO.new
       lan ||= lambda { |budget:, sleeper:|
@@ -104,7 +104,8 @@ module Switchboard
         assert_equal "waiting", BootStatus.read.dig("lan", "outcome"), "waiting is written before the send"
         { "outcome" => "allowed", "errno" => 0, "waited" => 2 }
       }
-      code = Boot.run(origin: :login_item, out: out, err: err, sleeper: ->(_) {}, lan: lan, folders: folders)
+      code = Boot.run(origin: :login_item, out: out, err: err, sleeper: ->(_) {}, lan: lan, folders: folders,
+                      in_server: in_server, holder: holder)
       [code, out.string, err.string]
     end
 
@@ -124,7 +125,7 @@ module Switchboard
       assert_equal %i[lan ensure], order
       assert_nil ENV.fetch(LoginItem::ID_VAR, nil), "panes never inherit it"
       rec = BootStatus.read
-      assert_equal({ "outcome" => "allowed", "errno" => 0, "waited" => 2, "launcher_id" => "rev1" }, rec["lan"])
+      assert_equal({ "outcome" => "allowed", "errno" => 0, "waited" => 2, "launcher_id" => "rev1", "server" => "0" }, rec["lan"])
       assert_equal [0, "started"], [rec["exit"], rec["outcome"]]
       assert_match(/\A\[lan-allowed\] .*waited 2s, errno 0 \(reference-cli\.md#lan-check-allowed\)/, out)
     end
@@ -158,6 +159,129 @@ module Switchboard
       ENV[LoginItem::ID_VAR] = "rev1"
       fake_boot(server: nil, servers_after: nil) { boot }
       refute BootStatus.read.key?("server_found")
+    end
+
+    # Value: protects=macOS 27 credits the server only while Switchboard.app lives, so a
+    # launcher item that started the server ends by holding (recording its pid), and nothing
+    # else holds; fails_when=the hold is skipped, or holds a found server, an opted-out item or
+    # a failed boot; why_new=new (macOS 27); seam=holder injected; no_claim=the permission (live)
+    def test_only_a_launcher_item_that_started_the_server_holds
+      ENV[LoginItem::ID_VAR] = "rev1"
+      fake_boot { boot }
+      assert_equal "sb-hold-#{Process.pid}", @held
+      assert_equal Process.pid, BootStatus.read["hold"]
+
+      [-> { fake_boot(server: "1-1") { boot } },
+       -> { fake_boot(home: true) { boot } },
+       -> { fake_boot { stub_method(Tmux, :ensure_session, ->(*, **) { false }) { boot } } }].each do |run|
+        @held = nil
+        ENV[LoginItem::ID_VAR] = "rev1"
+        run.call
+        assert_nil @held
+        refute BootStatus.read.key?("hold")
+      end
+      @held = nil
+      fake_boot { boot(lan: ->(**) { flunk "no launcher id" }) }
+      assert_nil @held
+
+      # A boot that started the server but exits 1 (or raises) still holds it, and records the
+      # server, which every hold check keys on (a failed start's record has none otherwise).
+      [-> { fake_boot { stub_method(Boot, :queue_restore, ->(_s) { "spawn_failed" }) { boot } } },
+       -> { fake_boot { stub_method(Tmux, :window_sidebar_pane, ->(_n) {}) { boot } } },
+       -> { fake_boot { stub_method(Tmux, :ensure_sidebar, ->(_n) { raise "boom" }) { boot } } }].each do |run|
+        @held = nil
+        ENV[LoginItem::ID_VAR] = "rev1"
+        assert_equal 1, run.call.first
+        refute_nil @held
+        rec = BootStatus.read
+        assert_equal [Process.pid, Process.ppid, "9-9"], rec.values_at("hold", "launcher", "server")
+        stub_method(Tmux, :server_identity, -> { "9-9" }) do
+          print = "\tstate = running\n\tpid = #{Process.ppid}\n"
+          stub_method(LoginItem, :launchctl, ->(*) { [print, "", Status.new(true)] }) { assert_equal :live, LoginItem.hold_state }
+        end
+      end
+    end
+
+    # Value: protects=the record readiness takes as the result (the first one past
+    # "starting") already carries the server's answer, so `login-item on` never prints the
+    # boot process's own green; fails_when=the server is asked after the final write;
+    # why_new=review found the window; seam=BootStatus.write observed; no_claim=none
+    def test_readiness_sees_the_servers_answer
+      writes = []
+      write = BootStatus.method(:write)
+      ENV[LoginItem::ID_VAR] = "rev1"
+      stub_method(BootStatus, :write, ->(d) { writes << d && write.call(d) }) do
+        fake_boot(home: true) { boot(in_server: -> { "65" }) }
+      end
+      final = writes.find { |w| w["outcome"] != "starting" }
+      assert_equal %w[already_running refused], [final["outcome"], final.dig("lan", "outcome")]
+    end
+
+    # Value: protects=a reload's bootout ends the hold, and the run it starts finds the same
+    # server: the record keeps that server's hold so doctor can still name the cause; a new
+    # server drops it; fails_when=already_running rewrites the record without it, or carries a
+    # hold to another server; why_new=seen live (a reload's record lost the hold); seam=tmux
+    # faked; no_claim=launchd's bootout
+    def test_a_reload_keeps_the_hold_it_ended
+      BootStatus.write({ "origin" => "login_item", "outcome" => "started", "server" => "9-9", "hold" => 42 })
+      ENV[LoginItem::ID_VAR] = "rev1"
+      fake_boot(home: true) { boot(in_server: -> { "65" }) }
+      rec = BootStatus.read
+      assert_equal ["already_running", "9-9", 42, "refused"], [rec["outcome"], rec["server"], rec["hold"], rec.dig("lan", "outcome")]
+      assert_nil @held, "a found server is never held again"
+
+      BootStatus.write({ "origin" => "login_item", "outcome" => "started", "server" => "1-1", "hold" => 42 })
+      ENV[LoginItem::ID_VAR] = "rev1"
+      fake_boot(home: true) { boot }
+      refute BootStatus.read.key?("hold")
+    end
+
+    # Value: protects=boot's own send proves nothing about the server's panes, so the
+    # server's definite answer settles it: allowed + 65 is refused (with its fix), a late
+    # answer turns undecided into allowed, anything else keeps the first result;
+    # fails_when=the in-server probe is skipped or overrides with a non-answer; why_new=the
+    # false green seen live on macOS 27; seam=in_server injected; no_claim=run-shell (smoke)
+    def test_the_server_settles_the_lan_outcome
+      {
+        ["allowed", "65"] => "refused", ["undecided", "0"] => "allowed", ["allowed", "timeout"] => "allowed",
+        ["undecided", "65"] => "undecided", ["offline", "offline"] => "offline"
+      }.each do |(first, word), want|
+        ENV[LoginItem::ID_VAR] = "rev1"
+        lan = ->(**) { { "outcome" => first, "errno" => first == "allowed" ? 0 : 65, "waited" => 1 } }
+        code, out, = fake_boot { boot(lan: lan, in_server: -> { word }) }
+        assert_equal 0, code
+        rec = BootStatus.read["lan"]
+        assert_equal [want, word], [rec["outcome"], rec["server"]], "#{first} + #{word}"
+        assert_equal(want != first, out.include?("[lan-#{want}]") && out.scan("[lan-").size == 2, "#{first} + #{word}: #{out}")
+      end
+      assert_match(/\[lan-refused\] .*errno 65.*fix: run `switchboard doctor --lan`.*\(reference-cli\.md#lan-check-refused\)/,
+                   (ENV[LoginItem::ID_VAR] = "rev1") && fake_boot { boot(in_server: -> { "65" }) }[1])
+    end
+
+    # Value: protects=the hold waits on the server, ends (exit 0) when it does, and a TERM
+    # ends it and its client without touching the server; fails_when=the trap or the wait is
+    # wrong, leaving an orphaned client or a nonzero exit launchd reports; why_new=new;
+    # seam=a fake tmux on PATH that sleeps; no_claim=a real wait-for (verified live)
+    def test_the_hold_ends_cleanly
+      dir = Dir.mktmpdir
+      File.write(File.join(dir, "tmux"), "#!/bin/sh\necho $$ > #{dir}/client\nexec sleep ${HOLD_FOR:-30}\n")
+      File.chmod(0o755, File.join(dir, "tmux"))
+      env = { "PATH" => "#{dir}:/usr/bin:/bin" }
+      pid = Process.spawn(env.merge("HOLD_FOR" => "0.2"), "/bin/sh", "-c", Boot::HOLD, "switchboard-hold", "ch")
+      _, st = Process.wait2(pid)
+      assert_equal 0, st.exitstatus, "the server ended"
+      File.delete(File.join(dir, "client"))
+
+      pid = Process.spawn(env, "/bin/sh", "-c", Boot::HOLD, "switchboard-hold", "ch")
+      sleep 0.05 until File.size?(File.join(dir, "client"))
+      client = File.read(File.join(dir, "client")).to_i
+      Process.kill("TERM", pid)
+      _, st = Process.wait2(pid)
+      assert_equal 0, st.exitstatus, "a bootout"
+      sleep 0.1
+      assert_raises(Errno::ESRCH) { Process.kill(0, client) }
+    ensure
+      FileUtils.rm_rf(dir) if dir
     end
 
     # Value: protects=a bootout during the 15s wait leaves "failed" with `lan`, not "waiting"
@@ -274,7 +398,7 @@ module Switchboard
     # seam=Process.spawn stubbed with a sleeper; no_claim=tmux run-shell itself (smoke)
     def test_the_in_server_probe_times_out_cleanly
       stub_method(Process, :spawn, ->(*, **) { Kernel.spawn("sleep", "5") }) do
-        assert_equal "timeout", Doctor.lan_probe_in_server(0.2)
+        assert_equal "timeout", LanProbe.in_server(0.2)
       end
     end
 
@@ -386,6 +510,16 @@ module Switchboard
             stub_method(Installer, :installed_bin?, -> { true }) do
               stub_method(Installer, :homebrew?, -> { false }) { refute LoginItem.refreshable?, "a clone never refreshes" }
               stub_method(Installer, :homebrew?, -> { true }) { assert LoginItem.refreshable?, "unloaded but current" }
+              stub_method(Installer, :homebrew?, -> { true }) do
+                stub_method(LoginItem, :status, -> { :loaded }) do
+                  stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+                    assert LoginItem.refreshable?, "a stale registration with no hold reloads"
+                    stub_method(LoginItem, :hold_state, ->(*) { :live }) do
+                      refute LoginItem.refreshable?, "a reload deferred for a live hold isn't unfinished setup"
+                    end
+                  end
+                end
+              end
             end
           end
         end
@@ -477,8 +611,10 @@ module Switchboard
       code, _out, err = await("n3")
       assert_equal 1, code
       assert_match(/restore didn't start/, err.first)
-      BootStatus.write("origin" => "login_item", "outcome" => "already_running", "nonce" => "n4", "exit" => 0, "at" => 1)
-      assert_match(/keeps its current Local Network access/, await("n4")[1].first)
+      BootStatus.write("origin" => "login_item", "outcome" => "already_running", "nonce" => "n4", "exit" => 0, "at" => 1,
+                       "lan" => { "outcome" => "refused", "server" => "65" })
+      assert_match(/already running, so its sessions keep whatever Local Network access that server has; Local Network: refused in the tmux server.*doctor --lan/,
+                   await("n4")[1].first)
     end
 
     # Value: protects=a nonce is single use and expires, so a later login never mistakes an old
@@ -588,6 +724,74 @@ module Switchboard
       current = fix.call(@fresh)
       assert_match(/\Aif switchboard started at login: .*switch Switchboard off and on/, current.first)
       refute(current.any? { |l| l.include?("switchboard upgrade") })
+    end
+
+    # Value: protects=a job still running beside the server it held is healthy (not "waiting
+    # for input"), and a hold that ended for this server is named, in doctor and first in a
+    # refusal's fix; fails_when=the hold reads as a stuck login, or a lost hold goes unnamed
+    # or is claimed for another server; why_new=new (macOS 27); seam=launchd state and server
+    # identity stubbed; no_claim=that the access is gone (doctor --lan tests that)
+    def test_doctor_reads_the_hold
+      BootStatus.write({ "origin" => "login_item", "outcome" => "started", "server" => "1-1", "hold" => 42, "launcher" => 7 })
+      look = lambda do |state, pid: 7, server: "1-1"|
+        print = state == "running" ? "\tstate = running\n\tpid = #{pid}\n" : "\tstate = not running\n"
+        stub_method(Tmux, :server_identity, -> { server }) do
+          stub_method(LoginItem, :launchctl, ->(*) { [print, "", Status.new(true)] }) do
+            out, = capture_io { Doctor.doctor_hold({ state: state }) }
+            fix = stub_method(LoginItem, :read, -> {}) { Doctor.lan_fix }
+            [out, fix.first]
+          end
+        end
+      end
+      out, fix = look.call("running")
+      assert_match(/✓.*runs beside the tmux server it started/, out)
+      refute_match(/no longer runs/, fix)
+      out, fix = look.call("not running")
+      assert_match(/no longer runs beside the tmux server it started.*doctor --lan/, out)
+      assert_match(/\ASwitchboard\.app no longer runs .*starts the tmux server again.*launchctl kickstart -k gui\/\d+\/com\.github\.wvmitchell\.switchboard/, fix)
+      out, fix = look.call("running", pid: 99) # a reload's job, stuck in its login shell
+      refute_match(/✓/, out)
+      assert_match(/may be waiting for input.*\n.*no longer runs beside/, out)
+      assert_match(/\ASwitchboard\.app no longer runs/, fix)
+      out, fix = look.call("not running", server: "2-2")
+      assert_empty out
+      refute_match(/no longer runs/, fix)
+      assert_match(/may be waiting for input/, look.call("running", server: "2-2").first)
+    end
+
+    # Value: protects=an unattended upgrade never reloads an item that's holding the running
+    # server (the file waits for the next login), an explicit `on` still reloads but says what
+    # it costs, and doctor reads the deferred file as waiting rather than broken;
+    # fails_when=reensure boots out a live hold, or `on` reloads silently; why_new=a reload's
+    # bootout ends the server's access on macOS 27; seam=launchctl and hold_state stubbed;
+    # no_claim=launchd loading the file at login
+    def test_a_live_hold_defers_an_unattended_reload
+      FileUtils.mkdir_p(File.dirname(LoginItem.plist_path))
+      File.write(LoginItem.plist_path, "old")
+      calls = []
+      data = { "ProgramArguments" => %w[/bin/zsh -l -c x], "StandardOutPath" => "/s/l" }
+      stub_method(LoginItem, :hold_state, ->(*) { :live }) do
+        stub_method(LoginItem, :status, -> { :loaded }) do
+          stub_method(LoginItem, :read, -> { data }) do
+            stub_method(LoginItem, :launchctl, ->(*a) { calls << a.first && ["", "", Status.new(true)] }) do
+              ok, line, = LoginItem.reensure
+              assert ok
+              assert_match(/updated for your next login; not reloaded now, since reloading it ends the running tmux server's Local Network access/, line)
+              refute_equal "old", File.read(LoginItem.plist_path)
+              refute_includes calls, "bootout"
+              stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+                assert_match(/the file changed and loads at your next login .*reloading it ends the running tmux server's/,
+                             CLI.login_item_status_line)
+              end
+              stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+                out, = capture_io { Doctor.doctor_login_item(Config.new) }
+                assert_match(/loads at your next login; `switchboard login-item on` reloads it now, but reloading it ends/, out)
+                refute_match(/✗ login item: launchd still runs an older copy/, out)
+              end
+            end
+          end
+        end
+      end
     end
 
     # ---- the cli ----
