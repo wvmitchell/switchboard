@@ -832,9 +832,9 @@ safe today; each is narrow).
 - **Run each monitor check from a clean context.** *Why:* a monitor's conversation only
   grows, and that context size, not restarts, is what its checks cost: 6-hour checks rebuild
   76k–174k tokens each, a 30-minute monitor re-reads tens of millions of cached tokens a few
-  days in. The security monitor is piloting the playbook-only version (each check in a
-  subagent, state on disk). *Start in:* that pilot's two-week cache measurement; only if
-  monitors still grow, a `restart-stale --clear-self` that types `/clear` into the asker. It
+  days in. *Start in:* the playbook-only version first (each check in a subagent, state on
+  disk), measured before anything else; only if monitors still grow, a
+  `restart-stale --clear-self` that types `/clear` into the asker. It
   must first answer: clearing the wrong conversation (bind it to the asker's pid, procStart
   and session id), a crash or reboot between the clear and the next check losing the
   heartbeat (`/restart` restores only cron jobs from the current transcript, so a job made
