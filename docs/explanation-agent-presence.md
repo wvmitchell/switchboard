@@ -1391,22 +1391,51 @@ by launchd through a login shell, it has no app at all, so every tool in a resto
 (Homebrew's Python, a NAS client, a dev server) fails with a misleading `No route to host`
 (errno 65). So the item starts with a tiny app, `Switchboard.app`, whose only job is to start
 the login shell and wait for it. launchd running an app's executable directly makes that app
-responsible, and the tmux server started under it keeps the permission after the app exits,
-for as long as the server lives. The first time, macOS asks once, in Switchboard's name, on
-the Mac's own screen; the prompt waits there until someone answers, and the answer reaches
-sessions that are already running.
+responsible, and the tmux server started under it, with every pane, inherits it. The first
+time, macOS asks once, in Switchboard's name, on the Mac's own screen; the prompt waits there
+until someone answers, and the answer reaches sessions that are already running.
+
+**Why Switchboard.app keeps running.** On macOS 26 the server kept the permission after the
+app exited. macOS 27 credits it only while the responsible app is alive: the moment the app
+exits, the server and every process in it become responsible for themselves, and each send
+to the local network is refused. The app lives exactly as long as the command it started, so
+`boot` doesn't exit once it has started the server. It turns itself into a small shell that
+waits on the server (a `tmux wait-for` client, which isn't an attached client and returns
+when the server exits), and the app waits on that. So the login item stays running for as
+long as the server it started, and ends cleanly when the server does. It holds on every macOS
+version, since it costs nothing on 26. It holds only a server it started: one that was
+already running (started from a terminal, say) has whatever access the app it was started
+from gives it.
+
+A running process can't be credited again. So anything that stops the item ends the access
+of the server it started, for good: `switchboard login-item off`, a `login-item on` that
+reloads the item, or a `launchctl bootout`. The server and its sessions keep running, but
+they can't reach the local network until the login item starts the tmux server again (the
+next login). `doctor` says when that has happened. That's why `switchboard upgrade` never
+reloads an item that's holding the running server: it writes the new file and leaves it for
+the next login to load. `login-item on` still reloads at once when you ask, and says first
+what that costs. The hold doesn't depend on how `boot` ended, either: a server it started
+whose restore or sidebar didn't come up is held all the same.
 
 Before it starts the tmux server, `boot` checks the answer by sending one mDNS query (the
 router is exempt from the permission, so it can't be the test), from the Mac's Wi-Fi or
 Ethernet interface: VM bridges keep routes when Wi-Fi is off, and a query through one would
 look allowed with no network at all. While macOS is still asking, it waits up to 15 seconds,
 so a server started right after a "yes" is born with it; it never stops `boot` from starting.
+That send is `boot`'s own, though, and says nothing certain about the server its sessions
+run in: a server that was already running has its own access. So once the server is up,
+`boot` asks again from inside it, the way `doctor --lan` does, and the server's answer wins:
+`boot` reports `refused` when its own send got through but the server's didn't. It asks
+before writing its result, so `login-item on`, which reports that result, never shows the
+first answer alone.
 
 macOS ties the permission to the app's exact bytes, its Mach-O UUID and its Info.plist: a
 rebuilt app is a new app, asked about again, even with the same bundle ID. So the app is built
 once and committed prebuilt, with its source and a manifest beside it, and changes only on
 purpose. When it does change, `switchboard upgrade` reloads the item while you're at the
-keyboard, so the one new prompt lands then rather than at an unattended login. The app runs
+keyboard, so the one new prompt lands then rather than at an unattended login, unless the
+item is holding the running server: reloading would end that server's access, so the new app
+waits for the next login (`login-item on` reloads it at once, at that cost). The app runs
 whatever command it's given, so any program running as you could start it and borrow
 Switchboard's permissions, Local Network and any folder access you granted it, just as it
 could script a terminal app that holds them; these permissions aren't a boundary against your
@@ -1428,7 +1457,11 @@ when it writes the item.
 
 `switchboard doctor` shows the item's state and what the last start at login did, and after a
 restore it names any monitor that came back but hasn't declared its loop again. A start at login
-that never finished, usually a login file waiting for input, shows as the item still running.
+that never finished, usually a login file waiting for input, shows as the item still running;
+one that finished and is holding its server shows as running beside it (only when launchd's
+job is the very one that started the hold, so a reload stuck in its login shell isn't
+mistaken for it), and a hold that ended while its server lives on (a reload, say) is named,
+with `doctor --lan` to test the server.
 
 ### When it starts fresh instead
 
