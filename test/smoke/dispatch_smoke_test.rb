@@ -35,6 +35,16 @@ module Switchboard
       YAML
     end
 
+    # The dispatch worker runs outside tmux, so killing the server doesn't stop it: let every
+    # build settle before the sandbox it writes into is removed, or the removal races it.
+    def teardown
+      wait_until("every dispatch settles before teardown", timeout: SLOW_SETUP + Creator::LAUNCH_GRACE + 15) do
+        Creation.all.all? { |r| %w[ready failed turn_done canceled].include?(r["state"]) }
+      end
+    ensure
+      super
+    end
+
     def new_worktree
       Dir.glob(File.join(path("worktrees"), "proj", "*")).find { |d| File.directory?(d) }
     end
