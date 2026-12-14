@@ -10,6 +10,21 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.97.3] — restart-stale reaches Remote Control sessions again (2026-12-14)
+
+### Fixed
+- `switchboard restart-stale` restarts sessions with Remote Control on again. Claude Code
+  2.1.341 lowercased its Remote Control menu's footer, so every such restart had ended
+  `[menu-unrecognized]` with nothing done.
+- A key now goes into that menu only when the whole menu is on screen: its heading, the
+  three options it always has and its footer directly below them. An old menu left above
+  another dialog never gets a key, whatever that dialog's footer says.
+- If Claude rewords the footer again, the menu is still closed with Esc as long as the
+  footer mentions Esc, and nothing in it is chosen. A menu that looks more different than
+  that gets no key at all, and the report says to press Esc there if it is still open.
+- A `[menu-unrecognized]` line names the file holding the screen that attempt kept, and
+  that file holds only the menu's own lines.
+
 ## [0.97.2] — Sessions started at login reach your local network again on macOS 27 (2026-12-14)
 
 ### Fixed
