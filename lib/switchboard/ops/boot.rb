@@ -31,15 +31,22 @@ module Switchboard
       found = Tmux.server_identity
       check_lan(status, launcher_id, out, sleeper, lan) if launcher_id
       found ||= Tmux.server_identity
+      ours = !found # from here on, a server that exists is one this run started
       settle = launcher_id ? ->(st) { verify_lan(st, out, in_server) } : ->(st) { st }
       code = start(status, found, out, err, sleeper, before, settle)
       folders.call(sleeper: sleeper) if nonce && launcher_id && code.zero?
       # Whatever the exit: a server this run started (a restore that didn't spawn, a sidebar
-      # that didn't come up) still loses its access the moment the app exits.
-      held(out, holder) if launcher_id && !found && Tmux.server_identity
+      # that didn't come up, an exception) still loses its access the moment the app exits.
+      held(out, holder) if launcher_id && ours && Tmux.server_identity
       code
     rescue StandardError => e
-      failed(status, "#{e.class}: #{e.message}", err)
+      code = failed(status, "#{e.class}: #{e.message}", err)
+      begin
+        held(out, holder) if launcher_id && ours && Tmux.server_identity
+      rescue StandardError
+        nil
+      end
+      code
     end
 
     # `before`: the last login start's server and hold, kept while that server lives, so doctor
@@ -201,7 +208,8 @@ module Switchboard
     # Records the hold's pid and the launcher's (launchd's job pid), so doctor can tell this
     # hold from a later job of the same item.
     def held(out, holder)
-      BootStatus.write(BootStatus.read.merge("hold" => Process.pid, "launcher" => Process.ppid))
+      # The server too: a failed start's record has none, and every hold check keys on it.
+      BootStatus.write(BootStatus.read.merge("hold" => Process.pid, "launcher" => Process.ppid, "server" => Tmux.server_identity))
       out.flush
       holder.call("sb-hold-#{Process.pid}")
     end

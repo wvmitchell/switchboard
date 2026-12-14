@@ -184,14 +184,21 @@ module Switchboard
       fake_boot { boot(lan: ->(**) { flunk "no launcher id" }) }
       assert_nil @held
 
-      # A boot that started the server but exits 1 still holds it.
+      # A boot that started the server but exits 1 (or raises) still holds it, and records the
+      # server, which every hold check keys on (a failed start's record has none otherwise).
       [-> { fake_boot { stub_method(Boot, :queue_restore, ->(_s) { "spawn_failed" }) { boot } } },
-       -> { fake_boot { stub_method(Tmux, :window_sidebar_pane, ->(_n) {}) { boot } } }].each do |run|
+       -> { fake_boot { stub_method(Tmux, :window_sidebar_pane, ->(_n) {}) { boot } } },
+       -> { fake_boot { stub_method(Tmux, :ensure_sidebar, ->(_n) { raise "boom" }) { boot } } }].each do |run|
         @held = nil
         ENV[LoginItem::ID_VAR] = "rev1"
         assert_equal 1, run.call.first
         refute_nil @held
-        assert_equal Process.pid, BootStatus.read["hold"]
+        rec = BootStatus.read
+        assert_equal [Process.pid, Process.ppid, "9-9"], rec.values_at("hold", "launcher", "server")
+        stub_method(Tmux, :server_identity, -> { "9-9" }) do
+          print = "\tstate = running\n\tpid = #{Process.ppid}\n"
+          stub_method(LoginItem, :launchctl, ->(*) { [print, "", Status.new(true)] }) { assert_equal :live, LoginItem.hold_state }
+        end
       end
     end
 
@@ -503,6 +510,16 @@ module Switchboard
             stub_method(Installer, :installed_bin?, -> { true }) do
               stub_method(Installer, :homebrew?, -> { false }) { refute LoginItem.refreshable?, "a clone never refreshes" }
               stub_method(Installer, :homebrew?, -> { true }) { assert LoginItem.refreshable?, "unloaded but current" }
+              stub_method(Installer, :homebrew?, -> { true }) do
+                stub_method(LoginItem, :status, -> { :loaded }) do
+                  stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+                    assert LoginItem.refreshable?, "a stale registration with no hold reloads"
+                    stub_method(LoginItem, :hold_state, ->(*) { :live }) do
+                      refute LoginItem.refreshable?, "a reload deferred for a live hold isn't unfinished setup"
+                    end
+                  end
+                end
+              end
             end
           end
         end
@@ -762,6 +779,10 @@ module Switchboard
               assert_match(/updated for your next login; not reloaded now, since reloading it ends the running tmux server's Local Network access/, line)
               refute_equal "old", File.read(LoginItem.plist_path)
               refute_includes calls, "bootout"
+              stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
+                assert_match(/the file changed and loads at your next login .*reloading it ends the running tmux server's/,
+                             CLI.login_item_status_line)
+              end
               stub_method(LoginItem, :loaded_current?, ->(*) { :stale }) do
                 out, = capture_io { Doctor.doctor_login_item(Config.new) }
                 assert_match(/loads at your next login; `switchboard login-item on` reloads it now, but reloading it ends/, out)

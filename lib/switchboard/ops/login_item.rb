@@ -420,7 +420,8 @@ module Switchboard
       return true if stale?
 
       case status
-      when :loaded then loaded_current? == :stale
+      # A reload deferred for a live hold isn't unfinished: the next login loads the file.
+      when :loaded then loaded_current? == :stale && hold_state != :live
       when :not_loaded then gui_session?
       else false
       end
