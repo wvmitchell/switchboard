@@ -1228,9 +1228,14 @@ those sessions the worker tries `/restart` anyway (it refuses at once and change
 so the day Claude keeps Remote Control across a restart this whole step simply stops
 happening), then types `/remote-control`, moves the menu that opens to Disconnect, restarts
 the session, and types `/remote-control` again, which reconnects at once. Keys go into that
-menu only when it is the last thing on screen and lists exactly the options it always has;
-anything else gets Esc and a report, and the screen is kept, cropped and without its links,
-to become the next test fixture.
+menu only when it has the menu's whole shape: the heading, exactly the options it always has
+with one cursor, and its footer directly below them as the last thing on screen. An old menu
+left in the scrollback above some other dialog never has that shape, so that dialog gets no
+key, whatever its own footer says. If Claude rewords the footer again, the menu is still
+closed with Esc as long as the new footer mentions Esc, but nothing in it is chosen; a menu
+without that shape gets no key at all. Either way the run reports it, and whatever of the menu
+is still on screen is kept, cropped to its own lines and without its links, to become the next
+test fixture; the report names the file.
 
 Turning someone's Remote Control off is the one step that could cut a person off, so it is
 the most guarded. It waits until the session has been quiet for five minutes, so a phone

@@ -829,6 +829,17 @@ safe today; each is narrow).
 
 ## Stale-session restart follow-ups
 
+- **Run each monitor check from a clean context.** *Why:* a monitor's conversation only
+  grows, and that context size, not restarts, is what its checks cost: 6-hour checks rebuild
+  76k–174k tokens each, a 30-minute monitor re-reads tens of millions of cached tokens a few
+  days in. The security monitor is piloting the playbook-only version (each check in a
+  subagent, state on disk). *Start in:* that pilot's two-week cache measurement; only if
+  monitors still grow, a `restart-stale --clear-self` that types `/clear` into the asker. It
+  must first answer: clearing the wrong conversation (bind it to the asker's pid, procStart
+  and session id), a crash or reboot between the clear and the next check losing the
+  heartbeat (`/restart` restores only cron jobs from the current transcript, so a job made
+  before a `/clear` is gone), and its size (reviews put it at 700–1,000 lines). **Priority:** P2.
+
 - **Don't restart onto a Claude version the monitor hasn't vetted.** *Why:* `restart-stale`
   moves every idle session to whatever is installed; a release that breaks a hook contract
   would reach all of them at once. Today the monitor orders it (grep the changelog, then
