@@ -273,7 +273,8 @@ module Switchboard
         "canary_failed" => ["the first restart didn't confirm, so the run stopped before touching other sessions",
                             "type /restart there, then rerun `switchboard restart-stale`"],
         "worker_error" => ["the restart worker stopped on an unexpected error", "rerun `switchboard restart-stale`"],
-        "menu_unrecognized" => ["the Remote Control menu didn't look as expected, so nothing was pressed", BY_HAND_RC],
+        "menu_unrecognized" => ["the Remote Control menu didn't look as expected, so no option was chosen",
+                                "if its menu is still open, press Esc there; then #{BY_HAND_RC}"],
         "restart_ceiling" => ["Remote Control was turned off but no quiet moment came to restart within half an hour, " \
                               "so it was turned back on", "rerun `switchboard restart-stale`"],
         "rc_reconnect_failed" => ["Remote Control didn't come back after the restart, so other Remote Control sessions " \
@@ -288,13 +289,15 @@ module Switchboard
 
       def dir = Restart.dir
 
-      def record(entry, kind, detail = nil)
+      # `capture`: the menu screen this attempt kept, if any.
+      def record(entry, kind, detail = nil, capture: nil)
         return if ENV["SWITCHBOARD_SANDBOX"] && kind.to_s.start_with?("skipped_")
         return unless KINDS.key?(kind.to_s)
 
         row = { "pid" => entry.pid, "proc_start" => entry.proc_start, "real" => entry.real, "label" => entry.label,
                 "kind" => kind.to_s, "running" => entry.running&.to_s, "target" => entry.target&.to_s,
-                "session_id" => entry.session_id, "pane" => entry.pane, "detail" => detail, "at" => Time.now.to_i }
+                "session_id" => entry.session_id, "pane" => entry.pane, "detail" => detail, "capture" => capture,
+                "at" => Time.now.to_i }
         old = read(entry.key)
         # Remote Control still off outranks whatever comes later (a give-up, a failed send): the
         # row keeps saying so, and names the later kind as well.
@@ -364,7 +367,8 @@ module Switchboard
         fix = "#{fix} (details in #{Worker.error_log})" if row["kind"] == "worker_error"
         where = row["pane"] ? " (pane #{row['pane']})" : ""
         versions = row["running"] && row["target"] ? ": on #{row['running']}, target #{row['target']}" : ""
-        "[#{row['kind'].tr('_', '-')}] #{row['label']}#{where}#{versions} — #{what}; #{fix}"
+        kept = row["capture"].is_a?(String) ? " (its screen is in #{row['capture'].sub(Dir.home, '~')})" : ""
+        "[#{row['kind'].tr('_', '-')}] #{row['label']}#{where}#{versions} — #{what}; #{fix}#{kept}"
       end
     end
 

@@ -58,7 +58,7 @@ module Switchboard
         return :waiting if now - pending["disconnect_at"].to_i < setting("MENU_WAIT", 60)
 
         screen = entry.pane && Tmux.capture_pane(entry.pane)
-        Menu.key(entry, "Escape") if screen && Menu.present?(screen)
+        Menu.key(entry, "Escape") if screen && Menu.closable?(screen)
         tries = pending["disconnect_tries"].to_i + 1
         if tries > 1
           Pending.delete(entry.key)
@@ -210,7 +210,7 @@ module Switchboard
 
           entry = Pending.entry(row)
           screen = entry.pane && Tmux.capture_pane(entry.pane)
-          Menu.key(entry, "Escape") if screen && Menu.present?(screen)
+          Menu.key(entry, "Escape") if screen && Menu.closable?(screen)
         rescue StandardError
           next
         end
@@ -282,47 +282,64 @@ module Switchboard
 
       # The RC menu, read from a `capture-pane -e` screen. Keys go only to a menu that is the
       # bottommost block on screen (an old one in the scrollback above a live dialog never
-      # counts) and lists exactly the three known options.
+      # counts) and lists exactly the three known options, its footer directly below them.
       module Menu
         HEADING = "Remote Control"
-        FOOTER = "Esc to close"
+        FOOTER = "esc to close" # any case: 2.1.341 lowercased it
         OPTIONS = ["Disconnect this session", "Show QR code", "Continue"].freeze
         DISCONNECT = 0
         ROW = /\A {2}(?:❯ | {2})(\S.*)\z/ # `  ❯ Continue` or `    Disconnect this session`
+        CROP_LINES = 12 # below the heading, when there's no menu shape to bound the capture
 
         module_function
 
-        # [heading index, footer index] of the bottommost menu, or nil.
-        def block(lines)
+        # The bottommost block when it has the menu's shape: the heading, then the exact options
+        # with one cursor, then (blanks aside) the footer line as the last thing on screen.
+        # { heading:, footer:, cursor:, known: } or nil. `known`: the footer is the one we know.
+        def shape(lines)
           footer = lines.rindex { |l| !l.strip.empty? } or return nil
-          return nil unless lines[footer].include?(FOOTER)
-
           heading = lines[0...footer].rindex { |l| l.strip == HEADING } or return nil
-          [heading, footer]
+          body = lines[(heading + 1)...footer]
+          first = body.index { |l| l.match?(ROW) } or return nil
+          return nil unless body[first..].all? { |l| l.strip.empty? || l.match?(ROW) }
+
+          rows = body[first..].grep(ROW)
+          cursors = rows.each_index.select { |i| rows[i].lstrip.start_with?("❯ ") }
+          return nil unless rows.map { |l| l.match(ROW)[1].split(/\s{2,}/).first } == OPTIONS && cursors.size == 1
+
+          { heading: heading, footer: footer, cursor: cursors.first, known: lines[footer].downcase.include?(FOOTER) }
         end
 
-        def present?(screen) = !block(plain(screen)).nil?
+        # The known menu: what every key but Esc needs.
+        def present?(screen) = shape(plain(screen))&.[](:known) == true
+
+        # The menu's shape under a footer we don't know that still reads as a key-hint line:
+        # enough to close it with Esc, never to pick an option.
+        def closable?(screen)
+          lines = plain(screen)
+          found = shape(lines) or return false
+          found[:known] || lines[found[:footer]].match?(/\besc\b/i)
+        end
 
         # { options:, cursor: } or :unrecognized.
         def parse(screen)
-          lines = plain(screen)
-          found = block(lines) or return :unrecognized
-          heading, footer = found
-          rows = lines[(heading + 1)...footer].filter_map { |l| l.match(ROW) && l }
-          options = rows.map { |l| l.match(ROW)[1].split(/\s{2,}/).first }
-          cursors = rows.each_index.select { |i| rows[i].lstrip.start_with?("❯ ") }
-          return :unrecognized unless options == OPTIONS && cursors.size == 1
-
-          { options: options, cursor: cursors.first }
+          found = shape(plain(screen))
+          found&.[](:known) ? { options: OPTIONS, cursor: found[:cursor] } : :unrecognized
         end
 
         def plain(screen) = PaneKeys::Box.cells(screen).map { |l| l.map(&:first).join.rstrip }
 
-        # The bottommost menu only, with links and session ids cut: what a failed parse keeps.
+        # What a failed parse keeps, links and session ids cut: the bottommost menu, heading to
+        # footer; with no menu shape, the bottommost heading and a few lines below it; with no
+        # heading, nothing.
         def crop(screen)
           lines = plain(screen)
-          found = block(lines) or return nil # no menu: nothing of the screen is kept
-          from, to = found
+          if (found = shape(lines))
+            from, to = found.values_at(:heading, :footer)
+          else
+            from = lines.rindex { |l| l.strip == HEADING } or return nil
+            to = [from + CROP_LINES, lines.rindex { |l| !l.strip.empty? }].min
+          end
           lines[from..to].join("\n").gsub(%r{https?://\S+}, "<redacted>").gsub(/session_\w+/, "<redacted>")
         end
 
@@ -361,7 +378,8 @@ module Switchboard
         # now, else keep the row so the next worker's take_over closes it. RC was never touched.
         def late(entry)
           screen = Tmux.capture_pane(entry.pane)
-          if screen && present?(screen) && key(entry, "Escape")
+          capture(entry, screen) if screen
+          if screen && closable?(screen) && key(entry, "Escape")
             Pending.delete(entry.key)
           else
             Pending.write(entry, "had_rc" => false, "menu_late" => true)
@@ -379,8 +397,8 @@ module Switchboard
           ok ? screen : nil
         end
 
-        # No Disconnect was pressed: close the menu (Esc only, never a back-out inside a menu),
-        # keep the screen for the next fixture, and drop Pending (RC was never touched).
+        # No Disconnect was pressed: close the menu if `key` allows Esc (never a back-out inside
+        # a menu), keep the screen for the next fixture, and drop Pending (RC was never touched).
         def unrecognized(entry, screen, escape: true)
           key(entry, "Escape") if escape
           capture(entry, screen) if screen
@@ -388,17 +406,25 @@ module Switchboard
           :menu_unrecognized
         end
 
+        # Keep the screen for the next fixture; the path waits for this attempt's Outcome.
         def capture(entry, screen)
-          dir = File.join(Restart.dir, ".unrecognized")
-          text = crop(screen) or return
-          MarkerBlock.atomic_write(File.join(dir, "#{entry.key}.txt"), text, mode: 0o600, follow: false)
+          text = crop(screen) or return nil
+          path = File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt")
+          MarkerBlock.atomic_write(path, text, mode: 0o600, follow: false)
+          captures[entry.key] = path
         rescue StandardError
           nil
         end
 
+        def captures = (@captures ||= {})
+
+        # The capture this attempt wrote, once: an Outcome never names an older one.
+        def take_capture(key) = captures.delete(key)
+
         # One key into the menu: the same Claude in front, the session waiting on it, nobody at
         # the pane, no tmux mode or synchronized panes, and the menu still the bottommost block
         # (for the Enter on Disconnect: still exactly the known menu, its cursor on Disconnect).
+        # Esc alone also goes to the menu's shape under a footer we don't know (`closable?`).
         def key(entry, name, disconnect: false)
           return false if Worker.stopping? && name != "Escape"
 
@@ -409,7 +435,8 @@ module Switchboard
                               row[:in_mode] == false && row[:synchronized] == false
           return false unless Claude.current(entry.pid)&.[](:status) == ClaudeSessions::WAITING_STATUS &&
                               Claude.still_claude?(entry.pid, entry.proc_start, tty)
-          return false unless (screen = Tmux.capture_pane(entry.pane)) && present?(screen)
+          return false unless (screen = Tmux.capture_pane(entry.pane))
+          return false unless name == "Escape" ? closable?(screen) : present?(screen)
           return false if disconnect && parse(screen).then { |m| !m.is_a?(Hash) || m[:cursor] != DISCONNECT }
 
           Tmux.send_keys(entry.pane, name)

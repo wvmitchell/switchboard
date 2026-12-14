@@ -173,7 +173,9 @@ tracks these lines; update them when you re-verify one.
   `/remote-control` on a connected session opens a menu (Disconnect this session / Show QR
   code / Continue, the cursor on Continue, status `waiting` while open) and on a
   disconnected one reconnects at once with a new bridge id. Verified live on Claude Code
-  2.1.335 → 2.1.337.
+  2.1.335 → 2.1.337. Since 2.1.341 the menu's footer is lowercase (`↑/↓ to navigate · enter
+  to select · esc to close`), its heading, options and cursor unchanged (checked live on
+  2.1.346, 2026-12-13).
 - **Resume** (`ResumeRecord`): `claude --resume <id> '<prompt>'` and `codex resume <id> <flags>
   '<prompt>'` reopen a killed conversation and deliver the prompt; `--remote-control` goes
   BEFORE `--resume` (its optional name swallows a following prompt). Claude's SessionEnd

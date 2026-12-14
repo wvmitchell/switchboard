@@ -415,7 +415,7 @@ module Switchboard
           prog[:retryable] = true
           return :canary_failed unless canary
         when :menu_unrecognized, :restart_ceiling, :rc_left_off
-          finish(entry, prog, result)
+          finish(entry, prog, result, capture: RemoteControl::Menu.take_capture(entry.key))
           RemoteControl::Pending.delete(entry.key) if result == :rc_left_off
           if result == :rc_left_off
             @left_off << entry.label
@@ -433,8 +433,8 @@ module Switchboard
         nil
       end
 
-      def finish(entry, prog, kind)
-        Outcome.record(entry, kind)
+      def finish(entry, prog, kind, capture: nil)
+        Outcome.record(entry, kind, capture: capture)
         prog[:done] = true
       end
 

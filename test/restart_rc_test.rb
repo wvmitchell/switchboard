@@ -24,10 +24,17 @@ module Switchboard
 
     def teardown
       ENV.keys.grep(/\ASWITCHBOARD_RESTART_/).each { |k| ENV.delete(k) }
+      Menu.captures.clear
       super
     end
 
     def fixture = File.read(File.join(FIXTURES, "rc_menu_continue.txt"))
+    def fixture_346 = File.read(File.join(FIXTURES, "rc_menu_continue_2_1_346.txt"))
+
+    # The 2.1.346 menu with its footer line replaced.
+    def with_footer(footer)
+      Menu.plain(fixture_346).join("\n").sub("↑/↓ to navigate · enter to select · esc to close", "  #{footer}")
+    end
 
     # The real capture (as plain text) with the cursor on option `index`.
     def menu_at(index)
@@ -60,7 +67,116 @@ module Switchboard
     def test_an_old_menu_above_a_live_dialog_authorizes_nothing
       screen = "#{fixture}\n  Do you want to allow this command?\n  ❯ 1. Yes\n    2. No\n"
       refute Menu.present?(screen)
+      refute Menu.closable?(screen)
       assert_equal :unrecognized, Menu.parse(screen)
+    end
+
+    # Value: protects=RC sessions restart again on 2.1.341+, whose footer is lowercase;
+    # fails_when=the footer is matched by case and every RC restart ends menu_unrecognized;
+    # why_new=the footer changed; seam=a real 2.1.346 capture; no_claim=later versions
+    def test_the_lowercase_footer_is_the_known_menu
+      assert_equal({ options: Menu::OPTIONS, cursor: 2 }, Menu.parse(fixture_346))
+      assert Menu.present?(fixture_346)
+      crop = Menu.crop(fixture_346)
+      assert crop.start_with?("  Remote Control")
+      assert crop.end_with?("esc to close"), "heading, options and footer"
+      refute_match(%r{https?://|session_}, crop)
+    end
+
+    # Value: protects=no key reaches a dialog drawn under an old menu, even one whose own footer
+    # reads like ours; fails_when=the footer alone decides, so Esc cancels the user's dialog;
+    # why_new=the shape check; seam=real captures; no_claim=every dialog Claude draws
+    def test_an_old_menu_above_a_dialog_with_its_own_esc_footer_gets_no_key
+      [fixture, fixture_346].each do |menu|
+        ["enter to confirm · esc to cancel", "esc to close"].each do |footer|
+          screen = "#{menu}\n  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n\n  #{footer}\n"
+          refute Menu.present?(screen), footer
+          refute Menu.closable?(screen), footer
+          assert_equal :unrecognized, Menu.parse(screen)
+        end
+        # A dialog with no option rows of its own: only the lines between options and footer tell.
+        screen = "#{menu}\n  Name this session:\n  > draft\n\n  esc to close\n"
+        refute Menu.present?(screen)
+        refute Menu.closable?(screen)
+      end
+    end
+
+    # Value: protects=a footer reworded again can still be closed, but never chosen from;
+    # fails_when=an unknown footer gets Up or Enter, or a footer without Esc gets any key;
+    # why_new=closable?; seam=FakeRCPane; no_claim=what a future footer says
+    def test_an_unknown_footer_gets_esc_only_and_only_if_it_mentions_esc
+      screen = with_footer("↑/↓ navigate · ⏎ choose · Esc dismiss")
+      assert Menu.closable?(screen)
+      refute Menu.present?(screen)
+      assert_equal :unrecognized, Menu.parse(screen)
+      fake = FakeRCPane.new
+      fake.menu = 0
+      fake.status = "waiting"
+      fake.menu_screen = screen
+      with_pane(fake) do
+        refute Menu.key(entry, "Up")
+        refute Menu.key(entry, "Enter", disconnect: true)
+        assert Menu.key(entry, "Escape")
+      end
+      assert_equal [["Escape"]], fake.keys
+
+      quiet = with_footer("q to quit")
+      refute Menu.closable?(quiet)
+      refute Menu.closable?(with_footer("↑/↓ to describe · enter to pick")), "esc inside a word isn't Esc"
+      fake = FakeRCPane.new
+      fake.menu = 0
+      fake.status = "waiting"
+      fake.menu_screen = quiet
+      with_pane(fake) { refute Menu.key(entry, "Escape") }
+      assert_empty fake.keys
+    end
+
+    # Value: protects=every path that closes a menu honours the unknown-footer rule;
+    # fails_when=late, take_over or disconnect_pending press Esc on a footer without it, or
+    # leave a closable menu open; why_new=closable? at each Esc site; seam=FakeRCPane
+    def test_late_take_over_and_disconnect_pending_close_an_unknown_footer_only_with_esc
+      { "Esc dismiss" => true, "q to quit" => false }.each do |footer, closes|
+        fake = FakeRCPane.new
+        fake.menu_screen = with_footer(footer)
+        result = with_pane(fake) do
+          Restart::RemoteControl.visit(entry) # /restart refused
+          Restart::RemoteControl.visit(entry) # /remote-control: the menu, but not the known one
+        end
+        assert_equal :menu_unrecognized, result
+        assert_equal closes, fake.keys.include?(["Escape"]), "late: #{footer}"
+        refute_includes fake.keys, ["Up"]
+        assert_equal "bridge-1", fake.bridge
+        assert_includes File.read(Menu.take_capture(entry.key)), footer, "late keeps the screen"
+        assert_equal !closes, Pending.read(entry.key)&.[]("menu_late") == true, "an open menu is left for take_over"
+
+        fake = FakeRCPane.new
+        fake.menu = 1
+        fake.status = "waiting"
+        fake.menu_screen = with_footer(footer)
+        with_pane(fake) do
+          Pending.write(entry, "had_rc" => true, "disconnect_sent" => false)
+          Restart::RemoteControl.take_over
+        end
+        assert_equal closes ? [["Escape"]] : [], fake.keys, "take_over: #{footer}"
+
+        fake = FakeRCPane.new
+        fake.menu = 1
+        fake.status = "waiting"
+        fake.menu_screen = with_footer(footer)
+        with_pane(fake) do
+          Pending.write(entry, "had_rc" => true, "disconnect_sent" => true, "disconnect_at" => 0)
+          Restart::RemoteControl.visit(entry)
+        end
+        assert_equal closes ? [["Escape"]] : [], fake.keys, "disconnect_pending: #{footer}"
+        Pending.delete(entry.key)
+      end
+    end
+
+    def test_late_with_no_menu_keeps_no_capture
+      fake = FakeRCPane.new
+      with_pane(fake) { assert_equal :menu_unrecognized, Menu.late(entry) }
+      assert_nil Menu.take_capture(entry.key)
+      refute File.exist?(File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt"))
     end
 
     def test_a_kept_capture_is_the_menu_alone_with_links_cut
@@ -68,6 +184,23 @@ module Switchboard
       assert crop.start_with?("  Remote Control")
       refute_match(%r{https?://|session_}, crop)
       refute_includes crop, "Claude Code v", "nothing above the menu"
+    end
+
+    # Value: protects=a screen with a heading but no menu shape keeps the heading and at most
+    # CROP_LINES below it, links cut; fails_when=the bound is dropped or inverted and the capture
+    # keeps the conversation under it; why_new=the no-shape fallback is new; seam=none;
+    # no_claim=what a real unknown screen looks like (synthetic lines)
+    def test_a_capture_with_no_menu_shape_is_bounded_below_its_heading
+      below = (1..30).map { |i| "  line #{i} https://claude.ai/code/session_x#{i}" }
+      crop = Menu.crop((["older output", "  Remote Control"] + below).join("\n"))
+      lines = crop.split("\n")
+      assert_equal "  Remote Control", lines.first
+      assert_equal Menu::CROP_LINES + 1, lines.size
+      refute_includes crop, "older output"
+      refute_match(%r{https?://|session_}, crop)
+
+      short = Menu.crop("  Remote Control\n  Share this session\n\n\n")
+      assert_equal "  Remote Control\n  Share this session", short, "ends at the last non-blank line"
     end
 
     # --- one session's cycle ---
@@ -253,7 +386,8 @@ module Switchboard
       refute(fake.keys.any? { |k| k == [:literal, "/remote-control"] })
     end
 
-    def test_an_unrecognized_menu_gets_escape_only_and_keeps_a_cropped_capture
+    # A changed option set isn't the menu's shape: no key at all, the screen kept for a fixture.
+    def test_an_unrecognized_menu_gets_no_key_and_keeps_a_cropped_capture
       fake = FakeRCPane.new
       fake.menu_screen = fixture.sub("Show QR code", "Share this session")
       result = nil
@@ -264,11 +398,11 @@ module Switchboard
         end
       end
       assert_equal :menu_unrecognized, result
-      assert_includes fake.keys, ["Escape"]
-      refute_includes fake.keys, ["Up"]
+      assert_equal [[:literal, "/restart"], ["Enter"], [:literal, "/remote-control"], ["Enter"]], fake.keys
       assert_equal "bridge-1", fake.bridge, "RC was never touched"
-      assert_nil Pending.read(entry.key)
+      assert Pending.read(entry.key)["menu_late"], "left for take_over, which also won't press"
       capture = File.join(Restart.dir, ".unrecognized", "#{entry.key}.txt")
+      assert_includes File.read(capture), "Share this session"
       assert_equal 0o600, File.stat(capture).mode & 0o777
       refute_match(/session_|https?:/, File.read(capture))
     end
@@ -833,6 +967,27 @@ module Switchboard
         end
       end
       [result, visited]
+    end
+
+    # Value: protects=a menu_unrecognized line points at the screen this attempt kept, never an
+    # older one; fails_when=the path is missing, or a session with no capture names another's;
+    # why_new=Outcome capture key; seam=stubbed visits; no_claim=the capture's content
+    def test_a_menu_unrecognized_outcome_names_only_its_own_capture
+      a = rc(1, "app/a")
+      b = rc(2, "app/b")
+      kept = File.join(Restart.dir, ".unrecognized", "#{a.key}.txt")
+      run_rc_worker([a, b], lambda { |e, visited|
+        Menu.captures[e.key] = kept if e.pid == 1 && visited.count(1) == 1
+        :menu_unrecognized
+      })
+      rows = Restart::Outcome.all.to_h { |o| [o["pid"], o] }
+      assert_equal kept, rows[1]["capture"]
+      assert kept.start_with?(Dir.home), "the sandbox keeps state under HOME"
+      assert Restart::Outcome.line(rows[1]).end_with?("(its screen is in ~#{kept.delete_prefix(Dir.home)})"),
+             "names the file it kept, home as ~"
+      assert_nil rows[2]["capture"]
+      refute_includes Restart::Outcome.line(rows[2]), "its screen is in"
+      assert_empty Menu.captures, "taken once"
     end
 
     # Value: protects=with only RC sessions owed, the first one is the install's canary and the
