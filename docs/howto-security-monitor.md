@@ -56,9 +56,9 @@ and follows it. Edit it like any other doc, in a PR.
 re-arms itself: every check, if `cron.armed_at` is more than 29 days old (or `CronList`
 no longer shows `cron.id`), it creates a fresh job with the same schedule and prompt,
 deletes the old one, and records the new id. An in-place `/restart` (what
-`switchboard restart-stale` types) keeps the session's jobs, so after one just check
-`CronList` and re-arm only if the job is gone. After a new session (Claude quit and
-started again), start the monitor again from step 1.
+`switchboard restart-stale` types) keeps only the jobs created in the current
+conversation, so after one check `CronList` and re-arm if the job is gone. After a new
+session (Claude quit and started again), start the monitor again from step 1.
 
 The schedule only fires while the session is idle. After a long working session in the
 monitor's workspace, run a check by hand instead of assuming one ran.
@@ -86,7 +86,8 @@ Not everything needs looking at every 6 hours. What the maintainer or a merge ca
 runs every check; upstream releases and advisories can wait for the morning:
 
 - **Every check**: secret scanning, [repo health](#3-repo-health), the
-  [local install](#4-local-install) and [agent dispatch](#5-agent-dispatch).
+  [local install](#4-local-install) (its restart runs once a day, unless a security fix
+  can't wait) and [agent dispatch](#5-agent-dispatch).
 - **Morning (the 06:xx check)**: also the rest of [security](#1-security) and
   [upstream drift](#2-upstream-contract-drift), then a digest of what surfaced since
   yesterday, even items below the notify bar on their own.
@@ -372,14 +373,33 @@ gh issue list -R wvmitchell/switchboard -L 100 --json number,title
 - `switchboard doctor 2>&1 | grep -v '✓'`, against the baselined warnings. Only a NEW
   warning is a finding; a known one the maintainer has chosen to live with (say, codex
   hooks not yet trusted in `/hooks`) stays in the baseline and isn't re-reported.
-- **Restart stale agent sessions**, every check: `switchboard restart-stale`. With
-  nothing to restart it types nothing, and its last line says so. Otherwise it restarts every Claude
-  session running an older version than the installed one, in the background, this
-  monitor's own session last. Exit 3 or 4 is a finding with its `[token]`. On the next
-  check, any `agent restart:` line in `doctor` is a finding, never baselined: each names
-  its fix. Sessions with Remote Control on are restarted too, after the others, with
-  Remote Control turned off and back on; this monitor's own session (which has Remote
-  Control) goes last, and its schedule survives the restart.
+- **Restart stale agent sessions, once a day**: `switchboard restart-stale` restarts
+  every Claude session running an older version than the installed one, in the
+  background, this monitor's own session last. With nothing to restart it types nothing,
+  and its last line says so. Claude ships several releases a day, and each restart
+  rebuilds that session's context at full price, so the monitor batches them:
+  - **When:** on the first check at or after 04:00 local time whose date is later than
+    `restart.last_run` (a local `YYYY-MM-DD` in the state file), or when that key is
+    missing. In practice that's the 06:xx check.
+  - **Record the date only on exit 0.** Exit 3 or 4 is a finding with its `[token]`, and
+    without a recorded date the next check tries again.
+  - **A security fix can't wait for tomorrow.** Every check compares the installed Claude
+    Code version (`claude --version`) with `claude.seen_version`, and reads the release
+    notes of every version in between, not just the newest. If any of them fixes a
+    security issue, run `restart-stale` that check, and on exit 0 record
+    `restart.security_version`. Once every version in between has been read, set
+    `claude.seen_version` to the installed one. A version whose notes aren't published
+    yet stays unresolved: leave `claude.seen_version` where it was so the next check
+    reads it again.
+  - **After every restart, check the heartbeat.** The monitor's own session restarts too,
+    so confirm its job is still in `CronList`, and re-arm per [Keep it
+    armed](#keep-it-armed) if it isn't.
+  - Ordinary sessions restart at most once a day as well. That is intended: a day behind
+    on a release costs less than the context rebuilds.
+
+  On every check, any `agent restart:` line in `doctor` is a finding, never baselined:
+  each names its fix. Sessions with Remote Control on are restarted too, after the
+  others, with Remote Control turned off and back on.
 - A "leftover file(s) from deleted workspaces" ✗ is never baselined: it's fixable. Raise
   it once in the digest with its `switchboard prune` fix, and don't run `prune` yourself.
 
