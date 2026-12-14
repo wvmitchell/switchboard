@@ -13,13 +13,15 @@ module Switchboard
 
     module_function
 
-    # Returns the exit code; one line on `out`, failures on `err`. `lan` and `folders` are the
-    # Local Network check and the folder pass, injectable for tests.
+    # Returns the exit code; one line on `out`, failures on `err`. `lan`, `in_server`,
+    # `folders` and `holder` are the Local Network checks, the folder pass and the hold,
+    # injectable for tests.
     def run(origin:, out: $stdout, err: $stderr, sleeper: ->(s) { sleep s }, lan: LanProbe.method(:check),
-            folders: method(:touch_folders))
+            in_server: LanProbe.method(:in_server), folders: method(:touch_folders), holder: method(:hold))
       launcher_id = ENV.delete(LoginItem::ID_VAR) # read, then kept out of every pane tmux starts
       ENV.delete(LoginItem::OPT_OUT_VAR)
       nonce = BootRequest.consume
+      before = (launcher_id && BootStatus.last_login&.slice("server", "hold")) || {}
       status = { "at" => Time.now.to_i, "origin" => origin.to_s, "outcome" => "starting", "nonce" => nonce }.compact
       BootStatus.write(status)
       return failed(status, "tmux isn't on PATH (#{ENV['PATH']})", err) unless tmux_on_path?
@@ -29,15 +31,20 @@ module Switchboard
       found = Tmux.server_identity
       check_lan(status, launcher_id, out, sleeper, lan) if launcher_id
       found ||= Tmux.server_identity
-      code = start(status, found, out, err, sleeper)
+      code = start(status, found, out, err, sleeper, before)
+      verify_lan(out, in_server) if launcher_id && code.zero?
       folders.call(sleeper: sleeper) if nonce && launcher_id && code.zero?
+      held(out, holder) if launcher_id && code.zero? && !found && BootStatus.read&.dig("outcome") == "started"
       code
     rescue StandardError => e
       failed(status, "#{e.class}: #{e.message}", err)
     end
 
-    def start(status, found, out, err, sleeper)
+    # `before`: the last login start's server and hold, kept while that server lives, so doctor
+    # can still say its hold ended (a reload's bootout) after this run rewrites the record.
+    def start(status, found, out, err, sleeper, before = {})
       if Tmux.has_session?(Tmux::HOME)
+        status = status.merge(before) if before["hold"] && before["server"] == Tmux.server_identity
         restore = queue_restore(sleeper)
         return finish(status, "already_running", restore, out, "switchboard is already running; #{describe(restore)}")
       end
@@ -123,6 +130,7 @@ module Switchboard
     SIGNALS = %w[TERM INT HUP].freeze
     LAN_WHAT = {
       "allowed" => "sessions started now may use your local network",
+      "refused" => "this process may use your local network, but a test packet from the tmux server was refused (errno 65)",
       "undecided" => "macOS hasn't let Switchboard reach your local network yet (its prompt may be waiting, or it was denied)",
       "offline" => "no network yet, so Local Network wasn't checked",
       "unchecked" => "Local Network couldn't be checked"
@@ -132,6 +140,8 @@ module Switchboard
                      "switch Switchboard off and on in System Settings > Privacy & Security > Local Network, which applies " \
                      "from the next start of the tmux server (log out and in, or restart tmux when nothing in it needs to " \
                      "keep running); then check with `switchboard doctor --lan`",
+      "refused" => "run `switchboard doctor --lan`, which names what it can prove; a server switchboard didn't start at login " \
+                   "has the access of whatever started it",
       "offline" => "once the network is up, run `switchboard doctor --lan`; if it reports a refused packet, see " \
                    "reference-cli.md#lan-check-undecided",
       "unchecked" => "run `switchboard doctor --lan` to check again"
@@ -153,6 +163,46 @@ module Switchboard
       line = "[lan-#{outcome}] #{LAN_WHAT.fetch(outcome, outcome)}; waited #{result['waited']}s, errno #{result['errno'] || 'none'}"
       line += "; fix: #{LAN_FIX[outcome]}" if LAN_FIX[outcome]
       "#{line} (reference-cli.md#lan-check-#{outcome})"
+    end
+
+    # The boot process's answer says nothing about the server it then starts or finds (one
+    # started from a terminal, or one whose launcher was booted out), so ask from inside it:
+    # the server's definite answer settles allowed vs refused.
+    def verify_lan(out, in_server)
+      rec = BootStatus.read
+      lan = rec&.dig("lan") or return
+      word = in_server.call
+      outcome = case word
+                when "0" then "allowed"
+                when "65" then lan["outcome"] == "allowed" ? "refused" : lan["outcome"]
+                else lan["outcome"]
+                end
+      changed = outcome != lan["outcome"]
+      lan = lan.merge("server" => word, "outcome" => outcome)
+      lan = lan.merge("errno" => word.to_i) if changed
+      BootStatus.write(rec.merge("lan" => lan))
+      out.puts lan_line(lan) if changed
+    end
+
+    # ---- the hold (only for a launcher item that started the server) ----
+
+    # macOS 27 credits the server with Switchboard.app's Local Network permission only while
+    # the app is alive, and the app lives exactly as long as its child: this process. So boot
+    # ends by becoming a tiny shell that waits on the server (a `wait-for` client is no
+    # attached client, and returns when the server exits). A TERM (bootout, logout) ends it
+    # and its client, never the server; every end exits 0, so launchd's last exit reads clean.
+    HOLD = 'trap \'kill "$c" 2>/dev/null; exit 0\' TERM INT HUP; tmux -u wait-for "$1" & c=$!; wait "$c"; exit 0'
+
+    def held(out, holder)
+      BootStatus.write(BootStatus.read.merge("hold" => Process.pid))
+      out.flush
+      holder.call("sb-hold-#{Process.pid}")
+    end
+
+    def hold(channel)
+      raise "the hold would replace a test process" unless ENV["SWITCHBOARD_NO_LAUNCHCTL"].to_s.empty?
+
+      exec("/bin/sh", "-c", HOLD, "switchboard-hold", channel)
     end
 
     # A bootout during the wait ends boot with a signal Ruby's rescue never sees: record it

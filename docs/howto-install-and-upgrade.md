@@ -242,7 +242,15 @@ one). It ends with one line:
 
 - **sent**: the permission is fine; retry your command (a VPN or the device itself may be the
   problem).
-- **refused**: answer the prompt if one is waiting on the Mac's screen. Otherwise, in System
+- **refused**, with a line saying Switchboard.app no longer runs beside the tmux server it
+  started: on macOS 27 the server's access ends when the app stops, and the app stops when the
+  login item is reloaded (`login-item on`, an `upgrade` that rewrote it) or switched off. Log
+  out and in, or, when nothing in tmux needs to keep running, `tmux kill-server` and then
+  `launchctl kickstart -k gui/$(id -u)/com.github.wvmitchell.switchboard`.
+  If you upgraded from a `switchboard` whose login item exited after starting the server, the
+  server running now lost its access when that login finished, and the upgrade can't give it
+  back: do the same once.
+- **refused** otherwise: answer the prompt if one is waiting on the Mac's screen. Otherwise, in System
   Settings > Privacy & Security > Local Network, switch Switchboard off and on (it can show on
   while denied). That applies from the next start of the tmux server: log out and in, or
   restart tmux when nothing in it needs to keep running. Restarting tmux ends every job in it,

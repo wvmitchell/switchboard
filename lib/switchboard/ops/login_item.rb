@@ -509,7 +509,7 @@ module Switchboard
                         "fix: run `switchboard resume-all` (reference-cli.md#start-at-login-boot-failed)"]]
       end
       if rec["outcome"] == "already_running" || rec["server_found"]
-        what = "start at login: a tmux server was already running; it keeps its current Local Network access until its next start"
+        what = "start at login: a tmux server was already running, so its sessions keep whatever Local Network access that server has"
         return [0, [[what, lan].compact.join("; ")], []]
       end
       [0, [["start at login: running in the background; run `switchboard` to attach", lan].compact.join("; ")], []]
@@ -519,6 +519,7 @@ module Switchboard
       case lan&.dig("outcome")
       when nil then nil
       when "allowed" then "Local Network: allowed"
+      when "refused" then "Local Network: refused in the tmux server (errno 65); run `switchboard doctor --lan` for the fix"
       when "undecided"
         "Local Network: undecided after #{lan['waited']}s (answer the prompt on this Mac's screen, or switch Switchboard off and on " \
           "in System Settings > Privacy & Security > Local Network)"

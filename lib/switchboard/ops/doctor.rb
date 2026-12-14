@@ -196,11 +196,37 @@ module Switchboard
         puts row(false, "login item: launchd still runs an older copy of it than the file — run `switchboard login-item on` to reload it")
       end
       job = launchd_job
-      puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input " \
-           "(or waiting on the Local Network prompt); test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}" if job[:state] == "running"
+      doctor_hold(job)
       doctor_last_exit(job[:exit])
       puts "  #{Marks.note} login item: run `switchboard doctor --lan` to test Local Network from the tmux server" if launcher
       doctor_restored_monitors(config)
+    end
+
+    # A finished launcher boot that started the server stays running beside it (Boot#held),
+    # because macOS 27 credits the server with Switchboard.app's access only while the app
+    # lives. So a running job is healthy then, and a stopped one has cost the server its access.
+    def doctor_hold(job)
+      boot = BootStatus.last_login
+      ours = boot&.dig("hold") && boot["outcome"] != "starting" && boot["server"] == Tmux.server_identity
+      if job[:state] == "running" && ours
+        puts row(true, "login item: Switchboard.app runs beside the tmux server it started, keeping that server's Local Network access")
+      elsif job[:state] == "running"
+        puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input " \
+             "(or waiting on the Local Network prompt); test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}"
+      elsif ours
+        puts "  #{Marks.note} login item: #{HOLD_LOST}; check with `switchboard doctor --lan`"
+      end
+    end
+
+    HOLD_LOST = "Switchboard.app no longer runs beside the tmux server it started (the login item was reloaded or stopped " \
+                "since), and on macOS 27 and later the server's Local Network access ends with it"
+
+    # Did this server's hold end? Only a fact when the last login item start held this server.
+    def hold_lost?
+      boot = BootStatus.last_login
+      return false unless boot&.dig("hold") && boot["server"] == Tmux.server_identity
+
+      launchd_job[:state] != "running"
     end
 
     # 126/127 come from zsh too (it couldn't exec switchboard), so only the launcher's own
@@ -254,7 +280,7 @@ module Switchboard
 
     # Tests from inside the server (doctor itself runs under the terminal, which proves
     # nothing about the panes). Ends with one result token, and returns its exit code.
-    def doctor_lan(probe: method(:lan_probe_in_server))
+    def doctor_lan(probe: -> { LanProbe.in_server(LAN_CAP) })
       return lan_result("unchecked", "not macOS: Local Network permission is macOS only") unless LoginItem.macos?
       return lan_result("unchecked", "no tmux server running; nothing to test (start one with `switchboard`)") unless Tmux.server_identity
 
@@ -288,6 +314,10 @@ module Switchboard
       upgrade = Installer.homebrew? && Installer.installed_bin? ? "`switchboard upgrade`" : "`switchboard upgrade` from the installed switchboard"
       return ["the login item uses the old shape: run #{upgrade}"] if shape == :old
       return ["Switchboard.app is missing: brew reinstall wvmitchell/switchboard/switchboard"] if shape == :missing
+      if hold_lost?
+        return ["#{HOLD_LOST}: it comes back when the login item starts the tmux server again: log out and in, or, when " \
+                "nothing in tmux needs to keep running, `tmux kill-server` then `launchctl kickstart -k #{LoginItem.service}`"]
+      end
       if shape == :launcher && File.executable?(args.first)
         now = LoginItem.revision(args.first)
         return ["the launcher changed: run #{upgrade} to reload it (macOS may ask again)"] if now && now != data.dig("EnvironmentVariables", LoginItem::ID_VAR)
@@ -306,33 +336,6 @@ module Switchboard
     end
 
     def tmux_socket = `tmux -u display-message -p '\#{socket_path}' 2>/dev/null`.strip
-
-    # One `run-shell` of the hidden subcommand: its last line, or "timeout".
-    def lan_probe_in_server(cap = LAN_CAP)
-      out, w = IO.pipe
-      pid = Process.spawn("tmux", "-u", "run-shell", "#{Shellwords.escape(ENV['SWITCHBOARD_BIN'].to_s)} __lan-probe", out: w, err: File::NULL)
-      w.close
-      Timeout.timeout(cap) do
-        text = out.read
-        Process.wait(pid)
-        text.to_s.lines.last.to_s.strip
-      end
-    rescue Timeout::Error
-      reap(pid)
-      "timeout"
-    rescue SystemCallError
-      "timeout"
-    ensure
-      out&.close
-    end
-
-    # The client may have exited on its own just as the cap fired.
-    def reap(pid)
-      Process.kill("KILL", pid)
-      Process.wait(pid)
-    rescue SystemCallError
-      nil
-    end
 
     # launchd's view of the job: its state and last exit code, from `launchctl print`.
     def launchd_job

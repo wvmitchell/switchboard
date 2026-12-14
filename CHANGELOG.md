@@ -10,6 +10,23 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.97.2] — Sessions started at login reach your local network again on macOS 27 (2026-12-14)
+
+### Fixed
+- On macOS 27, sessions started at login couldn't reach devices on your local network
+  (`No route to host`, errno 65) though Switchboard was allowed in System Settings. macOS 27
+  gives the tmux server Switchboard.app's permission only while the app is running, and the
+  app used to exit once switchboard had started. The login item now stays running beside
+  the tmux server it started (a small `switchboard-hold` shell) and exits when the server
+  does. A server already running when you upgrade keeps no access: log out and in once.
+- `boot` no longer reports Local Network "allowed" for a server that's refused: once the
+  server is up it asks again from inside it, and logs `[lan-refused]` when the server's
+  answer differs. `login-item on` says so too.
+- `doctor` shows the login item running beside its server as healthy rather than as a login
+  that never finished, and says when that hold has stopped (a reload, `login-item off`) while
+  the server lives on, which on macOS 27 ends the server's access. `doctor --lan` leads its
+  fix with that.
+
 ## [0.97.1] — A clone's switchboard no longer rewires your installed one (2026-12-08)
 
 ### Fixed

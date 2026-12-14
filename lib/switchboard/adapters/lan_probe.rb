@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require "ipaddr"
+require "shellwords"
 require "socket"
+require "timeout"
 
 module Switchboard
   # Can this process reach the local network, by macOS's Local Network permission? One mDNS
@@ -70,6 +72,35 @@ module Switchboard
       end
     rescue StandardError
       result("unchecked", nil, 0)
+    end
+
+    # Asked from inside the running tmux server, which is what its panes get (the asking
+    # process proves nothing about them): one `run-shell` of the hidden `__lan-probe`. Its last
+    # line (0, an errno, offline) or "timeout" after `cap` seconds; the probe stops itself at 3.
+    def in_server(cap = 5)
+      out, w = IO.pipe
+      pid = Process.spawn("tmux", "-u", "run-shell", "#{Shellwords.escape(ENV['SWITCHBOARD_BIN'].to_s)} __lan-probe", out: w, err: File::NULL)
+      w.close
+      Timeout.timeout(cap) do
+        text = out.read
+        Process.wait(pid)
+        text.to_s.lines.last.to_s.strip
+      end
+    rescue Timeout::Error
+      reap(pid)
+      "timeout"
+    rescue SystemCallError
+      "timeout"
+    ensure
+      out&.close
+    end
+
+    # The client may have exited on its own just as the cap fired.
+    def reap(pid)
+      Process.kill("KILL", pid)
+      Process.wait(pid)
+    rescue SystemCallError
+      nil
     end
 
     def result(outcome, errno, waited) = { "outcome" => outcome, "errno" => errno, "waited" => waited }
