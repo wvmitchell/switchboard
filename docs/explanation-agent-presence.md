@@ -1233,8 +1233,9 @@ with one cursor, and its footer directly below them as the last thing on screen.
 left in the scrollback above some other dialog never has that shape, so that dialog gets no
 key, whatever its own footer says. If Claude rewords the footer again, the menu is still
 closed with Esc as long as the new footer mentions Esc, but nothing in it is chosen; a menu
-without that shape gets no key at all. Either way the run reports it, and the screen is kept,
-cropped and without its links, to become the next test fixture; the report names the file.
+without that shape gets no key at all. Either way the run reports it, and whatever of the menu
+is still on screen is kept, cropped to its own lines and without its links, to become the next
+test fixture; the report names the file.
 
 Turning someone's Remote Control off is the one step that could cut a person off, so it is
 the most guarded. It waits until the session has been quiet for five minutes, so a phone
