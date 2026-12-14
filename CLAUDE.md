@@ -210,7 +210,9 @@ tracks these lines; update them when you re-verify one.
   processes started while it lived; tmux 3.8a doesn't disclaim (imports only fork/forkpty/
   setsid). So boot holds the app open beside the server it started (`switchboard-hold`, a `tmux
   wait-for` client), which kept a server sending; a bootout ends that server's access for good
-  and leaves it running (checked live with a LaunchAgent, 2026-12-14).
+  and leaves it running (checked live with a LaunchAgent, 2026-12-14). The released v0.97.2,
+  after a real login start: the hold runs beside the server, and the server reaches the LAN
+  (`doctor --lan` sent; 2026-12-14).
 - **launchd and tmux at login** (start at login): a RunAtLoad LaunchAgent runs at
   `bootstrap`; the tmux server it starts daemonizes and outlives the job and a later `bootout`;
   it isn't throttled (same priority as a terminal-started server); through `zsh -l -c` its panes
