@@ -384,6 +384,7 @@ module Switchboard
       end
 
       def settle(entry, prog, result, canary)
+        capture = RemoteControl::Menu.take_capture(entry.key) # this visit's, whatever it ends in
         case result
         when :confirmed
           Outcome.forget(entry.key)
@@ -415,7 +416,7 @@ module Switchboard
           prog[:retryable] = true
           return :canary_failed unless canary
         when :menu_unrecognized, :restart_ceiling, :rc_left_off
-          finish(entry, prog, result, capture: RemoteControl::Menu.take_capture(entry.key))
+          finish(entry, prog, result, capture: capture)
           RemoteControl::Pending.delete(entry.key) if result == :rc_left_off
           if result == :rc_left_off
             @left_off << entry.label

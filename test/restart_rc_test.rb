@@ -172,6 +172,27 @@ module Switchboard
       end
     end
 
+    # Value: protects=Esc never reaches a menu without the known shape, nor a dialog under an old
+    # menu, from take_over or disconnect_pending; fails_when=either Esc site checks less than the
+    # shape; why_new=the shape gate at both sites; seam=FakeRCPane; no_claim=real dialogs' layouts
+    def test_take_over_and_disconnect_pending_press_nothing_without_the_shape
+      under = "#{fixture}\n  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n\n  esc to cancel\n"
+      { "changed options" => fixture.sub("Show QR code", "Share this session"), "dialog under an old menu" => under }.each do |what, screen|
+        [{ "had_rc" => true, "disconnect_sent" => false }, { "had_rc" => true, "disconnect_sent" => true, "disconnect_at" => 0 }].each do |row|
+          fake = FakeRCPane.new
+          fake.menu = 1
+          fake.status = "waiting"
+          fake.menu_screen = screen
+          with_pane(fake) do
+            Pending.write(entry, row)
+            row["disconnect_sent"] ? Restart::RemoteControl.visit(entry) : Restart::RemoteControl.take_over
+          end
+          assert_empty fake.keys, "#{what}, #{row['disconnect_sent'] ? 'disconnect_pending' : 'take_over'}"
+          Pending.delete(entry.key)
+        end
+      end
+    end
+
     def test_late_with_no_menu_keeps_no_capture
       fake = FakeRCPane.new
       with_pane(fake) { assert_equal :menu_unrecognized, Menu.late(entry) }
@@ -186,21 +207,23 @@ module Switchboard
       refute_includes crop, "Claude Code v", "nothing above the menu"
     end
 
-    # Value: protects=a screen with a heading but no menu shape keeps the heading and at most
-    # CROP_LINES below it, links cut; fails_when=the bound is dropped or inverted and the capture
-    # keeps the conversation under it; why_new=the no-shape fallback is new; seam=none;
-    # no_claim=what a real unknown screen looks like (synthetic lines)
-    def test_a_capture_with_no_menu_shape_is_bounded_below_its_heading
-      below = (1..30).map { |i| "  line #{i} https://claude.ai/code/session_x#{i}" }
-      crop = Menu.crop((["older output", "  Remote Control"] + below).join("\n"))
-      lines = crop.split("\n")
-      assert_equal "  Remote Control", lines.first
-      assert_equal Menu::CROP_LINES + 1, lines.size
-      refute_includes crop, "older output"
-      refute_match(%r{https?://|session_}, crop)
+    # Value: protects=a screen with no menu shape keeps only the heading down to its last known
+    # option row, links cut, never a dialog or conversation below; fails_when=the fallback keeps
+    # lines past the menu (a command, a pasted secret); why_new=the no-shape fallback is new;
+    # seam=none; no_claim=what a real unknown screen looks like (synthetic lines)
+    def test_a_capture_with_no_menu_shape_keeps_only_menu_lines
+      changed = Menu.plain(fixture).join("\n").sub("Show QR code", "Share this session")
+      dialog = "\n  Do you want to run this?\n    curl -H 'Authorization: secret' https://x.test\n  ❯ 1. Yes\n"
+      crop = Menu.crop(changed + dialog)
+      assert crop.start_with?("  Remote Control")
+      assert crop.end_with?("Continue"), "ends at the last known option"
+      assert_includes crop, "Share this session"
+      refute_match(/Authorization|Do you want|1\. Yes|https?:|session_/, crop)
 
-      short = Menu.crop("  Remote Control\n  Share this session\n\n\n")
-      assert_equal "  Remote Control\n  Share this session", short, "ends at the last non-blank line"
+      prose = (["  Remote Control"] + (1..30).map { |i| "    note #{i}" }).join("\n")
+      assert_nil Menu.crop(prose), "a bare heading over conversation keeps nothing"
+      far = (["  Remote Control"] + Array.new(Menu::CROP_LINES, "") + ["    Continue"]).join("\n")
+      assert_nil Menu.crop(far), "an option row past the window isn't the menu's"
     end
 
     # --- one session's cycle ---

@@ -289,7 +289,7 @@ module Switchboard
         OPTIONS = ["Disconnect this session", "Show QR code", "Continue"].freeze
         DISCONNECT = 0
         ROW = /\A {2}(?:❯ | {2})(\S.*)\z/ # `  ❯ Continue` or `    Disconnect this session`
-        CROP_LINES = 12 # below the heading, when there's no menu shape to bound the capture
+        CROP_LINES = 12 # how far below the heading a capture with no menu shape may look
 
         module_function
 
@@ -330,15 +330,18 @@ module Switchboard
         def plain(screen) = PaneKeys::Box.cells(screen).map { |l| l.map(&:first).join.rstrip }
 
         # What a failed parse keeps, links and session ids cut: the bottommost menu, heading to
-        # footer; with no menu shape, the bottommost heading and a few lines below it; with no
-        # heading, nothing.
+        # footer; with no menu shape, the bottommost heading down to its last row naming a known
+        # option, within a few lines (never a dialog or conversation under it); else nothing.
         def crop(screen)
           lines = plain(screen)
           if (found = shape(lines))
             from, to = found.values_at(:heading, :footer)
           else
             from = lines.rindex { |l| l.strip == HEADING } or return nil
-            to = [from + CROP_LINES, lines.rindex { |l| !l.strip.empty? }].min
+            last = lines[from, CROP_LINES + 1].rindex { |l| (m = l.match(ROW)) && OPTIONS.include?(m[1].split(/\s{2,}/).first) }
+            return nil unless last
+
+            to = from + last
           end
           lines[from..to].join("\n").gsub(%r{https?://\S+}, "<redacted>").gsub(/session_\w+/, "<redacted>")
         end
