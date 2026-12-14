@@ -21,7 +21,7 @@ module Switchboard
       launcher_id = ENV.delete(LoginItem::ID_VAR) # read, then kept out of every pane tmux starts
       ENV.delete(LoginItem::OPT_OUT_VAR)
       nonce = BootRequest.consume
-      before = (launcher_id && BootStatus.last_login&.slice("server", "hold")) || {}
+      before = (launcher_id && BootStatus.last_login&.slice("server", "hold", "launcher")) || {}
       status = { "at" => Time.now.to_i, "origin" => origin.to_s, "outcome" => "starting", "nonce" => nonce }.compact
       BootStatus.write(status)
       return failed(status, "tmux isn't on PATH (#{ENV['PATH']})", err) unless tmux_on_path?
@@ -31,10 +31,12 @@ module Switchboard
       found = Tmux.server_identity
       check_lan(status, launcher_id, out, sleeper, lan) if launcher_id
       found ||= Tmux.server_identity
-      code = start(status, found, out, err, sleeper, before)
-      verify_lan(out, in_server) if launcher_id && code.zero?
+      settle = launcher_id ? ->(st) { verify_lan(st, out, in_server) } : ->(st) { st }
+      code = start(status, found, out, err, sleeper, before, settle)
       folders.call(sleeper: sleeper) if nonce && launcher_id && code.zero?
-      held(out, holder) if launcher_id && code.zero? && !found && BootStatus.read&.dig("outcome") == "started"
+      # Whatever the exit: a server this run started (a restore that didn't spawn, a sidebar
+      # that didn't come up) still loses its access the moment the app exits.
+      held(out, holder) if launcher_id && !found && Tmux.server_identity
       code
     rescue StandardError => e
       failed(status, "#{e.class}: #{e.message}", err)
@@ -42,9 +44,11 @@ module Switchboard
 
     # `before`: the last login start's server and hold, kept while that server lives, so doctor
     # can still say its hold ended (a reload's bootout) after this run rewrites the record.
-    def start(status, found, out, err, sleeper, before = {})
+    # `settle` runs before the final write, which readiness takes as the result.
+    def start(status, found, out, err, sleeper, before = {}, settle = ->(st) { st })
       if Tmux.has_session?(Tmux::HOME)
-        status = status.merge(before) if before["hold"] && before["server"] == Tmux.server_identity
+        status = status.merge(before.slice("server", "hold", "launcher")) if before["hold"] && before["server"] == Tmux.server_identity
+        status = settle.call(status)
         restore = queue_restore(sleeper)
         return finish(status, "already_running", restore, out, "switchboard is already running; #{describe(restore)}")
       end
@@ -58,6 +62,7 @@ module Switchboard
       return failed(status, "home's sidebar didn't start", err, restore) unless settled(sleeper) { Tmux.window_sidebar_pane(Tmux::HOME) }
 
       status = status.merge("server_found" => true) if found
+      status = settle.call(status)
       finish(status.merge("server" => Tmux.server_identity), "started", restore, out, "switchboard started; #{describe(restore)}")
     end
 
@@ -168,9 +173,9 @@ module Switchboard
     # The boot process's answer says nothing about the server it then starts or finds (one
     # started from a terminal, or one whose launcher was booted out), so ask from inside it:
     # the server's definite answer settles allowed vs refused.
-    def verify_lan(out, in_server)
-      rec = BootStatus.read
-      lan = rec&.dig("lan") or return
+    # Returns the status with `lan` settled; the caller writes it.
+    def verify_lan(status, out, in_server)
+      lan = status["lan"] or return status
       word = in_server.call
       outcome = case word
                 when "0" then "allowed"
@@ -180,8 +185,8 @@ module Switchboard
       changed = outcome != lan["outcome"]
       lan = lan.merge("server" => word, "outcome" => outcome)
       lan = lan.merge("errno" => word.to_i) if changed
-      BootStatus.write(rec.merge("lan" => lan))
       out.puts lan_line(lan) if changed
+      status.merge("lan" => lan)
     end
 
     # ---- the hold (only for a launcher item that started the server) ----
@@ -193,8 +198,10 @@ module Switchboard
     # and its client, never the server; every end exits 0, so launchd's last exit reads clean.
     HOLD = 'trap \'kill "$c" 2>/dev/null; exit 0\' TERM INT HUP; tmux -u wait-for "$1" & c=$!; wait "$c"; exit 0'
 
+    # Records the hold's pid and the launcher's (launchd's job pid), so doctor can tell this
+    # hold from a later job of the same item.
     def held(out, holder)
-      BootStatus.write(BootStatus.read.merge("hold" => Process.pid))
+      BootStatus.write(BootStatus.read.merge("hold" => Process.pid, "launcher" => Process.ppid))
       out.flush
       holder.call("sb-hold-#{Process.pid}")
     end

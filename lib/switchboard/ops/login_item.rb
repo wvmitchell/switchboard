@@ -254,6 +254,22 @@ module Switchboard
       st&.success? ? true : false
     end
 
+    # ---- the hold (Boot#held) ----
+
+    # :live (the loaded job is the one boot recorded holding the running server), :lost (it
+    # held this server, but launchd's job is gone or a later one), or nil (no hold for this
+    # server). launchd's job pid is the launcher's, which boot recorded as its parent.
+    def hold_state(boot = BootStatus.last_login)
+      return nil unless boot&.dig("hold") && boot["server"] == Tmux.server_identity
+
+      out, _err, st = launchctl("print", service)
+      pid = st&.success? ? out[/^\tpid = (\d+)$/, 1].to_i : 0
+      pid.positive? && pid == boot["launcher"].to_i ? :live : :lost
+    end
+
+    RELOAD_COST = "reloading it ends the running tmux server's Local Network access until your next login " \
+                  "(macOS 27 credits it only while Switchboard.app runs)"
+
     # ---- on / off ----
 
     # Write and load the item. Returns [exit code, lines for stdout, problems for stderr].
@@ -283,6 +299,7 @@ module Switchboard
       end
       return [1, lines, [disabled_problem], false] if state == :disabled
 
+      lines << "login item: #{RELOAD_COST}" if state == :loaded && hold_state == :live
       write(content)
       gone = unload(state) and return [1, lines, warnings + [gone], true]
       nonce = BootRequest.write
@@ -416,6 +433,12 @@ module Switchboard
       state = status
       warnings = opted_out?(before) || launcher_path ? [] : [LoginItem.line(missing_problem, "the item is rewritten in today's shape")]
       write(want)
+      # An unattended reload would cut a held server off: the file is written, and the next
+      # login loads it (an explicit `login-item on` reloads now, and says what it costs).
+      if state == :loaded && hold_state == :live
+        return [true, "updated for your next login; not reloaded now, since #{RELOAD_COST}; `switchboard login-item on` " \
+                      "reloads it now anyway", [], warnings]
+      end
       gone = unload(state) and return [false, LoginItem.line(gone, "the item is rewritten"), [], warnings]
       return [true, "updated (switched off in Login Items, so it stays off)", lan_note(before, want, :disabled), warnings] if state == :disabled
 

@@ -1408,10 +1408,14 @@ already running (started from a terminal, say) has whatever access the app it wa
 from gives it.
 
 A running process can't be credited again. So anything that stops the item ends the access
-of the server it started, for good: `switchboard login-item off`, a `login-item on` or
-`upgrade` that reloads the item, or a `launchctl bootout`. The server and its sessions keep
-running, but they can't reach the local network until the login item starts the tmux server
-again (the next login). `doctor` says when that has happened.
+of the server it started, for good: `switchboard login-item off`, a `login-item on` that
+reloads the item, or a `launchctl bootout`. The server and its sessions keep running, but
+they can't reach the local network until the login item starts the tmux server again (the
+next login). `doctor` says when that has happened. That's why `switchboard upgrade` never
+reloads an item that's holding the running server: it writes the new file and leaves it for
+the next login to load. `login-item on` still reloads at once when you ask, and says first
+what that costs. The hold doesn't depend on how `boot` ended, either: a server it started
+whose restore or sidebar didn't come up is held all the same.
 
 Before it starts the tmux server, `boot` checks the answer by sending one mDNS query (the
 router is exempt from the permission, so it can't be the test), from the Mac's Wi-Fi or
@@ -1421,13 +1425,17 @@ so a server started right after a "yes" is born with it; it never stops `boot` f
 That send is `boot`'s own, though, and says nothing certain about the server its sessions
 run in: a server that was already running has its own access. So once the server is up,
 `boot` asks again from inside it, the way `doctor --lan` does, and the server's answer wins:
-`boot` reports `refused` when its own send got through but the server's didn't.
+`boot` reports `refused` when its own send got through but the server's didn't. It asks
+before writing its result, so `login-item on`, which reports that result, never shows the
+first answer alone.
 
 macOS ties the permission to the app's exact bytes, its Mach-O UUID and its Info.plist: a
 rebuilt app is a new app, asked about again, even with the same bundle ID. So the app is built
 once and committed prebuilt, with its source and a manifest beside it, and changes only on
 purpose. When it does change, `switchboard upgrade` reloads the item while you're at the
-keyboard, so the one new prompt lands then rather than at an unattended login. The app runs
+keyboard, so the one new prompt lands then rather than at an unattended login, unless the
+item is holding the running server: reloading would end that server's access, so the new app
+waits for the next login (`login-item on` reloads it at once, at that cost). The app runs
 whatever command it's given, so any program running as you could start it and borrow
 Switchboard's permissions, Local Network and any folder access you granted it, just as it
 could script a terminal app that holds them; these permissions aren't a boundary against your
@@ -1450,8 +1458,10 @@ when it writes the item.
 `switchboard doctor` shows the item's state and what the last start at login did, and after a
 restore it names any monitor that came back but hasn't declared its loop again. A start at login
 that never finished, usually a login file waiting for input, shows as the item still running;
-one that finished and is holding its server shows as running beside it, and a hold that ended
-while its server lives on (a reload, say) is named, with `doctor --lan` to test the server.
+one that finished and is holding its server shows as running beside it (only when launchd's
+job is the very one that started the hold, so a reload stuck in its login shell isn't
+mistaken for it), and a hold that ended while its server lives on (a reload, say) is named,
+with `doctor --lan` to test the server.
 
 ### When it starts fresh instead
 

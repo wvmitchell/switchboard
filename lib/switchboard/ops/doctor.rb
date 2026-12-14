@@ -193,7 +193,12 @@ module Switchboard
       end
       doctor_login_item_shape(data, launcher)
       if state == :loaded && LoginItem.loaded_current?(data) == :stale
-        puts row(false, "login item: launchd still runs an older copy of it than the file — run `switchboard login-item on` to reload it")
+        if LoginItem.hold_state == :live
+          puts "  #{Marks.note} login item: the file changed and loads at your next login; `switchboard login-item on` reloads it " \
+               "now, but #{LoginItem::RELOAD_COST}"
+        else
+          puts row(false, "login item: launchd still runs an older copy of it than the file — run `switchboard login-item on` to reload it")
+        end
       end
       job = launchd_job
       doctor_hold(job)
@@ -205,29 +210,24 @@ module Switchboard
     # A finished launcher boot that started the server stays running beside it (Boot#held),
     # because macOS 27 credits the server with Switchboard.app's access only while the app
     # lives. So a running job is healthy then, and a stopped one has cost the server its access.
+    # The job counts as the hold only when launchd's pid is the launcher boot recorded: a later
+    # job of the item (a reload stuck in its login shell) is neither healthy nor the hold.
     def doctor_hold(job)
-      boot = BootStatus.last_login
-      ours = boot&.dig("hold") && boot["outcome"] != "starting" && boot["server"] == Tmux.server_identity
-      if job[:state] == "running" && ours
+      hold = LoginItem.hold_state
+      if job[:state] == "running" && hold == :live
         puts row(true, "login item: Switchboard.app runs beside the tmux server it started, keeping that server's Local Network access")
       elsif job[:state] == "running"
         puts "  #{Marks.note} login item: still running after login (#{job[:state]}): the login shell may be waiting for input " \
              "(or waiting on the Local Network prompt); test `#{LoginItem.shell} -l -c true </dev/null`; log: #{LoginItem.log_path}"
-      elsif ours
-        puts "  #{Marks.note} login item: #{HOLD_LOST}; check with `switchboard doctor --lan`"
       end
+      puts "  #{Marks.note} login item: #{HOLD_LOST}; check with `switchboard doctor --lan`" if hold == :lost
     end
 
     HOLD_LOST = "Switchboard.app no longer runs beside the tmux server it started (the login item was reloaded or stopped " \
                 "since), and on macOS 27 and later the server's Local Network access ends with it"
 
     # Did this server's hold end? Only a fact when the last login item start held this server.
-    def hold_lost?
-      boot = BootStatus.last_login
-      return false unless boot&.dig("hold") && boot["server"] == Tmux.server_identity
-
-      launchd_job[:state] != "running"
-    end
+    def hold_lost? = LoginItem.hold_state == :lost
 
     # 126/127 come from zsh too (it couldn't exec switchboard), so only the launcher's own
     # token in the log names the launcher; its fix is today's, not the one frozen into the C.

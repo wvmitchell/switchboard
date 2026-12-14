@@ -190,7 +190,9 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
   until your next login.
   A failed start prints `[boot-failed]` and exits 1; at the deadline it says it's still
   starting (perhaps waiting on the prompt) and exits 0. It says "already on" only when the
-  file, the job launchd has loaded and the last start all agree; otherwise it reloads.
+  file, the job launchd has loaded and the last start all agree; otherwise it reloads. When
+  the loaded item is holding the running tmux server, it first prints that reloading ends
+  that server's Local Network access until your next login, then reloads anyway: you asked.
 - **`on --no-launcher`** writes the item without Switchboard.app, for a Mac whose policy won't
   allow an ad-hoc signed app in the login chain. Sessions started at login then can't reach
   the local network. A plain `on` keeps this choice, and so does `upgrade`;
@@ -203,7 +205,11 @@ up: [How-to: install and upgrade](howto-install-and-upgrade.md#start-switchboard
   app missing and the reinstall to run); and the last start at login's result.
 
 `switchboard upgrade` points an existing item at the new version's binary, keeping what
-`on` captured. `switchboard uninstall` removes it. Before `brew uninstall`, run
+`on` captured. It reloads the item only when nothing depends on the loaded copy: while the
+item is holding the running tmux server (see [`switchboard boot`](#switchboard-boot)), it
+writes the file, says it loads at your next login, and leaves the running job alone, since a
+reload would end that server's Local Network access. `doctor` then shows the file as waiting
+for your next login, not as a broken registration. `switchboard uninstall` removes it. Before `brew uninstall`, run
 `switchboard login-item off` (or `switchboard uninstall`): Homebrew can't remove it.
 
 ### `switchboard boot`
@@ -234,13 +240,15 @@ server's answer changes the result: `refused` when the server's packet was refus
 `boot`'s own got through, `allowed` when a late answer let the server's through. A `boot` you
 run by hand doesn't check.
 
-When that login item `boot` started the tmux server itself, it then doesn't exit: it becomes a
+When that login item `boot` started the tmux server itself, it then doesn't exit (whatever
+its result: a restore or sidebar that didn't come up still leaves a server to hold): it becomes a
 small shell (`switchboard-hold`) that waits until the server exits, because macOS 27 gives the
 server Switchboard.app's Local Network access only while the app runs, and the app runs as long
 as `boot` does. The login item therefore shows as running for as long as its server, and exits
 0 when the server does or when it's stopped. Stopping it (`login-item off`, a reload,
 `launchctl bootout`) ends that server's access until the login item starts the server again.
-`boot.json` records the hold's pid as `hold`.
+`boot.json` records the hold's pid as `hold` and the launcher's as `launcher`. The second
+check's answer is in `boot.json` before its final outcome, so `login-item on` reports it.
 
 #### Local Network check results
 

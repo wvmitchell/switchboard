@@ -18,11 +18,16 @@ refer to the project's earlier, private repository; the public tracker starts at
   gives the tmux server Switchboard.app's permission only while the app is running, and the
   app used to exit once switchboard had started. The login item now stays running beside
   the tmux server it started (a small `switchboard-hold` shell) and exits when the server
-  does. A server already running when you upgrade keeps no access: log out and in once.
+  does, even when `boot` reports a failure after starting it. A server already running when
+  you upgrade keeps no access: log out and in once.
+- `switchboard upgrade` no longer reloads a login item that's holding the running tmux
+  server, since that would end its Local Network access: it writes the new item for your
+  next login. `login-item on` still reloads at once, and says what it costs first.
 - `boot` no longer reports Local Network "allowed" for a server that's refused: once the
   server is up it asks again from inside it, and logs `[lan-refused]` when the server's
-  answer differs. `login-item on` says so too.
-- `doctor` shows the login item running beside its server as healthy rather than as a login
+  answer differs. `login-item on` reports the server's answer, never `boot`'s alone.
+- `doctor` shows the login item running beside its server as healthy (only when launchd's job
+  is the one holding it) rather than as a login
   that never finished, and says when that hold has stopped (a reload, `login-item off`) while
   the server lives on, which on macOS 27 ends the server's access. `doctor --lan` leads its
   fix with that.

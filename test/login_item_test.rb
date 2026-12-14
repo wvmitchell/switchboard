@@ -122,8 +122,12 @@ module Switchboard
         assert_match(/already on/, lines.last)
         refute(@calls.any? { |c| %w[bootstrap bootout].include?(c.first) })
         ENV["XDG_CACHE_HOME"] = path("other-cache") # a captured variable changed
-        LoginItem.on(Config.new)
+        _, lines, = LoginItem.on(Config.new)
         assert_equal %w[bootout bootstrap], @calls.map(&:first).select { |c| %w[bootstrap bootout].include?(c) }
+        refute(lines.any? { |l| l.include?("Local Network access until your next login") })
+        ENV["XDG_CACHE_HOME"] = path("third-cache") # an explicit `on` reloads a live hold, and says so
+        _, lines, = stub_method(LoginItem, :hold_state, ->(*) { :live }) { LoginItem.on(Config.new) }
+        assert(lines.any? { |l| l.include?("reloading it ends the running tmux server's Local Network access") }, lines.inspect)
       end
     end
 
