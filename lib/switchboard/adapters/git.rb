@@ -447,11 +447,12 @@ module Switchboard
     # unchanged skips BOTH the rev-parse subprocess and the re-parse. Keyed on
     # logs/HEAD mtime: a new checkout appends to the reflog (bumping mtime) and
     # invalidates the entry. It holds the whole parse, before the block and `limit`:
-    # deleting a branch doesn't touch logs/HEAD, so a filtered entry would go stale. The git-dir is remembered too, and resolved again if
-    # its reflog is gone: a new worktree can take a deleted one's path under another
-    # admin dir. cache nil ⇒ no memo (every call recomputes). `strict:` returns nil
-    # when an existing worktree's git dir can't be read, rather than an empty history;
-    # a folder removed by hand renders no rows, so its history is empty either way.
+    # deleting a branch doesn't touch logs/HEAD, so a filtered entry would go stale. The
+    # git-dir is remembered too, and resolved again if its reflog is gone: a new worktree
+    # can take a deleted one's path under another admin dir. cache nil ⇒ no memo (every
+    # call recomputes). `strict:` returns nil when an existing worktree's git
+    # dir can't be read, rather than an empty history; a folder removed by hand renders no
+    # rows, so its history is empty either way.
     def branch_history(worktree, limit: nil, cache: nil, strict: false)
       entry = cache && cache[worktree]
       entry = nil if entry && !File.exist?(File.join(entry[0], "logs", "HEAD"))

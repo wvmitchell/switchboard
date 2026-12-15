@@ -230,12 +230,12 @@ module Switchboard
       end
 
       # Run a reload without moving the selection off the row it's on, even when a new
-      # row lands above it.
+      # row lands above it. The row itself can go (an agent deleted its branch, another pane
+      # its workspace); restore_cursor says where the selection goes then.
       def keep_cursor
-        here = current && row_key(current)
+        here = current && [row_key(current), current.project]
         yield
-        i = here && @rows.index { |n| row_key(n) == here }
-        @cursor = i if i
+        restore_cursor(*here) if here
       end
 
       # A workspace's branch rows share its path, so they're told apart by branch; a
@@ -357,14 +357,14 @@ module Switchboard
         when "c" then add_clone
         when "n" then add_create
         when "f" then add_folder
-        else reload
+        else reload_in_place
         end
       end
 
       # Register an existing local repo by path. Name derives from its basename.
       def add_local
         path = prompt_line("path to an existing git repo")
-        return reload if blank_input?(path)
+        return reload_in_place if blank_input?(path)
 
         _, err = Registrar.register(@config, path)
         after_project_change(err)
@@ -374,7 +374,7 @@ module Switchboard
       # paint loop (like delete/rename do) — fine, it's a deliberate action.
       def add_clone
         url = prompt_line("git URL to clone")
-        return reload if blank_input?(url)
+        return reload_in_place if blank_input?(url)
 
         rows, cols = winsize
         print "\e[#{rows};1H\e[K#{trunc("cloning #{url}…", cols)}"
@@ -388,7 +388,7 @@ module Switchboard
       # here to start the first worktree.
       def add_create
         name = prompt_line("name for the new repo")
-        return reload if blank_input?(name)
+        return reload_in_place if blank_input?(name)
 
         _, err = Registrar.create(@config, name)
         after_project_change(err)
@@ -398,7 +398,7 @@ module Switchboard
       # question comes with its first session, as with a git project (Creator.launch).
       def add_folder
         name = prompt_line("name for the folder project")
-        return reload if blank_input?(name)
+        return reload_in_place if blank_input?(name)
 
         _entry, err = Registrar.create_folder(@config, name)
         after_project_change(err)
@@ -412,7 +412,7 @@ module Switchboard
       def after_project_change(err)
         flash(err.respond_to?(:fix) && err.fix ? "#{err}: #{err.fix}" : err) if err
         reload_config
-        reload
+        reload_in_place
         Tmux.broadcast_warm(except: ENV["TMUX_PANE"])
       end
 
@@ -517,7 +517,7 @@ module Switchboard
       # down like a real delete (its session, setup or agent may already be running), and
       # one that has since finished just needs the reload that shows its real row.
       def dismiss_dispatch(node)
-        rec = (snap = @creation_for[node.path]) && Creation.find(snap["id"]) or return reload
+        rec = (snap = @creation_for[node.path]) && Creation.find(snap["id"]) or return reload_in_place
         if rec["state"] == "failed"
           Creation.ack(rec["id"])
         elsif Creation::PRE_READY.include?(rec["state"])
@@ -530,7 +530,7 @@ module Switchboard
           discard_built(canceled) if canceled&.dig("worktree_added")
         end
         Tmux.broadcast_warm(except: ENV["TMUX_PANE"])
-        reload
+        reload_in_place
       end
 
       def discard_built(rec)
@@ -665,7 +665,7 @@ module Switchboard
         else
           Tmux.send_clients_home("=#{session}") if session
           Tmux.kill(worktree, session)
-          reload(hooks_only: true)
+          reload_in_place(hooks_only: true)
         end
       end
 
@@ -703,7 +703,7 @@ module Switchboard
         Tmux.go_home if deleting_current
         Tmux.send_clients_home("=#{session}") if session
         Tmux.kill(worktree, session)
-        reload(hooks_only: true) unless deleting_current
+        reload_in_place(hooks_only: true) unless deleting_current
       end
 
       # What the confirm shows: escaped, one name a line, never following a link.
@@ -795,7 +795,7 @@ module Switchboard
         return unless project
 
         newname = prompt_line("rename #{node.name} to")
-        return reload if blank_input?(newname)
+        return reload_in_place if blank_input?(newname)
 
         # The CLI warns these to stderr; the sidebar can't (stderr would paint over
         # the TUI), so flash on the bottom row — a silent reload would leave a failed
@@ -806,7 +806,7 @@ module Switchboard
         # The agent there is about to see /rename appear; tell YOU it's switchboard's.
         # The status line, not flash: flash waits for a key on every rename.
         Tmux.notify("switchboard: any live Claude session there will be renamed too, #{SessionName::WHEN}") if result.spawned
-        reload
+        reload_in_place
       end
 
       # Bottom-row message for a non-success rename, or nil when it succeeded (the

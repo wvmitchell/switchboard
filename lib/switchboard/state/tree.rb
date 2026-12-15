@@ -47,9 +47,14 @@ module Switchboard
       end
     end
 
-    # The block says which history names get a row (none given: all of them).
+    # The block says which history names get a row (none given: all of them). HEAD (a bare
+    # `checkout --detach`) never reaches it: that's a row only while this worktree is detached,
+    # and the block answers for the whole project.
     def lineage(worktree, branch_cache = nil, branch_limit: Config::BRANCH_HISTORY_DEFAULT, &shown)
-      Git.branch_history(worktree.path, limit: branch_limit, cache: branch_cache, &shown) | [worktree.branch].compact
+      history = Git.branch_history(worktree.path, limit: branch_limit, cache: branch_cache) do |name|
+        name == "HEAD" ? worktree.branch == name : shown.nil? || shown.call(name)
+      end
+      history | [worktree.branch].compact
     end
 
     # Whether a name in a project's histories gets a row (Pr.row?). Runs on every reload, so

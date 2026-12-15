@@ -99,6 +99,10 @@ Deleting a branch doesn't touch the reflog, so the memoized reflog parse holds e
 the rule and the cap run on each reload. `Tree` lists a project's branches at most once per
 reload, and only when a history holds a name that isn't checked out somewhere and has no PR.
 
+The row can go while it's selected, because an agent can delete the branch in the background.
+The cursor then moves to that branch's workspace. If the workspace is gone too, it moves to a
+neighbour in the same project, or to the project's header when there's none.
+
 ### Folder projects: the filesystem is the truth
 
 Some agents have no repo to work in: a standing agent that watches the other workspaces,

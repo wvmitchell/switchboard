@@ -529,7 +529,8 @@ deletes* it before anything spawns.
 **It carries:**
 
 - **The cursor,** by identity (`CodeReload::CURSOR_FIELDS`). It's restored after the first
-  reload's `locate`, falling back to its project's header and then `cursor_to_current`. A respawn's marker carries no
+  reload's `locate`, falling back to its workspace (the row was a branch that's been
+  deleted), then its project's header and then `cursor_to_current`. A respawn's marker carries no
   cursor, so it starts on the current workspace.
 - **The scroll offset.**
 - **The Edges baseline** (`Edges#baseline` / `restore_baseline`): the sticky hook states past

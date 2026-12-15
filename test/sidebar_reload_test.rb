@@ -235,6 +235,17 @@ module Switchboard
       assert_nil sb.instance_variable_get(:@resume_cursor), "once only"
     end
 
+    # Value: protects=a hot reload never leaves the cursor on the header, where d offers to remove
+    # the project, when only the selected branch row went; fails_when=the header is tried before
+    # the workspace; why_new=the tests around it carry a workspace row; seam=none
+    def test_a_vanished_branch_row_falls_back_to_its_workspace
+      b = ws("b")
+      sb = sidebar(nodes: [proj("app"), ws("a"), b])
+      sb.instance_variable_set(:@resume_cursor, { "kind" => "br", "project" => "app", "path" => b.path, "branch" => "gone" })
+      sb.send(:restore_resumed_cursor)
+      assert_equal "b", current_node(sb).name
+    end
+
     def test_a_vanished_cursor_row_falls_back_to_its_project_header
       sb = sidebar(nodes: [proj("app"), ws("a"), ws("b")], current_path: "/wt/a", cursor: 2)
       sb.instance_variable_set(:@resume_cursor, { "kind" => "ws", "project" => "app", "path" => "/wt/gone", "branch" => nil })

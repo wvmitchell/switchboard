@@ -601,6 +601,28 @@ module Switchboard
       assert_equal %w[b5 b4 b3 b2], Pr.branches_in_reach(repo, {}, limit: 2)
       assert_equal %w[b5 b4], Pr.branches_in_reach(repo, { "b4" => { "identifier" => "#4" } }, limit: 2),
                    "a deleted branch with a PR is a row, so it counts"
+      assert_equal %w[b5 b4], Pr.branches_in_reach(repo, {}, limit: 2, local: nil),
+                   "git couldn't list the branches, so none counts as deleted"
+    end
+
+    # Value: protects=a refresh looks up and keeps nothing below the last row; fails_when=backfill
+    # or keep loses the PR map (a deleted branch with a PR stops counting as a row), or keep
+    # loses the limit; why_new=the test above calls branches_in_reach directly; seam=gh only
+    def test_refresh_stops_at_the_last_row
+      repo = temp_git_repo
+      wt = path("wt")
+      git(repo, "worktree", "add", "-q", "-b", "b0", wt)
+      (1..5).each { |i| git(wt, "checkout", "-q", "-b", "b#{i}") }
+      git(repo, "branch", "-D", "b4", "b3")
+      seed("proj", %w[b5 b4 b3].to_h { |b| [b, { "identifier" => "##{b}", "status" => "MERGED" }] })
+      heads = []
+      stub_method(Pr, :repo_slug, ->(*) { "o/r" }) do
+        stub_method(Pr, :gh_pr_list, ->(*, head: nil, **) { heads << head if head; [] }) do
+          Pr.refresh("proj", repo, branch_limit: 2)
+        end
+      end
+      assert_empty heads, "b5 and b4 fill the two rows, so nothing older is asked about"
+      assert_equal %w[b4 b5], (Pr.for_project("proj").keys & %w[b3 b4 b5]).sort
     end
 
     # Value: protects=delete doesn't blank a badge another workspace still shows; fails_when=forget

@@ -280,8 +280,8 @@ module Switchboard
     end
 
     # Value: protects=a deleted branch leaves the list with the reflog untouched, and the cap
-    # counts what's left; fails_when=the memo holds the block's result, or the limit applies
-    # before the block; why_new=no test passes a block; seam=none
+    # counts what's left; fails_when=a memo hit skips the block, or the limit applies before
+    # it; why_new=no test passes a block; seam=none
     def test_branch_history_runs_its_block_on_every_call_and_caps_what_is_left
       repo = temp_git_repo
       (1..4).each { |i| git(repo, "checkout", "-q", "-b", "b#{i}") }

@@ -224,17 +224,6 @@ safe today; each is narrow).
   github.com (or the `gh`-configured host), so non-GitHub projects cleanly show no
   badges. Start in `Pr.repo_slug`; surfaced by the sticky-cache adversarial review.
 
-## Sidebar input handling follow-ups
-
-- **Keep the selection on its row across the tree tick.** *Why:* the sidebar tracks its
-  cursor by row number (`recompute_rows` only clamps it), so a workspace or branch row
-  appearing above can move the selection while you're looking at it, and your next key lands
-  on a neighboring row. The reload after `e`, the switch-in reload, the dispatch reload and
-  `warm_reload` already hold their row through `keep_cursor`. *Start in:* `tick`'s two
-  reloads in `sidebar.rb` (the catch-up and the tree tick), `warm_poke`'s on-screen reload
-  and `focus_in`'s catch-up reload, and check the warm frame still matches the switch-in
-  frame, or the flash comes back.
-
 ## Sidebar off-screen-work (architecture-review) follow-ups
 
 - **Tighten off-screen detection (zoom + bare-attach).** After the visibility-aware

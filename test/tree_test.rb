@@ -163,7 +163,7 @@ module Switchboard
     # Value: protects=the documented meaning of the smallest cap, a plain workspace row that keeps
     # its PR badge; fails_when=the expansion check or badge placement changes for one branch;
     # why_new=the other tests use caps of 2 or more; seam=stub of Git.branch_history;
-    # no_claim=a renamed branch, which still adds its one row
+    # no_claim=real reflog parsing (git_test)
     def test_a_cap_of_one_shows_no_branch_rows_and_keeps_the_badge_on_the_workspace
       history = ->(_path, limit:, cache: nil) { %w[z y x].first(limit) }
       badge = { "identifier" => "#1" }

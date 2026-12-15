@@ -21,6 +21,11 @@ refer to the project's earlier, private repository; the public tracker starts at
   badge.
 - Deleted branches with no PR no longer use up `max_branch_history`: older branches that still
   exist take those rows.
+- If the branch row you have selected goes away, the cursor moves to its workspace instead of
+  landing on another one. If the whole workspace was deleted somewhere else, the cursor stays in
+  the same project.
+- `git checkout --detach` no longer leaves a `HEAD` row under the workspace after you switch back
+  to a branch.
 
 ## [0.97.3] — restart-stale reaches Remote Control sessions again (2026-12-14)
 
