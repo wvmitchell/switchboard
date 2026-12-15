@@ -467,5 +467,170 @@ module Switchboard
       sb.send(:rebuild)
       assert_equal %w[b6 b5], branch_rows.call.map(&:branch), "lowering the cap drops them again"
     end
+
+    # --- rows of deleted branches ---
+
+    # A running sidebar over one workspace on `work` that has also been on `side`.
+    def sidebar_with_a_side_branch
+      repo = temp_git_repo("app")
+      wt = path("wt")
+      git(repo, "worktree", "add", "-q", "-b", "work", wt)
+      git(wt, "switch", "-q", "-c", "side")
+      git(wt, "switch", "-q", "work")
+      File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => repo }]))
+      sb = sidebar(nodes: [])
+      sb.send(:rebuild)
+      assert_equal %w[work side], branches_shown(sb)
+      [sb, wt]
+    end
+
+    def branches_shown(sb) = rows_of(sb).select { |n| n.kind == "br" }.map(&:branch)
+
+    def seed_prs(data)
+      FileUtils.mkdir_p(Pr.cache_dir)
+      File.write(Pr.cache_file("app"), JSON.dump(data))
+    end
+
+    # Value: protects=a deleted branch's row goes on the running sidebar's next rebuild, though
+    # the delete leaves the reflog (the history memo's key) alone, and the workspace gets its
+    # plain row back; fails_when=rows come from the reflog without asking whether the branch
+    # exists, or the memo holds the filtered list; why_new=no test deletes a branch under a
+    # sidebar; seam=none (real git)
+    def test_a_deleted_branch_with_no_pr_loses_its_row_on_the_next_rebuild
+      sb, wt = sidebar_with_a_side_branch
+      log = File.join(git(wt, "rev-parse", "--absolute-git-dir").strip, "logs", "HEAD")
+      before = [File.mtime(log), File.read(log)]
+      git(wt, "branch", "-q", "-d", "side")
+
+      sb.send(:rebuild)
+      assert_empty branches_shown(sb)
+      refute rows_of(sb).find { |n| n.kind == "ws" }.expanded
+      assert_equal before, [File.mtime(log), File.read(log)], "the reflog is the user's: read, never edited"
+    end
+
+    # Value: protects=a merged PR's row and badge outlive its branch, and a late answer brings
+    # the row; fails_when=every deleted branch is dropped; why_new=as above; seam=the PR cache
+    # file (no gh)
+    def test_a_deleted_branch_with_a_pr_keeps_its_row_and_badge
+      sb, wt = sidebar_with_a_side_branch
+      git(wt, "branch", "-q", "-D", "side")
+      seed_prs("side" => nil)
+      sb.send(:rebuild)
+      assert_empty branches_shown(sb), "gh said it has no PR"
+
+      seed_prs("side" => { "identifier" => "#9", "status" => "MERGED", "is_draft" => 0 })
+      sb.send(:rebuild)
+      assert_equal %w[work side], branches_shown(sb)
+      assert_equal "#9", rows_of(sb).find { |n| n.branch == "side" }.pr["identifier"]
+    end
+
+    # The same, below it two more workspaces, with the cursor on the `side` row.
+    def sidebar_on_the_side_row
+      sb, wt = sidebar_with_a_side_branch
+      %w[b c].each { |n| git(path("app"), "worktree", "add", "-q", "-b", "wt-#{n}", path("wt-#{n}")) }
+      sb.send(:rebuild)
+      sb.instance_variable_set(:@cursor, rows_of(sb).index { |n| n.kind == "br" && n.branch == "side" })
+      sb.define_singleton_method(:reload) { |**| rebuild } # no tmux: the rows are what's under test
+      sb.define_singleton_method(:render) {}
+      sb.define_singleton_method(:sync_mouse) { |**| }
+      [sb, wt]
+    end
+
+    def selected(sb) = [current_node(sb).kind, File.basename(current_node(sb).path)]
+
+    # Value: protects=the selection stays on its workspace when a background refresh drops the
+    # selected branch row, so the next enter or d can't act on another one; fails_when=
+    # keep_cursor keeps the old index once the row is gone, or one of these refreshes reloads
+    # without it; why_new=the lower-cap test (sidebar_actions_test) only asks for a valid row;
+    # seam=reload stubbed to its rebuild (real git); no_claim=every key that reloads (a prompt
+    # you cancel stands for them)
+    def test_the_cursor_stays_on_its_workspace_when_its_branch_row_goes
+      { "the tick" => ->(sb) { sb.send(:reload_in_place) },
+        "a peer's broadcast" => ->(sb) { sb.instance_variable_set(:@visible, true); sb.send(:warm_poke) },
+        "reappearing with focus" => lambda { |sb|
+          sb.instance_variable_set(:@visible, false)
+          stub_method(sb, :cursor_to_current, -> {}) { sb.send(:focus_in) } # home: nothing to snap to
+        },
+        "a cancelled add" => ->(sb) { stub_method(sb, :prompt_line, ->(*, **) {}) { sb.send(:add_clone) } },
+        "a closed add menu" => lambda { |sb|
+          stub_method(sb, :read_char, ->(**) { "\e" }) { capture_stdout { sb.send(:add) } }
+        } }.each do |refresh, run|
+        sb, wt = sidebar_on_the_side_row
+        git(wt, "branch", "-q", "-D", "side")
+        run.call(sb)
+        assert_equal %w[ws wt], selected(sb), refresh
+      ensure
+        FileUtils.rm_rf([path("app"), path("wt"), path("wt-b"), path("wt-c")])
+      end
+    end
+
+    # Value: protects=a workspace deleted elsewhere hands the selection to a neighbour in its
+    # project, never another project's row; fails_when=keep_cursor keeps the old index once the
+    # workspace is gone too; why_new=the test above keeps the workspace; seam=as above
+    def test_the_cursor_stays_in_its_project_when_its_workspace_goes
+      sb, wt = sidebar_on_the_side_row
+      other = temp_git_repo("other")
+      git(other, "worktree", "add", "-q", "-b", "far", path("far"))
+      File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => path("app") },
+                                                       { "name" => "other", "path" => other }]))
+      sb.send(:reload_config)
+      sb.send(:rebuild)
+      %w[b c].each { |n| git(path("app"), "worktree", "remove", path("wt-#{n}")) }
+      git(path("app"), "worktree", "add", "-q", "-b", "above", path("above"))
+      sb.send(:keep_cursor) { sb.send(:rebuild) }
+      assert_equal %w[br wt], selected(sb)
+
+      git(path("app"), "worktree", "remove", wt)
+      sb.send(:reload_in_place)
+      assert_equal %w[ws above], selected(sb)
+    end
+
+    # Value: protects=one repo registered under two names keeps the selection in the project it
+    # was in, whose base and agent n uses; fails_when=a gone row's workspace is matched by folder
+    # alone (the first project wins); why_new=every other fixture lists a folder once; seam=none
+    def test_the_cursor_stays_in_its_project_when_two_share_a_folder
+      one, two = %w[app second].map { |p| ws("a", project: p, path: "/wt/shared") }
+      sb = sidebar(nodes: [proj("app"), one, proj("second"), two])
+      sb.send(:restore_cursor, ["br", "/wt/shared", "second", "gone"], "second")
+      assert_equal "second", current_node(sb).project
+
+      sb.instance_variable_set(:@cursor, 0)
+      sb.instance_variable_set(:@resume_cursor, { "kind" => "br", "project" => "second", "path" => "/wt/shared", "branch" => "gone" })
+      sb.send(:restore_resumed_cursor)
+      assert_equal %w[ws second], [current_node(sb).kind, current_node(sb).project]
+    end
+
+    # Value: protects=a bare `git checkout --detach` gets a HEAD row only while its own workspace
+    # is detached, where it's the newest row and inside the limit; fails_when=another detached
+    # worktree brings it back, or it's dropped for a detached workspace too, which appends it
+    # last and past the limit; why_new=git_test detaches by SHA, which git records as the SHA;
+    # seam=none (real git)
+    def test_a_head_row_shows_only_while_its_own_workspace_is_detached
+      sb, wt = sidebar_with_a_side_branch
+      git(wt, "checkout", "-q", "--detach")
+      sb.send(:rebuild)
+      assert_equal %w[HEAD work side], branches_shown(sb)
+      sb.instance_variable_get(:@config).define_singleton_method(:max_branch_history) { 2 }
+      sb.send(:rebuild)
+      assert_equal %w[HEAD work], branches_shown(sb)
+
+      git(wt, "switch", "-q", "work")
+      git(path("app"), "worktree", "add", "-q", "--detach", path("detached"))
+      sb.send(:rebuild)
+      assert_equal %w[work side], branches_shown(sb)
+    end
+
+    # Value: protects=a renamed branch's old name loses its row; fails_when=the old reflog name
+    # counts as live; why_new=the tests above delete, never rename; seam=none (real git);
+    # no_claim=switchboard's own rename command
+    def test_a_renamed_branch_leaves_no_row_under_its_old_name
+      sb, wt = sidebar_with_a_side_branch
+      git(wt, "branch", "-q", "-D", "side")
+      git(wt, "branch", "-q", "-m", "work", "renamed")
+
+      sb.send(:rebuild)
+      assert_empty branches_shown(sb)
+      assert_equal "renamed", rows_of(sb).find { |n| n.kind == "ws" }.branch
+    end
   end
 end

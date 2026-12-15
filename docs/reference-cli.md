@@ -502,7 +502,8 @@ scripts. With none registered it says how to add one.
 ### `switchboard refresh [name] [--poke PANE]`
 Re-fetch PR badges from `gh` and merge the result onto the on-disk cache (a
 cached badge persists even after its PR falls out of gh's query windows, and is
-dropped only once its branch no longer exists locally or renders as a row).
+dropped only once its branch no longer exists locally and no workspace's branch history
+reaches it).
 With a project name, just that project; otherwise all. Normally you don't run this — the sidebar
 refreshes badges automatically (on agent completion, on switch-in, and on an idle
 backstop). Run it to catch a PR you merged or closed *on GitHub* (which fires no

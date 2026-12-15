@@ -97,14 +97,14 @@ module Switchboard
         @cursor = @cursor.clamp(0, [@rows.size - 1, 0].max)
       end
 
-      # Back onto the row `key` names. Gone: its workspace (a folded branch row), else a neighbor
+      # Back onto the row `key` names. Gone: its workspace (a folded or deleted branch), else a neighbor
       # in its project, else its header. A neighbor before the header, because the header is the
       # one row where a repeated d y removes a whole project. With none of those, the workspace
       # this session is in, else the top: n and d act on whatever the cursor is on, so it never
       # keeps a stale index into rows that have changed.
       def restore_cursor(key, project)
         i = @rows.index { |n| row_key(n) == key } ||
-            @rows.index { |n| n.kind == "ws" && n.path == key[1] } ||
+            @rows.index { |n| n.kind == "ws" && n.path == key[1] && n.project == project } ||
             neighbor_index(project) ||
             @rows.index { |n| n.kind == "proj" && n.project == project }
         return @cursor = i if i

@@ -198,7 +198,8 @@ A workspace that has held several branches expands into one row per branch, newe
 This sets how many of those rows it shows, so a workspace running a long series of PRs may
 want it higher. When a branch passes the limit, its row drops off the list with no marker;
 the branch itself isn't touched, and deleting the workspace still offers it. The value also
-decides which branches get their own PR lookup when the regular PR queries miss them.
+decides how far down the history branches get their own PR lookup when the regular PR queries
+miss them.
 
 Any whole number above 0 works, and there's no upper limit. Anything else (`0`, a negative
 number, `10.5`, `"10"`, `true`, `false`) uses 10, and `switchboard doctor` names the bad
@@ -206,10 +207,12 @@ value. A limit of 1 shows no branch rows, just the workspace; to hide them for t
 press `z`. A change reaches running sidebars without a restart. New rows usually have their badges straight away, but a large jump can take
 several refreshes to fill in, since each refresh looks up at most 10 branches per project.
 
-The count is of names in the workspace's HEAD reflog, and it isn't always exact:
+The limit counts rows, read from the names in the workspace's HEAD reflog:
 
-- Every name counts, including a deleted branch, the old name of a renamed branch, and
-  `main` if you check it out between PRs.
+- `main` counts if you check it out between PRs.
+- A branch you've deleted counts only while it has a row, which it keeps for its PR's badge
+  (see [branch-history rows](reference-sidebar.md#the-tree)). With no PR it has no row and
+  uses no slot. The old name of a renamed branch works the same way.
 - The branch you're on always shows, so it can add one row beyond the limit.
 
 **A high limit has a cost.** Each row runs one `git diff` on the sidebar's main loop. A

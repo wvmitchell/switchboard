@@ -62,9 +62,10 @@ So the cache is *sticky*: `Pr.refresh` merges each fetch onto the previous map i
 replacing it. Around that:
 
 - **Rows the windows never saw get backfilled.** A branch that renders but never appeared
-  in a query gets a capped per-branch `--head` lookup. `rendered_branches` is each
-  non-primary worktree's reflog lineage, under the same `max_branch_history` cap as the
-  rows. `Pr` sits below `Config` in the layers, so `CLI#refresh` passes that value down. A
+  in a query gets a capped per-branch `--head` lookup. `branches_in_reach` is each
+  non-primary worktree's reflog lineage down to its last row, under the same
+  `max_branch_history` cap as the rows. That includes deleted branches with no row, since
+  finding a PR for one gives it a row. `Pr` sits below `Config` in the layers, so `CLI#refresh` passes that value down. A
   branch with no PR is cached as null, so it's
   asked about only once.
 - **Stale open badges are re-checked.** A cached OPEN badge missing from an open query
@@ -72,13 +73,35 @@ replacing it. Around that:
 - **A reused project name starts fresh.** A `//repo` identity marker keeps a project name
   reused for a different repo from inheriting the old repo's badges.
 - **Badges go with their branch.** Each write keeps only the badges of branches that
-  exist locally or render as a row, and `switchboard delete` drops the ones it deleted
+  exist locally or are in reach of a workspace's rows, and `switchboard delete` drops the ones it deleted
   unless another workspace still shows that branch in its history (`Pr.forget`). When git can't list the branches, nothing is dropped, so a failed read
   can't empty the cache.
 - **Writes are atomic, and the last step is locked.** Several sidebars refresh the same
   file, so the write goes through `MarkerBlock.atomic_write`. The final re-read, prune and
   write run under a lock on the cache file, and the branch lists are read inside it, so a
   refresh that fetched before a delete can't write the deleted branch's badge back.
+
+### A deleted branch keeps its row only for its PR
+
+Branch rows come from a worktree's HEAD reflog, which remembers every branch the worktree was
+ever on and isn't told when one is deleted. Showing every name would leave a row for each
+scratch branch an agent made and threw away. Showing only branches that still exist would lose
+the merged PRs whose branches were cleaned up, and those are what the rows are for.
+
+So a deleted branch gets a row only when the PR cache has a PR for it (`Pr.row?`). "gh found no
+PR" and "we haven't heard yet" both mean no row, because without a badge the row has nothing to
+say: the branch can't be checked out or diffed. That also keeps rows from flickering. A failed
+lookup leaves the cache as it was, so it can't take a row away. A PR learned about late, on a
+fresh cache for example, adds the row and its badge together. If git can't list the branches,
+nothing counts as deleted.
+
+Deleting a branch doesn't touch the reflog, so the memoized reflog parse holds every name, and
+the rule and the cap run on each reload. `Tree` lists a project's branches at most once per
+reload, and only when a history holds a name that isn't checked out somewhere and has no PR.
+
+The row can go while it's selected, because an agent can delete the branch in the background.
+The cursor then moves to that branch's workspace. If the workspace is gone too, it moves to a
+neighbour in the same project, or to the project's header when there's none.
 
 ### Folder projects: the filesystem is the truth
 

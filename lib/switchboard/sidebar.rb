@@ -161,7 +161,7 @@ module Switchboard
                            # baseline, the sparkle deadlines, and the PR-spawn debounce;
                            # fed per scan by refresh_agents (config passed per call,
                            # never captured — reload_config reassigns @config)
-      @branch_cache = {}   # worktree path => [gitdir, logs/HEAD mtime, limit, branches],
+      @branch_cache = {}   # worktree path => [gitdir, logs/HEAD mtime, branches],
                            # so a reload skips the per-ws rev-parse when the reflog is
                            # unchanged. Bounded by worktrees seen this process; never pruned.
       @diffs = {}          # [path, branch, kind] => [logs/HEAD mtime, resting?, adds, dels]:
@@ -591,9 +591,9 @@ module Switchboard
       @offstage_raw.key?(path) || @session_fresh.include?(path)
     end
 
-    # A background reload that keeps the selection on its row: rows reorder under you when
-    # another pane moves one (J/K), and n or d act on whatever the cursor is on. Not while a
-    # hot reload's cursor is waiting to be restored, which reload itself places.
+    # A reload that keeps the selection on its row: rows reorder under you when another pane
+    # moves one (J/K), or while a prompt is open, and n or d act on whatever the cursor is
+    # on. Not while a hot reload's cursor is waiting to be restored, which reload itself places.
     def reload_in_place(**opts)
       return reload(**opts) if @resume_cursor
 
@@ -754,7 +754,7 @@ module Switchboard
     # keeps the off-screen dormancy.
     def warm_poke
       if @visible
-        reload(announce_sounds: false)
+        reload_in_place(announce_sounds: false)
         render
       elsif @config.prewarm?
         render if warm_reload(warm_fingerprint)
@@ -979,12 +979,14 @@ module Switchboard
     end
 
     # Once, after the first reload's locate: the cursor goes back on the row it was on
-    # before the exec; that row gone (a search may have been showing it), on its project's
-    # header; failing that, where a freshly summoned sidebar starts.
+    # before the exec; that row gone, on its workspace (its branch was deleted), else its
+    # project's header (a search may have been showing it); failing that, where a freshly
+    # summoned sidebar starts.
     def restore_resumed_cursor
       want = @resume_cursor or return
       @resume_cursor = nil
       i = @rows.index { |n| CodeReload::CURSOR_FIELDS.all? { |f| n[f] == want[f] } } ||
+          @rows.index { |n| n.kind == "ws" && n.path == want["path"] && n.project == want["project"] } ||
           @rows.index { |n| n.kind == "proj" && n.project == want["project"] }
       i ? @cursor = i : cursor_to_current
     end

@@ -5,8 +5,9 @@ require_relative "test_helper"
 module Switchboard
   # Tree.nodes turns the Model's project->worktree tree into the flat, ordered
   # Node list the sidebar draws. Pure given a model, so we feed it a hand-built
-  # double and stub Git.branch_history (the only shell-out, via lineage) — no real
-  # repos. Invariants under test: row order, primary always filtered out, and a
+  # double and stub Git.branch_history — no real repos. The double's project path doesn't
+  # exist, so git can't list its branches and no name counts as deleted unless a test stubs
+  # Git.local_branches. Invariants under test: row order, primary always filtered out, and a
   # multi-branch workspace expanding into inline branch rows.
   class TreeTest < Minitest::Test
     # Minimal stand-in for Model: Tree only calls #projects and #pr_for.
@@ -162,7 +163,7 @@ module Switchboard
     # Value: protects=the documented meaning of the smallest cap, a plain workspace row that keeps
     # its PR badge; fails_when=the expansion check or badge placement changes for one branch;
     # why_new=the other tests use caps of 2 or more; seam=stub of Git.branch_history;
-    # no_claim=a renamed branch, which still adds its one row
+    # no_claim=real reflog parsing (git_test)
     def test_a_cap_of_one_shows_no_branch_rows_and_keeps_the_badge_on_the_workspace
       history = ->(_path, limit:, cache: nil) { %w[z y x].first(limit) }
       badge = { "identifier" => "#1" }
@@ -172,6 +173,58 @@ module Switchboard
         assert_equal %w[proj ws], nodes.map(&:kind)
         assert_equal badge, nodes.last.pr
       end
+    end
+
+    # Value: protects=the row rule for a name whose branch is gone: a PR keeps it, no known PR
+    # drops it, and dropped names leave their slots to older live branches; fails_when=every
+    # reflog name gets a row, or every deleted one loses it; why_new=no test above has a
+    # deleted branch; seam=stubs of branch_history and local_branches; no_claim=the caches
+    # (sidebar_rows_test)
+    def test_a_deleted_branch_gets_a_row_only_for_its_pr
+      badge = { "identifier" => "#1", "status" => "MERGED" }
+      model = FakeModel.new([project([wt(path: "/wt/a", branch: "z")])], { "merged" => badge, "asked" => nil })
+      stub_history(%w[z merged asked unheard live older]) do
+        stub_method(Git, :local_branches, ->(*, **) { %w[z live older] }) do
+          rows = Tree.nodes(model, branch_limit: 3).select { |n| n.kind == "br" }
+          assert_equal %w[z merged live], rows.map(&:branch)
+          assert_equal badge, rows[1].pr
+        end
+      end
+    end
+
+    # Value: protects=a failed git read never empties the tree; fails_when=nil reads as "no
+    # branches"; why_new=the rule's fail-safe; seam=as above
+    def test_no_row_is_dropped_when_git_cannot_list_the_branches
+      model = FakeModel.new([project([wt(path: "/wt/a", branch: "z")])])
+      stub_history(%w[z y x]) do
+        stub_method(Git, :local_branches, ->(*, strict: false) { strict ? nil : [] }) do
+          assert_equal %w[z y x], Tree.nodes(model).select { |n| n.kind == "br" }.map(&:branch)
+        end
+      end
+    end
+
+    # Value: protects=the reload's cost: one branch listing per project at most, none when
+    # every name is checked out or has a PR; fails_when=git is asked per worktree, per branch
+    # or always; why_new=no test counts it; seam=as above
+    def test_git_lists_a_projects_branches_at_most_once_and_only_when_needed
+      trees = [wt(path: "/wt/a", branch: "a"), wt(path: "/wt/b", branch: "b")]
+      calls = 0
+      stub_method(Git, :local_branches, ->(*, **) { calls += 1; %w[a b] }) do
+        stub_history(%w[a b pr]) { Tree.nodes(FakeModel.new([project(trees)], { "pr" => { "identifier" => "#1" } })) }
+        assert_equal 0, calls
+        stub_history(%w[a x y b]) { Tree.nodes(FakeModel.new([project(trees)])) }
+        assert_equal 1, calls
+      end
+    end
+
+    private
+
+    # Git.branch_history's contract over a canned reflog: the block filters, then the limit caps.
+    def stub_history(names, &blk)
+      history = lambda do |_path, limit:, cache: nil, &keep|
+        (keep ? names.select(&keep) : names).first(limit)
+      end
+      stub_method(Git, :branch_history, history, &blk)
     end
   end
 end

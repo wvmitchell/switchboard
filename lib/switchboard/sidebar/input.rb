@@ -350,7 +350,7 @@ module Switchboard
         @focused_at = monotonic
         reappeared = !@visible
         set_visible(true)
-        reload(announce_sounds: false) if reappeared
+        reload_in_place(announce_sounds: false) if reappeared
         sync_mouse(throttle: true) # a `mouse off` reaches this pane now, not at the next rebuild
         # Going back to the sidebar selects the workspace you're in; under the p overlay or a
         # search, keep the row you were on, so you land where you left.
@@ -393,12 +393,12 @@ module Switchboard
       # ↵ on such a row: a ✘ shows why (and counts as seen); a build in flight says so;
       # a record that's gone since the last rebuild just reloads the row away.
       def enter_dispatch(node)
-        rec = @creation_for[node.path] or return reload
+        rec = @creation_for[node.path] or return reload_in_place
         return flash("still creating…") unless rec["state"] == "failed"
 
         flash(Creation.long_reason(rec))
         Creation.ack(rec["id"])
-        reload
+        reload_in_place
       end
 
       # Resolve the configurable in-sidebar keys (issue #108) from @config into the

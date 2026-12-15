@@ -207,7 +207,7 @@ safe today; each is narrow).
 
 - **Unify the two "is this the primary checkout?" predicates.** `Model#build_worktrees`
   marks primary by string equality (`w[:path] == project["path"]`) while
-  `Pr.rendered_branches` uses `File.identical?` (symlink-proof) — under a symlinked
+  `Pr.branches_in_reach` uses `File.identical?` (symlink-proof) — under a symlinked
   config-path spelling the true primary can render as a phantom workspace row
   (pre-existing Model quirk) while backfill correctly excludes it. Safe direction,
   but two predicates in two files will drift; extract one `File.identical?`-based
@@ -223,17 +223,6 @@ safe today; each is narrow).
   exposure, worsened at the margin). Fix: return nil unless the origin host is
   github.com (or the `gh`-configured host), so non-GitHub projects cleanly show no
   badges. Start in `Pr.repo_slug`; surfaced by the sticky-cache adversarial review.
-
-## Sidebar input handling follow-ups
-
-- **Keep the selection on its row across the tree tick.** *Why:* the sidebar tracks its
-  cursor by row number (`recompute_rows` only clamps it), so a workspace or branch row
-  appearing above can move the selection while you're looking at it, and your next key lands
-  on a neighboring row. The reload after `e`, the switch-in reload, the dispatch reload and
-  `warm_reload` already hold their row through `keep_cursor`. *Start in:* `tick`'s two
-  reloads in `sidebar.rb` (the catch-up and the tree tick), `warm_poke`'s on-screen reload
-  and `focus_in`'s catch-up reload, and check the warm frame still matches the switch-in
-  frame, or the flash comes back.
 
 ## Sidebar off-screen-work (architecture-review) follow-ups
 
