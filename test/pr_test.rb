@@ -403,31 +403,31 @@ module Switchboard
       refute_includes cmd, "--head a;b", "an unescaped branch name reaches the shell"
     end
 
-    # --- rendered_branches: the seam every backfill test stubs, pinned real ---
+    # --- branches_in_reach: the seam every backfill test stubs, pinned real ---
 
     # One unstubbed test against a live repo so a Git.worktrees shape drift (or
     # losing the refs/heads/ strip --head matching depends on) can't silently
     # disable backfill: short names, reflog lineage included, primary excluded.
-    def test_rendered_branches_reads_lineage_and_skips_the_primary_checkout
+    def test_branches_in_reach_reads_lineage_and_skips_the_primary_checkout
       repo = temp_git_repo
       wt = path("wt-feature")
       git(repo, "worktree", "add", "-q", "-b", "feat-a", wt)
       git(wt, "checkout", "-q", "-b", "feat-b")
 
-      assert_equal %w[feat-a feat-b], Pr.rendered_branches(repo).sort,
+      assert_equal %w[feat-a feat-b], Pr.branches_in_reach(repo, {}).sort,
                    "lineage + current branch as short names; the primary's trunk stays out"
     end
 
     # Value: protects=PR lookups cover the rows the sidebar draws, not the whole history;
-    # fails_when=rendered_branches stops honoring the cap, or refresh stops handing it to
+    # fails_when=branches_in_reach stops honoring the cap, or refresh stops handing it to
     # backfill; why_new=the test above and every backfill stub pass no limit; seam=stub of
     # backfill for the hand-off; no_claim=gh behavior
-    def test_refresh_hands_its_limit_through_to_the_rendered_branches
+    def test_refresh_hands_its_limit_through_to_the_branches_in_reach
       repo = temp_git_repo
       wt = path("wt-feature")
       git(repo, "worktree", "add", "-q", "-b", "b0", wt)
       (1..4).each { |i| git(wt, "checkout", "-q", "-b", "b#{i}") }
-      assert_equal %w[b4 b3], Pr.rendered_branches(repo, limit: 2)
+      assert_equal %w[b4 b3], Pr.branches_in_reach(repo, {}, limit: 2)
 
       heads = []
       gh = ->(_repo, _state, _limit, sort: nil, head: nil) { heads << head; [] }
@@ -566,6 +566,43 @@ module Switchboard
       assert Pr.for_project("proj").key?("old-work")
     end
 
+    # Value: protects=a deleted branch whose PR we haven't heard about gets asked about once,
+    # and its answer sticks; fails_when=backfill asks only about drawn rows (a merged PR's row
+    # never comes back on a fresh cache), or the prune drops the "no PR" answer (asked again
+    # every refresh); why_new=the deleted-branch tests above seed the answer; seam=gh only
+    def test_refresh_asks_once_about_a_deleted_branch_with_no_known_pr
+      repo = branch_repo
+      visit_and_delete(repo, "merged-work")
+      visit_and_delete(repo, "scratch")
+      merged = pr(7, "MERGED", "merged-work") # built here: a stub's self is Pr
+      heads = []
+      gh = lambda do |_repo, _state, _limit, sort: nil, head: nil|
+        heads << head if head
+        head == "merged-work" ? [merged] : []
+      end
+      stub_method(Pr, :repo_slug, ->(*) { "o/r" }) do
+        stub_method(Pr, :gh_pr_list, gh) { 2.times { Pr.refresh("proj", repo, branch_limit: 10) } }
+      end
+      assert_equal %w[merged-work scratch wt-branch], heads.sort, "one lookup each across two refreshes"
+      cached = Pr.for_project("proj")
+      assert_equal "#7", cached.dig("merged-work", "identifier")
+      assert cached.key?("scratch") && cached["scratch"].nil?, "no PR is an answer worth keeping"
+    end
+
+    # Value: protects=lookups reach as far down a history as the rows do; fails_when=deleted
+    # names use up the cap, so the live rows below them never get a badge; why_new=the limit
+    # test above has no deleted branch; seam=none
+    def test_branches_in_reach_go_down_to_the_last_row_past_deleted_names
+      repo = temp_git_repo
+      wt = path("wt")
+      git(repo, "worktree", "add", "-q", "-b", "b0", wt)
+      (1..5).each { |i| git(wt, "checkout", "-q", "-b", "b#{i}") }
+      git(repo, "branch", "-D", "b4", "b3")
+      assert_equal %w[b5 b4 b3 b2], Pr.branches_in_reach(repo, {}, limit: 2)
+      assert_equal %w[b5 b4], Pr.branches_in_reach(repo, { "b4" => { "identifier" => "#4" } }, limit: 2),
+                   "a deleted branch with a PR is a row, so it counts"
+    end
+
     # Value: protects=delete doesn't blank a badge another workspace still shows; fails_when=forget
     # drops every named branch; why_new=forget's keep rule; seam=none
     def test_forget_keeps_a_branch_another_workspace_still_shows
@@ -662,18 +699,18 @@ module Switchboard
     def stub_backfill(branches, by_head, calls = nil)
       orig_list = Pr.method(:gh_pr_list)
       orig_slug = Pr.method(:repo_slug)
-      orig_rb   = Pr.method(:rendered_branches)
+      orig_rb   = Pr.method(:branches_in_reach)
       Pr.define_singleton_method(:gh_pr_list) do |_repo, state, limit, sort: nil, head: nil|
         calls << [state, limit, sort, head] if calls
         by_head.fetch(head)
       end
       Pr.define_singleton_method(:repo_slug) { |*| "owner/repo" }
-      Pr.define_singleton_method(:rendered_branches) { |*| branches }
+      Pr.define_singleton_method(:branches_in_reach) { |*, **| branches }
       yield
     ensure
       Pr.define_singleton_method(:gh_pr_list, orig_list)
       Pr.define_singleton_method(:repo_slug, orig_slug)
-      Pr.define_singleton_method(:rendered_branches, orig_rb)
+      Pr.define_singleton_method(:branches_in_reach, orig_rb)
     end
   end
 end

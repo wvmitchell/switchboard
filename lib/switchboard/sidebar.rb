@@ -161,7 +161,7 @@ module Switchboard
                            # baseline, the sparkle deadlines, and the PR-spawn debounce;
                            # fed per scan by refresh_agents (config passed per call,
                            # never captured — reload_config reassigns @config)
-      @branch_cache = {}   # worktree path => [gitdir, logs/HEAD mtime, limit, branches],
+      @branch_cache = {}   # worktree path => [gitdir, logs/HEAD mtime, branches],
                            # so a reload skips the per-ws rev-parse when the reflog is
                            # unchanged. Bounded by worktrees seen this process; never pruned.
       @diffs = {}          # [path, branch, kind] => [logs/HEAD mtime, resting?, adds, dels]:

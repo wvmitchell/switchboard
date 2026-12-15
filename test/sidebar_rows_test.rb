@@ -467,5 +467,61 @@ module Switchboard
       sb.send(:rebuild)
       assert_equal %w[b6 b5], branch_rows.call.map(&:branch), "lowering the cap drops them again"
     end
+
+    # --- rows of deleted branches ---
+
+    # A running sidebar over one workspace on `work` that has also been on `side`.
+    def sidebar_with_a_side_branch
+      repo = temp_git_repo("app")
+      wt = path("wt")
+      git(repo, "worktree", "add", "-q", "-b", "work", wt)
+      git(wt, "switch", "-q", "-c", "side")
+      git(wt, "switch", "-q", "work")
+      File.write(Config.path, YAML.dump("projects" => [{ "name" => "app", "path" => repo }]))
+      sb = sidebar(nodes: [])
+      sb.send(:rebuild)
+      assert_equal %w[work side], branches_shown(sb)
+      [sb, wt]
+    end
+
+    def branches_shown(sb) = rows_of(sb).select { |n| n.kind == "br" }.map(&:branch)
+
+    def seed_prs(data)
+      FileUtils.mkdir_p(Pr.cache_dir)
+      File.write(Pr.cache_file("app"), JSON.dump(data))
+    end
+
+    # Value: protects=a deleted branch's row goes on the running sidebar's next rebuild, though
+    # the delete leaves the reflog (the history memo's key) alone, and the workspace gets its
+    # plain row back; fails_when=rows come from the reflog without asking whether the branch
+    # exists, or the memo holds the filtered list; why_new=no test deletes a branch under a
+    # sidebar; seam=none (real git)
+    def test_a_deleted_branch_with_no_pr_loses_its_row_on_the_next_rebuild
+      sb, wt = sidebar_with_a_side_branch
+      log = File.join(git(wt, "rev-parse", "--absolute-git-dir").strip, "logs", "HEAD")
+      before = [File.mtime(log), File.read(log)]
+      git(wt, "branch", "-q", "-d", "side")
+
+      sb.send(:rebuild)
+      assert_empty branches_shown(sb)
+      refute rows_of(sb).find { |n| n.kind == "ws" }.expanded
+      assert_equal before, [File.mtime(log), File.read(log)], "the reflog is the user's: read, never edited"
+    end
+
+    # Value: protects=a merged PR's row and badge outlive its branch, and a late answer brings
+    # the row; fails_when=every deleted branch is dropped; why_new=as above; seam=the PR cache
+    # file (no gh)
+    def test_a_deleted_branch_with_a_pr_keeps_its_row_and_badge
+      sb, wt = sidebar_with_a_side_branch
+      git(wt, "branch", "-q", "-D", "side")
+      seed_prs("side" => nil)
+      sb.send(:rebuild)
+      assert_empty branches_shown(sb), "gh said it has no PR"
+
+      seed_prs("side" => { "identifier" => "#9", "status" => "MERGED", "is_draft" => 0 })
+      sb.send(:rebuild)
+      assert_equal %w[work side], branches_shown(sb)
+      assert_equal "#9", rows_of(sb).find { |n| n.branch == "side" }.pr["identifier"]
+    end
   end
 end

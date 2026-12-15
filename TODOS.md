@@ -207,7 +207,7 @@ safe today; each is narrow).
 
 - **Unify the two "is this the primary checkout?" predicates.** `Model#build_worktrees`
   marks primary by string equality (`w[:path] == project["path"]`) while
-  `Pr.rendered_branches` uses `File.identical?` (symlink-proof) — under a symlinked
+  `Pr.branches_in_reach` uses `File.identical?` (symlink-proof) — under a symlinked
   config-path spelling the true primary can render as a phantom workspace row
   (pre-existing Model quirk) while backfill correctly excludes it. Safe direction,
   but two predicates in two files will drift; extract one `File.identical?`-based

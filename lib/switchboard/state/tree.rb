@@ -22,8 +22,9 @@ module Switchboard
     def nodes(model, branch_cache: nil, branch_limit: Config::BRANCH_HISTORY_DEFAULT)
       model.projects.flat_map do |project|
         list = [Node.new(kind: "proj", project: project.name, path: project.path)]
+        shown = row_rule(model, project)
         project.worktrees.reject(&:primary).each do |wt|
-          branches = project.git? ? lineage(wt, branch_cache, branch_limit: branch_limit) : [] # a folder session has none
+          branches = project.git? ? lineage(wt, branch_cache, branch_limit: branch_limit, &shown) : [] # a folder session has none
           expanded = branches.size > 1
           # When a workspace expands into per-branch rows, the PR badge belongs on the
           # branch row that owns it. The current branch's PR is wt.pr, so showing it on
@@ -46,8 +47,28 @@ module Switchboard
       end
     end
 
-    def lineage(worktree, branch_cache = nil, branch_limit: Config::BRANCH_HISTORY_DEFAULT)
-      Git.branch_history(worktree.path, limit: branch_limit, cache: branch_cache) | [worktree.branch].compact
+    # The block says which history names get a row (none given: all of them).
+    def lineage(worktree, branch_cache = nil, branch_limit: Config::BRANCH_HISTORY_DEFAULT, &shown)
+      Git.branch_history(worktree.path, limit: branch_limit, cache: branch_cache, &shown) | [worktree.branch].compact
+    end
+
+    # Whether a name in a project's histories gets a row (Pr.row?). Runs on every reload, so
+    # git lists the project's branches at most once, and only for a name that isn't checked
+    # out somewhere and has no PR.
+    def row_rule(model, project)
+      checked_out = project.worktrees.map(&:branch)
+      listed = false
+      local = nil
+      lambda do |branch|
+        pr = model.pr_for(project.name, branch)
+        next true if pr || checked_out.include?(branch)
+
+        unless listed
+          local = Git.local_branches(project.path, strict: true)&.to_set
+          listed = true
+        end
+        Pr.row?(branch, pr, local)
+      end
     end
   end
 end

@@ -10,6 +10,18 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.97.4] — A deleted branch no longer keeps a row in the sidebar (2026-12-15)
+
+### Fixed
+- Delete a branch that never had a PR and its row under the workspace goes away on the
+  sidebar's next refresh. Rows are read from the worktree's reflog, which still names every
+  branch it was ever on, so a scratch branch used to stay listed after it was gone.
+- A deleted branch that had a PR keeps its row and badge, so a workspace still shows the PRs
+  it merged. If switchboard hasn't heard about the PR yet, the row appears along with its
+  badge.
+- Deleted branches with no PR no longer use up `max_branch_history`: older branches that still
+  exist take those rows.
+
 ## [0.97.3] — restart-stale reaches Remote Control sessions again (2026-12-14)
 
 ### Fixed

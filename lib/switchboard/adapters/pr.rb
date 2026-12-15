@@ -49,9 +49,9 @@ module Switchboard
     # eventually falls out of both — but its branch row (worktree or reflog
     # history) can outlive that by months, and a badge must persist as long as
     # its row renders: you remove a workspace or a branch, never a badge. So a
-    # cached entry is never dropped while its branch exists locally or renders;
-    # once the branch is gone, the write drops it (`keep`). Rendered branches still
-    # missing after the merge get a targeted backfill query (below) — the
+    # cached entry is never dropped while its branch exists locally or a worktree's
+    # history still reaches it; after that, the write drops it (`keep`). Branches in
+    # reach still missing after the merge get a targeted backfill query (below) — the
     # recovery path for a badge the windows lost before stickiness existed.
     # Returns the merged map, or nil when the fetch failed (gh unreachable /
     # errored) — in which case the last good cache is left untouched rather than
@@ -79,7 +79,7 @@ module Switchboard
       # forgotten badge back (Pr.forget takes the same lock).
       with_lock(name) do
         data = previous_map(name, repo).merge(data)
-        keep = keep(repo_path, branch_limit)
+        keep = keep(repo_path, branch_limit, data)
         data = data.select { |branch, _| branch == REPO_KEY || keep.include?(branch) } if keep
         data[REPO_KEY] = repo if repo
         MarkerBlock.atomic_write(cache_file(name), JSON.dump(data))
@@ -87,18 +87,29 @@ module Switchboard
       data
     end
 
-    # Branches whose badge is worth keeping: every local branch plus every rendered one
-    # (a reflog row can outlive its branch). nil when git couldn't say, and then nothing
-    # is pruned: a failed read must never empty the cache.
-    def keep(repo_path, branch_limit)
+    # Does a name from a worktree's history get a row? A live branch does. A deleted one does
+    # only for its PR's badge, so a merged PR's row outlives its branch. `pr` is nil both when
+    # gh found none and when we haven't heard yet, and neither has a badge to show: a late
+    # answer adds the row along with its badge, and a failed lookup takes nothing away, since
+    # the cache keeps its last good answer. `local` nil means git couldn't list the branches,
+    # which is no evidence that any is gone.
+    def row?(branch, pr, local)
+      !pr.nil? || local.nil? || local.include?(branch)
+    end
+
+    # Branches whose cache entry is worth keeping: every local branch plus every one in reach
+    # of the rows, with its "no PR" answer (dropping that would ask gh again every refresh).
+    # nil when git couldn't say, and then nothing is pruned: a failed read must never empty
+    # the cache.
+    def keep(repo_path, branch_limit, prs)
       return nil if repo_path.to_s.empty? # `git -C ""` would read the cwd's repo
 
       trees = WorkspaceList.trees(repo_path, strict: true)
       local = Git.local_branches(repo_path, strict: true)
       return nil if trees.nil? || local.nil?
 
-      rendered = rendered_branches(repo_path, limit: branch_limit, trees: trees, strict: true)
-      rendered && (local | rendered)
+      reach = branches_in_reach(repo_path, prs, limit: branch_limit, trees: trees, local: local, strict: true)
+      reach && (local | reach)
     end
 
     # Drop the badges of branches a delete just removed, except one another workspace
@@ -110,11 +121,11 @@ module Switchboard
 
       gone = []
       with_lock(name) do
-        keep = keep(repo_path, branch_limit)
+        data = for_project(name)
+        keep = keep(repo_path, branch_limit, data)
         return true if keep.nil?
 
         gone = branches - keep
-        data = for_project(name)
         return true unless gone.any? { |b| data.key?(b) }
 
         MarkerBlock.atomic_write(cache_file(name), JSON.dump(data.except(*gone)))
@@ -186,7 +197,7 @@ module Switchboard
       end
     end
 
-    # Rendered branches the windowed queries never saw get one targeted --head
+    # Branches in reach the windowed queries never saw get one targeted --head
     # query each, mutated into data — the recovery path for a badge that fell
     # out of the windows before the sticky cache could hold it, and for a fresh
     # worktree on an old branch. A branch with genuinely no PR is cached as an
@@ -199,7 +210,7 @@ module Switchboard
       repo = repo_slug(repo_path)
       return unless repo
 
-      branches = rendered_branches(repo_path, limit: branch_limit)
+      branches = branches_in_reach(repo_path, data, limit: branch_limit)
       missing = branches - data.keys
       # A cached OPEN badge for a branch the open query no longer returns cannot
       # still be open — its close/merge aged out of the sweep unseen, and the
@@ -229,23 +240,28 @@ module Switchboard
       end
     end
 
-    # The branches the sidebar actually renders for this repo: each non-primary
-    # worktree's reflog lineage (what Tree expands into branch rows; `limit` is the
-    # same cap, handed down because this layer can't read Config) plus its current
-    # branch. These rows are the badge contract, so backfill covers exactly this
-    # set — the primary checkout never renders (Tree rejects it), and querying
+    # The branches whose PR decides what the sidebar renders for this repo: each non-primary
+    # worktree's reflog lineage down to its last row (what Tree expands into branch rows;
+    # `limit` is the same cap, handed down because this layer can't read Config) plus its
+    # current branch. That's every row plus the deleted names above the last one, which
+    # have no row but would get one if gh knew a PR for them, so backfill must ask about
+    # them too. The primary checkout never renders (Tree rejects it), and querying
     # --head on its trunk branch would happily match a fork PR whose head happens
     # to share the name. That bare-name keying is DELIBERATE
     # for the rendered branches themselves (a `gh pr checkout`'d fork branch
     # should badge its fork PR); the trunk is the one name where collision is
     # likely and the row never shows.
     # `strict:` gives nil when any worktree's history can't be read (refresh's prune).
-    def rendered_branches(repo_path, limit: nil, trees: WorkspaceList.trees(repo_path), strict: false)
+    def branches_in_reach(repo_path, prs, limit: nil, trees: WorkspaceList.trees(repo_path),
+                          local: Git.local_branches(repo_path, strict: true), strict: false)
+      live = local && (local | trees.filter_map { |w| w[:branch] }).to_set
       # identical?, not string equality: git prints resolved paths, the config
       # may hold a symlinked spelling of the same checkout.
       histories = trees.reject { |w| w[:bare] || File.identical?(w[:path], repo_path) }.map do |w|
-        history = Git.branch_history(w[:path], limit: limit, strict: strict)
-        history && (history | [w[:branch]].compact)
+        history = Git.branch_history(w[:path], strict: strict) or next
+        last = history.select { |b| row?(b, prs[b], live) }[limit - 1] if limit
+        history = history[..history.index(last)] if last
+        history | [w[:branch]].compact
       end
       histories.include?(nil) ? nil : histories.flatten.uniq
     end

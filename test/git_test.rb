@@ -242,8 +242,8 @@ module Switchboard
       git(repo, "checkout", "-q", "main")
       cache = {}
       Git.branch_history(repo, cache: cache) # populate
-      gitdir, mtime, limit, = cache[repo]
-      cache[repo] = [gitdir, mtime, limit, ["SENTINEL"]]
+      gitdir, mtime, = cache[repo]
+      cache[repo] = [gitdir, mtime, ["SENTINEL"]]
       assert_equal ["SENTINEL"], Git.branch_history(repo, cache: cache),
                    "an unchanged reflog returns the cached parse, not a fresh read"
     end
@@ -256,28 +256,52 @@ module Switchboard
       git(repo, "checkout", "-q", "main")
       cache = {}
       Git.branch_history(repo, cache: cache)
-      gitdir, _mtime, limit, = cache[repo]
-      cache[repo] = [gitdir, Time.at(0), limit, ["STALE"]] # force a mtime mismatch
+      gitdir, = cache[repo]
+      cache[repo] = [gitdir, Time.at(0), ["STALE"]] # force a mtime mismatch
       hist = Git.branch_history(repo, cache: cache)
       assert_includes hist, "feature", "a changed reflog mtime invalidates the cache and re-parses"
       refute_includes hist, "STALE"
     end
 
-    # Value: protects=a live cap change reaches the memo with the reflog untouched;
-    # fails_when=the limit leaves the memo key, so a sidebar keeps the old rows until the next
-    # checkout; why_new=the cache tests above never change the limit; seam=none; no_claim=none
-    # beyond protects
-    def test_branch_history_reparses_when_only_the_limit_changes
+    # Value: protects=a live cap change takes effect with the reflog untouched; fails_when=the
+    # memo holds a capped list, so a sidebar keeps the old rows until the next checkout;
+    # why_new=the cache tests above never change the limit; seam=none; no_claim=none beyond
+    # protects
+    def test_branch_history_applies_a_changed_limit_to_the_memo
       repo = temp_git_repo
       (1..12).each { |i| git(repo, "checkout", "-q", "-b", "b#{i}") }
       cache = {}
       assert_equal 8, Git.branch_history(repo, limit: 8, cache: cache).size
       assert_equal (3..12).map { |i| "b#{i}" }.reverse, Git.branch_history(repo, limit: 10, cache: cache),
                    "newest first, and the oldest beyond the limit drop"
-      gitdir, mtime, limit, = cache[repo]
-      cache[repo] = [gitdir, mtime, limit, ["SENTINEL"]]
-      assert_equal ["SENTINEL"], Git.branch_history(repo, limit: 10, cache: cache), "the same limit still hits the memo"
-      assert_equal 8, Git.branch_history(repo, limit: 8, cache: cache).size, "lowering it reparses too"
+      gitdir, mtime, = cache[repo]
+      cache[repo] = [gitdir, mtime, %w[s1 s2 s3]]
+      assert_equal %w[s1 s2], Git.branch_history(repo, limit: 2, cache: cache), "a new limit needs no reparse"
+    end
+
+    # Value: protects=a deleted branch leaves the list with the reflog untouched, and the cap
+    # counts what's left; fails_when=the memo holds the block's result, or the limit applies
+    # before the block; why_new=no test passes a block; seam=none
+    def test_branch_history_runs_its_block_on_every_call_and_caps_what_is_left
+      repo = temp_git_repo
+      (1..4).each { |i| git(repo, "checkout", "-q", "-b", "b#{i}") }
+      cache = {}
+      local = -> { Git.local_branches(repo) }
+      list = -> { Git.branch_history(repo, limit: 2, cache: cache) { |b| local.call.include?(b) } }
+      assert_equal %w[b4 b3], list.call
+
+      git(repo, "branch", "-D", "b3")
+      assert_equal %w[b4 b2], list.call, "the next live branch takes the deleted one's slot"
+    end
+
+    # Value: protects=the sidebar from a commit subject in another encoding; fails_when=the
+    # parse matches a line that isn't valid UTF-8 (it raises); why_new=every other reflog is
+    # ASCII; seam=none (the line is appended by hand)
+    def test_branch_history_skips_a_line_that_is_not_valid_utf8
+      repo = temp_git_repo
+      git(repo, "checkout", "-q", "-b", "feature")
+      File.open(File.join(repo, ".git", "logs", "HEAD"), "ab") { |f| f << "0 0 a <a> 0 +0\tcommit: caf\xE9\n".b }
+      assert_equal %w[feature main], Git.branch_history(repo)
     end
 
     # Value: protects=a long-lived sidebar's branch rows when a deleted workspace's path is reused under another admin dir; fails_when=a cached gitdir with no logs/HEAD is trusted instead of resolved again; why_new=the tests above keep one worktree at its path; seam=none (real git worktrees); no_claim=a cached gitdir that is still alive but now belongs to another worktree

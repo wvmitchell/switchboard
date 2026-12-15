@@ -438,14 +438,16 @@ module Switchboard
 
     # Every branch ever checked out in this worktree, newest first, deduped.
     # Read from the worktree's own HEAD reflog — the signal neither GUI uses.
-    # `limit` caps the result (dedicated worktrees are short-lived, but the
-    # canonical checkout's reflog can be enormous).
+    # The reflog outlives its branches, so a name here may be deleted; a caller that cares
+    # gives a block, which keeps the names it's true for. `limit` then caps what's left, so
+    # a dropped name never uses a slot.
     #
     # `cache` (optional, a Hash owned by the caller — the Sidebar, which persists
     # across reloads) memoizes per worktree so a reload that finds the reflog
     # unchanged skips BOTH the rev-parse subprocess and the re-parse. Keyed on
-    # logs/HEAD mtime + limit: a new checkout appends to the reflog (bumping mtime)
-    # and invalidates the entry. The git-dir is remembered too, and resolved again if
+    # logs/HEAD mtime: a new checkout appends to the reflog (bumping mtime) and
+    # invalidates the entry. It holds the whole parse, before the block and `limit`:
+    # deleting a branch doesn't touch logs/HEAD, so a filtered entry would go stale. The git-dir is remembered too, and resolved again if
     # its reflog is gone: a new worktree can take a deleted one's path under another
     # admin dir. cache nil ⇒ no memo (every call recomputes). `strict:` returns nil
     # when an existing worktree's git dir can't be read, rather than an empty history;
@@ -463,18 +465,23 @@ module Switchboard
       return [] unless File.exist?(head_log)
 
       mtime = File.mtime(head_log)
-      return entry[3] if entry && entry[1] == mtime && entry[2] == limit
-
-      branches = parse_branch_history(head_log, limit)
-      cache[worktree] = [gitdir, mtime, limit, branches] if cache
-      branches
+      if entry && entry[1] == mtime
+        branches = entry[2]
+      else
+        branches = parse_branch_history(head_log)
+        cache[worktree] = [gitdir, mtime, branches] if cache
+      end
+      branches = branches.select { |branch| yield branch } if block_given?
+      limit ? branches.first(limit) : branches
     end
 
     # The HEAD-reflog parse behind branch_history, split out so the cache wrapper
     # above stays readable. Newest first, deduped, detached-HEAD checkouts dropped.
-    def parse_branch_history(head_log, limit)
+    def parse_branch_history(head_log)
       seen = {}
       File.readlines(head_log).reverse_each do |line|
+        next unless line.valid_encoding? # a commit subject in another encoding; matching it would raise
+
         m = line.match(/checkout: moving from (\S+) to (\S+)/)
         next unless m
 
@@ -497,15 +504,15 @@ module Switchboard
           # (HEAD~1, HEAD@{2}, main^) is not a local branch — drop tokens carrying a
           # character git forbids in a branch name. Tags / remote-refs (v1.0,
           # origin/main) are valid branch spellings, so they're indistinguishable
-          # here and still slip through; switching to one just detaches, harmless.
+          # here and still slip through; a caller's block drops them, as no local
+          # branch has that name.
           next if ref.match?(%r{[~^:?*\[\\]|@\{|\.\.}) || ref == "@"
           next if ref.match?(/\A[0-9a-f]{4,}\z/i) && oid.downcase.start_with?(ref.downcase)
 
           seen[ref] = true unless seen.key?(ref)
         end
-        break if limit && seen.size >= limit
       end
-      limit ? seen.keys.first(limit) : seen.keys
+      seen.keys
     end
 
     def diffstat(worktree, base)
