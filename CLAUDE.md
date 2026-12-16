@@ -69,6 +69,7 @@ locally without touching real state:
 | Start at login: `LoginItem` (the LaunchAgent), `boot` and its hold, `BootStatus`, the network wait (`NetWait`), the pending ledger, `note-live` | [explanation-agent-presence § After a reboot](docs/explanation-agent-presence.md#after-a-reboot-starting-at-login), [§ Coming back on its own](docs/explanation-agent-presence.md#coming-back-on-its-own) |
 | `restart-stale` (typing `/restart` into stale sessions), its Outcomes, the ∞ owner store | [explanation-agent-presence § Restarting stale sessions](docs/explanation-agent-presence.md#restarting-stale-sessions), [reference-cli](docs/reference-cli.md) |
 | Folds, full header, width, diff counts, `/` search, `?` overlay, `sidebar_keys`, clicks | [explanation-sidebar-views](docs/explanation-sidebar-views.md) |
+| `o` / `O` over SSH (`OpenLink`, `Tmux.acting_client`, `Iterm`): the page opens on the machine you're at | [explanation-sidebar-views § Opening a page where you are](docs/explanation-sidebar-views.md#opening-a-page-where-you-are), [howto-keybindings](docs/howto-keybindings.md#open-pages-over-ssh) |
 | The home tank (aquarium): `TankSnapshot`, `Tank`, `HomeTank`, the launcher, restarts | [explanation-sidebar-views § The home tank](docs/explanation-sidebar-views.md#the-home-tank-aquarium) |
 | Bracketed paste (`PasteFrame`): a paste is never keys, in the tree, a search or a prompt | [reference-sidebar § Pasting](docs/reference-sidebar.md#pasting), [explanation-background-dispatch](docs/explanation-background-dispatch.md) |
 | Baked paths (`StablePath`), releases, the update line, `switchboard upgrade` | [explanation-distribution](docs/explanation-distribution.md), [reference-release](docs/reference-release.md) |
@@ -188,6 +189,13 @@ tracks these lines; update them when you re-verify one.
   SessionStart fires at the first prompt. A session resumed with `--remote-control` is reachable
   from the phone (same bridge id). Verified live on Claude Code 2.1.337 and codex-cli 0.174.0
   (2026-12-06).
+- **Opening a page over SSH** (`OpenLink`): iTerm2 opens a URL on its own machine for `OSC 1337 ;
+  OpenURL=:<base64> BEL`, asking once per host ("Never allow" covers every host) and never replying;
+  `load-buffer -w -t <client>` reaches the laptop's clipboard and exits 0 even when it sends
+  nothing; `display-message` freezes its client's panes unless `-C` (tmux 3.6+); a control-mode
+  client's keys don't move `client_activity`. The code and the copy verified live on iTerm2 3.7.9
+  over macOS sshd with tmux 3.8a (2026-12-16). `gh` 2.107.0: no PR starts `no pull requests found`
+  on stderr, and a bad or missing login mentions `gh auth login`.
 - **Folder trust** (folder projects): trusting a parent folder covers its new child
   folders, hooked or not, and hooks and `--continue` work there; trusting one child doesn't
   cover its sibling; `claude /exit` exits once its trust question is answered; the answer

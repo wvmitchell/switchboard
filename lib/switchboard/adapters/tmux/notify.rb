@@ -18,6 +18,15 @@ module Switchboard
         system("tmux", "-u", "display-message", *target, literal(message), out: File::NULL, err: File::NULL)
     end
 
+    # notify one client, held `hold` ms with its panes still updating (-C, tmux 3.6). Without -C
+    # a message freezes that screen while it's up, so an older tmux gets notify's short hold.
+    def notify_live(message, client:, hold:)
+      own = display_time
+      ms = own == "0" ? 0 : [own.to_i, hold].max
+      run("display-message", "-c", client, "-C", "-d", ms.to_s, literal(message)) ||
+        notify(message, client: client, display_time: own)
+    end
+
     # notify on every attached client. A daemonized worker's own "current client" is whatever
     # its TMUX_PANE named at spawn — maybe a session nobody is in now — so a notice about a pane
     # goes to every screen instead. No client listed: the plain notify.

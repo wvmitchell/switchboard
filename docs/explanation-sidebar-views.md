@@ -723,6 +723,41 @@ rewriting the user's tmux bindings, which only the installed binary may do, over
 mouse binding of their own, and still parsing which row was hit. Reading the report in the
 sidebar keeps all of it in the one process that knows what it painted.
 
+## Opening a page where you are
+
+`o` and `O` ask `gh` to open a page, and `gh` opens it in this machine's browser. Over SSH
+that's the wrong machine: the page opens on a screen you can't see. So when the key came over
+SSH, the sidebar hands the job to a small background worker. It asks `gh` for the link alone
+and sends that to your terminal. The [how-to](howto-keybindings.md#open-pages-over-ssh) covers
+using it.
+
+### Who pressed the key
+
+A tmux session can be on several screens at once: your desk and your laptop, say. tmux
+delivers a key to the sidebar without saying which screen it came from, so switchboard takes
+the terminal that was used last on that session. It looks at the moment of the keypress,
+because a second later it could be a different one.
+
+The obvious test for SSH is the `SSH_CONNECTION` variable, but tmux keeps one per session, and
+it outlives the connection that set it. A session you once opened over SSH still says so when
+you're back at your desk. Instead, switchboard looks for an `sshd` among the parents of that
+terminal's own tmux process.
+
+Both answers can be unknowable, and then `o` opens the page on this machine. A wrong guess would put
+a page on someone else's screen. The reverse holds too: once a key is known to have come over
+SSH, nothing opens on this machine, even if the worker can't start. The status line says what
+went wrong.
+
+### Why it writes to the terminal itself
+
+iTerm2 opens a page when it receives a certain escape code. tmux doesn't pass that code on
+unless an option is turned on, and then it goes to every screen showing the pane. So the worker
+writes it to the one terminal that asked. tmux is writing to that terminal too, so the code
+goes out in a single write that is never resumed.
+
+The clipboard is used only when that code can't be sent. Copying every time would be a backup
+for a page that didn't open, but it would also replace whatever you had copied.
+
 ## The home tank (aquarium)
 
 Home's work pane used to be a plain shell in `$HOME` that nothing used. It kept whatever

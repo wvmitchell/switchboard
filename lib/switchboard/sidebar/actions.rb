@@ -180,7 +180,7 @@ module Switchboard
 
       # o: open the highlighted workspace/branch's PR in the browser. Runs in the
       # worktree dir so `gh` infers the repo. No PR for the branch ⇒ gh exits quietly
-      # and nothing opens.
+      # and nothing opens (over SSH, the worker says so).
       def open_pr
         node = current
         return unless node && node.kind != "proj"
@@ -188,7 +188,7 @@ module Switchboard
         branch = node.branch.to_s
         return if branch.empty? || branch.start_with?("-") # never hand a dash-led name to gh as a flag
 
-        spawn_gh("pr", "view", branch, "--web", chdir: node.path)
+        open_where_you_are(node, "pr", branch) { spawn_gh("pr", "view", branch, "--web", chdir: node.path) }
       end
 
       # O: open the highlighted row's repo in the browser (sibling to o/PR). Unlike o
@@ -199,7 +199,17 @@ module Switchboard
         args = Actions.browse_args(node)
         return unless args
 
-        spawn_gh(*args, chdir: node.path)
+        kind = node.kind == "proj" ? "project" : "repo"
+        open_where_you_are(node, kind, args[2]) { spawn_gh(*args, chdir: node.path) } # args[2]: the --branch, if any
+      end
+
+      # gh opens the browser on this machine. When the key came over SSH that's the wrong one, so
+      # a worker sends the link to that terminal instead, and nothing opens here even if it can't.
+      def open_where_you_are(node, kind, branch)
+        client = OpenLink.remote_client(ENV["TMUX_PANE"]) or return yield
+        return if OpenLink.spawn_worker(client, node.path, kind, branch)
+
+        Tmux.notify(OpenLink::SPAWN_FAILED, client: client.name)
       end
 
       # n: dispatch a workspace in the background. Ask for a TASK (never a name — #94/#114

@@ -135,6 +135,48 @@ for all of tmux. Either change reaches a running sidebar when it next comes on s
 gets focus. See [Clicking a row](explanation-sidebar-views.md#clicking-a-row) for what a
 click can and can't do.
 
+## Open pages over SSH
+
+`o` and `O` open a page on the machine you're sitting at. When you reach switchboard over
+SSH, that isn't the machine it runs on, so switchboard sends the link to your terminal
+instead of opening a browser where nobody is looking. The status line says
+`getting the link…` and then what happened:
+
+| Your terminal | What `o` and `O` do |
+|---|---|
+| iTerm2 | iTerm2 opens the page. It asks first; **Always allow for this host** stops it asking for that site. |
+| Any other | The link goes to your clipboard if the terminal accepts that, and it's shown on the status line either way. |
+
+Neither kind of terminal reports back, so the status line says "sent", not "opened". If the
+window is too narrow for the whole link, the link is left out, because a cut link can lead to
+another page.
+
+**Nothing opens in iTerm2.** Run this in an SSH shell, outside tmux. iTerm2 should ask to
+open github.com:
+
+```sh
+printf '\033]1337;OpenURL=:%s\a' "$(printf %s https://github.com | base64)"
+```
+
+If it doesn't, you may once have picked **Never allow**, which covers every site. In iTerm2 on
+the machine you're sitting at, open Settings → Advanced, search for "open URLs", and set
+*Disable control sequence to open URLs?* to No.
+
+**The clipboard stays empty.** Your terminal may need permission: in iTerm2 it's Settings →
+General → Selection → *Applications in terminal may access clipboard*. If tmux has
+`set-clipboard off`, switchboard doesn't copy.
+
+**The page still opens on the other machine.** switchboard does that when it can't be sure who
+pressed the key or how they're connected:
+
+- you connect with mosh, or through Tailscale's own SSH server
+- the tmux session has an iTerm2 `tmux -CC` window attached, or is grouped with another session
+- two terminals on the same session were used in the same second
+
+If you run tmux on your own machine as well, it can stop both the page and the copy; use the
+link on the status line. [Who pressed the key](explanation-sidebar-views.md#who-pressed-the-key)
+explains how switchboard decides.
+
 ## Troubleshooting
 
 - **Key didn't change.** Run `switchboard doctor`. If it says the binding isn't

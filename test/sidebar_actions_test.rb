@@ -974,6 +974,50 @@ module Switchboard
       assert_equal "/wt/feat", captured[1][:chdir]
     end
 
+    def over_ssh(client = Tmux::Client.new(name: "/dev/ttys009", tty: "/dev/ttys009", pid: 20), &block)
+      stub_method(OpenLink, :remote_client, ->(_pane) { client }, &block)
+    end
+
+    # Value: protects=the keypress reaches delivery: what the sidebar spawns is what the worker reads;
+    # fails_when=to_args and parse disagree, or the plain gh call still runs over SSH; why_new=the
+    # worker's own tests and the smoke test both start past this join; seam=Process.spawn;
+    # no_claim=the CLI's dispatch (the smoke test runs it)
+    def test_over_ssh_o_and_O_hand_the_worker_the_row
+      pr = { "status" => "OPEN" }
+      rows = [proj("app"), tree_node(kind: "ws", path: "/wt/feat", branch: "feat", pr: pr), tree_node(kind: "ws", path: "/wt/x", branch: "x")]
+      { [1, :open_pr] => ["/wt/feat", "pr", "feat"], [1, :open_repo] => ["/wt/feat", "repo", "feat"],
+        [2, :open_repo] => ["/wt/x", "repo", nil], [0, :open_repo] => ["/repos/app", "project", nil] }.each do |(cursor, key), want|
+        ENV["SWITCHBOARD_BIN"] = "/opt/sb"
+        spawned = []
+        stub_method(Process, :spawn, ->(*a, **k) { spawned << [a, k]; 7 }) do
+          stub_method(Process, :detach, ->(pid) { pid }) { over_ssh { sidebar(nodes: rows, cursor: cursor).send(key) } }
+        end
+        assert_equal 1, spawned.size, "one worker, no gh"
+        argv, opts = spawned[0]
+        assert_equal ["/opt/sb", OpenLink::COMMAND], argv.first(2)
+        req = OpenLink.parse(argv.drop(2))
+        assert_equal ["/dev/ttys009", 20, *want], [req.tty, req.pid, req.dir, req.kind, req.branch]
+        assert opts[:pgroup], "closing the pane mustn't take the worker with it"
+      end
+    end
+
+    # Value: protects=a page never opens on the machine nobody is at; fails_when=a failed worker falls
+    # back to gh; why_new=new; seam=Process.spawn; no_claim=none beyond protects
+    def test_over_ssh_a_worker_that_wont_start_says_so_and_opens_nothing
+      ENV["SWITCHBOARD_BIN"] = "/opt/sb"
+      tried = []
+      told = []
+      stub_method(Process, :spawn, ->(*a, **) { tried << a[0]; raise Errno::ENOENT }) do
+        stub_method(Tmux, :notify, ->(msg, **kw) { told << [msg, kw] }) do
+          over_ssh { sidebar(nodes: [proj("app")]).send(:open_repo) }
+          ENV.delete("SWITCHBOARD_BIN")
+          over_ssh { sidebar(nodes: [proj("app")]).send(:open_repo) }
+        end
+      end
+      assert_equal ["/opt/sb"], tried
+      assert_equal [[OpenLink::SPAWN_FAILED, { client: "/dev/ttys009" }]] * 2, told
+    end
+
     # O (open the row's repo) needs no branch, so it works on every row kind. It no
     # longer rides the footer (one line now) — it lives in the ? overlay's action list.
     def test_overlay_advertises_O_repo

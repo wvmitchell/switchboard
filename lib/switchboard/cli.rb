@@ -37,6 +37,7 @@ module Switchboard
       when "projects"          then exit(1) unless list_projects(argv.drop(1))
       when "create-workspace"  then create_workspace(argv[1])
       when "check-update"      then check_update
+      when "open-link-worker"  then exit(OpenLink.run(argv.drop(1)))
       when "launch"            then exit(launch(argv[1]))
       when "enable-hooks"      then exit(1) if enable_hooks(argv[1]) == false
       when "disable-hooks"     then exit(1) if disable_hooks(argv[1]) == false

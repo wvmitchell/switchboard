@@ -56,6 +56,40 @@ module Switchboard
       assert_nil Processes.roots([5], { 5 => row(6), 6 => row(5) }), "a loop"
     end
 
+    SSH_MAC = <<~PS
+          1     0     0 ??       /sbin/launchd
+      65685     1     0 ??       sshd-session: sam [postauth]
+      65709 65685   501 ??       sshd-session: sam@ttys009
+      65710 65709   501 ttys009  -zsh
+      66711 65710   501 ttys009  tmux
+        434     1   501 ??       /Applications/iTerm.app/Contents/MacOS/iTerm2
+      11109   434   501 ttys000  tmux
+        700     1     0 ??       /usr/libexec/sshd-keygen-wrapper
+        701   700   501 ttys001  tmux
+    PS
+    SSH_LINUX = <<~PS
+          1     0     0 ?        systemd
+        800     1     0 ?        sshd
+        812   800  1000 ?        sshd
+        813   812  1000 pts/0    bash
+        820   813  1000 pts/0    tmux: client
+    PS
+
+    # Value: protects=a page opens where the key was pressed: an SSH client is told from a local one;
+    # fails_when=the name is compared whole (macOS adds `: user@tty`) or by prefix (sshd-keygen-wrapper);
+    # why_new=new; seam=none; no_claim=mosh or Tailscale's own server, which have no sshd
+    def test_under_sshd_tells_an_ssh_client_from_a_local_one
+      mac = Processes.parse(SSH_MAC)
+      assert_equal [true, false, false], [66_711, 11_109, 701].map { |pid| Processes.under_sshd?(pid, mac) }
+      assert_equal true, Processes.under_sshd?(820, Processes.parse(SSH_LINUX))
+    end
+
+    def test_under_sshd_is_nil_when_the_ancestry_cant_be_finished
+      assert_nil Processes.under_sshd?(1, nil), "no table"
+      assert_nil Processes.under_sshd?(13, { 13 => row(12) }), "the parent isn't in the table"
+      assert_nil Processes.under_sshd?(5, { 5 => row(6), 6 => row(5) }), "a loop"
+    end
+
     # Value: protects=delete can tell a node-run Claude by its command line, and a pid that
     # exited isn't a failed read; fails_when=commands drops argv or reads an exited pid as
     # failure; why_new=new read; seam=none (real ps); no_claim=Linux ps
