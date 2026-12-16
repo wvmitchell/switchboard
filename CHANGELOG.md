@@ -23,8 +23,8 @@ refer to the project's earlier, private repository; the public tracker starts at
   `docs/howto-keybindings.md`.
 
 ### Fixed
-- With version 3 of Ruby's json library installed, a Claude session whose name held half of a
-  cut-off emoji lost its `⇅` and `◷` marks. Its file is read again.
+- A Claude session whose name held half of a cut-off emoji lost its `⇅` and `◷` marks, because
+  Ruby's json library refused the whole file. Its file is read again.
 
 ## [0.97.5] — A deleted folder-project session no longer comes back (2026-12-16)
 

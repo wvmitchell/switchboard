@@ -147,6 +147,9 @@ instead of opening a browser where nobody is looking. The status line says
 | iTerm2 | iTerm2 opens the page. It asks first; **Always allow for this host** stops it asking for that site. |
 | Any other | The link goes to your clipboard if the terminal accepts that, and it's shown on the status line either way. |
 
+Both need tmux 3.2 or later on the machine switchboard runs on. With an older tmux, the link
+is only shown on the status line.
+
 Neither kind of terminal reports back, so the status line says "sent", not "opened". If the
 window is too narrow for the whole link, the link is left out, because a cut link can lead to
 another page.
@@ -165,6 +168,15 @@ the machine you're sitting at, open Settings → Advanced, search for "open URLs
 **The clipboard stays empty.** Your terminal may need permission: in iTerm2 it's Settings →
 General → Selection → *Applications in terminal may access clipboard*. If tmux has
 `set-clipboard off`, switchboard doesn't copy.
+
+Nor does it when tmux doesn't know your terminal has a clipboard, which is common when
+`echo $TERM`, run outside tmux, doesn't start with `xterm`. If yours has one, add this to
+`~/.tmux.conf` on the machine switchboard runs on, with your own `TERM` for `alacritty`, then
+reload it and reattach:
+
+```sh
+set -as terminal-features ',alacritty:clipboard'
+```
 
 **The page still opens on the other machine.** switchboard does that when it can't be sure who
 pressed the key or how they're connected:

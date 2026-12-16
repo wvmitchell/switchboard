@@ -287,9 +287,9 @@ module Switchboard
       nil
     end
 
-    # Half of a \u surrogate pair (an emoji cut in two) is a parse error to json 3, which would
-    # lose the whole file. Other escapes are matched only to step over them, so an escaped
-    # backslash before a `u` isn't read as one.
+    # Half of a \u surrogate pair (an emoji cut in two) is a parse error, which would lose the
+    # whole file: the first half to any json, the second to json 3. Other escapes are matched only
+    # to step over them, so an escaped backslash before a `u` isn't read as one.
     ESCAPE = /\\u[dD][89abAB]\h{2}\\u[dD][c-fC-F]\h{2}|(?<lone>\\u[dD][89a-fA-F]\h{2})|\\./m
 
     def replace_lone_surrogates(json)
