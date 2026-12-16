@@ -10,6 +10,18 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.97.5] — A deleted folder-project session no longer comes back (2026-12-16)
+
+### Fixed
+- Delete a folder-project session that has files in it with `d` and it stays deleted. If its
+  agent took a moment to exit, switchboard used to keep the folder, so the workspace came back
+  in the sidebar with no session. Monitors were prone to it, because Claude leaves a lock file
+  in their folder. The delete now gives the agent up to five seconds to exit.
+- If something is still running in the folder after that, the folder is kept and tmux names the
+  process, as before. Switchboard never stops it for you.
+- If the folder disappears while the delete is waiting, it counts as deleted, and switchboard
+  forgets the workspace's name and state.
+
 ## [0.97.4] — A deleted branch no longer keeps a row in the sidebar (2026-12-15)
 
 ### Fixed

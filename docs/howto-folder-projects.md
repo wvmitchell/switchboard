@@ -88,7 +88,9 @@ matter, because there's no git to say whether they're saved anywhere:
   the pane, it asks nothing and points you to `switchboard delete`. If the session can't
   go after all (files appeared after you confirmed, its marker can't be read, a process
   still runs there, or it holds a linked checkout), its row comes back and tmux shows
-  `kept <name> (<why>)`; its tmux session is closed either way.
+  `kept <name> (<why>)`; its tmux session is closed either way. An agent can take a moment
+  to exit once its session closes, so a delete that removes files gives it up to five
+  seconds before deciding a process still runs there.
 
 Even forced, a session that holds a git checkout linked to a folder outside it (a
 worktree of some repo elsewhere, or a repo with a worktree elsewhere) is refused with

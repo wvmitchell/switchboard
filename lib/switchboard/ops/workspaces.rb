@@ -62,17 +62,18 @@ module Switchboard
 
     # A folder session, for the sidebar's `d`, in the order `switchboard delete` keeps:
     # claim the receipt (none, no delete), wait for the session the sidebar just killed to
-    # close, check what's in the folder, then remove it. Without `files_approved` only
+    # close (and, with `files_approved`, for what ran in it to exit: up to `wait` seconds
+    # each), check what's in the folder, then remove it. Without `files_approved` only
     # switchboard's own files go (WorkspaceList.remove_own), so a file written after the
     # confirm keeps the folder. A git checkout in it linked to a folder outside always
     # keeps it. Returns nil when it's gone, else why it stayed (the caller says so).
-    def remove_folder!(repo, path, files_approved: false)
+    def remove_folder!(repo, path, files_approved: false, wait: Deletion::POST_CLOSE_WAIT)
       real = Paths.real_or_self(path)
       receipt = receipt_fields(repo, path, real, nil).merge("kind" => "folder", "phase" => "claimed")
       claimed = claim(receipt)
       return claimed unless claimed == true
 
-      why = wait_closed(real) ? remove_folder_files(repo, path, files_approved) : "its session didn't close"
+      why = wait_closed(real, timeout: wait) ? remove_folder_files(repo, path, files_approved, wait: wait) : "its session didn't close"
       if why == PARTIAL # files were removed and some are left: delete and prune finish it from the receipt
         released = DeleteReceipt.write(receipt.merge("owner_pid" => nil, "owner_start" => nil)) # this process may live on (an inline reap)
         return released ? why : "#{why}, and its delete receipt couldn't be released: run `switchboard delete` once this sidebar restarts"
@@ -87,8 +88,12 @@ module Switchboard
       nil
     end
 
-    def remove_folder_files(repo, path, files_approved)
-      return nil unless Dir.exist?(path)
+    def remove_folder_files(repo, path, files_approved, wait: Deletion::POST_CLOSE_WAIT)
+      real = Paths.real_or_self(path)
+      # First, so every check below sees the folder as the last process left it.
+      running = files_approved && Dir.exist?(path) && still_running(real, timeout: wait)
+      return nil unless Dir.exist?(path) # gone, whatever still runs where it was
+      return running if running
       return "it's no longer a folder in its project" unless Paths.real_or_nil(File.dirname(path)) == Paths.real_or_nil(repo) && FolderMarkers.real_dir?(path)
       return "its session marker can't be read" unless FolderMarkers.read_session(path).is_a?(Hash) # as delete's [not-yours]
 
@@ -96,7 +101,7 @@ module Switchboard
         linked = Deletion.linked_worktrees(path, WorkspaceList.scan(path))
         return linked.what if linked
 
-        running = still_running(Paths.real_or_self(path))
+        running = still_running(real, timeout: 0) # the scan can take a while: anything started since?
         return running if running
 
         FileUtils.rm_rf(path, secure: true)
@@ -132,14 +137,24 @@ module Switchboard
       end
     end
 
-    # Anything that outlived the session's close and still runs in the folder, named, or nil.
-    # Like delete, the reap never signals it: the folder stays until it's stopped.
-    def still_running(real)
-      table = Processes.table
-      procs = table && Processes.in_tree(real, table: table)
-      return "couldn't check for processes still running in it" if procs.nil?
+    # Anything still running in the folder after `timeout`, named, or nil once nothing is.
+    # tmux drops the session before its agents have finished exiting, so they get the time
+    # `delete` gives them. Like delete, the reap never signals one: the folder stays until
+    # it's stopped.
+    def still_running(real, timeout: Deletion::POST_CLOSE_WAIT)
+      deadline = Time.now + timeout
+      loop do
+        table = Processes.table
+        procs = table && Processes.in_tree(real, table: table)
+        return nil if procs&.empty?
 
-      procs.empty? ? nil : "#{Deletion.process_line(procs.first)} is still running in it"
+        if Time.now >= deadline
+          return "couldn't check for processes still running in it" if procs.nil?
+
+          return "#{Deletion.process_line(procs.first)} is still running in it"
+        end
+        sleep 0.1
+      end
     end
 
     def reaper_receipt(repo, path, real, branches)

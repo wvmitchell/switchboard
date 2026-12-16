@@ -643,11 +643,135 @@ module Switchboard
       quiet do
         stub_method(Processes, :in_tree, ->(*, **) { [{ pid: 4242, comm: "node", uid: Process.uid, tty: nil }] }) do
           stub_method(Processes, :detached?, ->(_) { true }) do
-            assert_equal "process 4242 (node) is still running in it", Workspaces.remove_folder!(@ops, dir, files_approved: true)
+            assert_equal "process 4242 (node) is still running in it", Workspaces.remove_folder!(@ops, dir, files_approved: true, wait: 0.2)
+          end
+        end
+        stub_method(Processes, :in_tree, ->(*, **) {}) do
+          assert_equal "couldn't check for processes still running in it", Workspaces.remove_folder!(@ops, dir, files_approved: true, wait: 0.2)
+        end
+      end
+      assert File.exist?(File.join(dir, "notes.md"))
+    end
+
+    # Value: protects=deleting a session whose agent takes a moment to exit deletes it, rather
+    # than bringing its row back; fails_when=the reap asks once whether anything still runs
+    # there; why_new=the row came back with no session; seam=Tmux.sessions_strict (the
+    # process and its scan are real)
+    def test_the_reap_waits_for_a_slow_process_to_exit
+      dir = session("slow")
+      FileUtils.mkdir_p(File.join(dir, ".claude"))
+      File.write(File.join(dir, ".claude", "scheduled_tasks.lock"), "{}")
+      pid = Process.spawn("sleep", "1", chdir: dir)
+      waiter = Process.detach(pid) # reaps it on exit, as a closed pane's parent would
+      refute_nil Workspaces.still_running(real(dir), timeout: 0), "it's running when the reap starts"
+      stub_method(Tmux, :sessions_strict, -> { [] }) do
+        assert_nil Workspaces.remove_folder!(@ops, dir, files_approved: true)
+      end
+      refute Dir.exist?(dir)
+      assert waiter.value.success?, "it exited on its own, never signalled"
+    end
+
+    # Value: protects=a folder changed while the reap waits is judged as it was left: a
+    # checkout linked elsewhere is kept, and a folder already gone counts as deleted;
+    # fails_when=the wait moves below the checks, or only they say a folder is gone;
+    # why_new=no test changed the folder during the wait; seam=Processes.in_tree
+    def test_the_reap_checks_the_folder_as_the_last_process_left_it
+      linked = session("late-link")
+      File.write(File.join(linked, "notes.md"), "x")
+      repo = temp_git_repo("elsewhere")
+      on_first_scan(-> { git(repo, "worktree", "add", "-q", "-b", "late", File.join(linked, "wt")) }) do
+        assert_match(/linked to another folder/, Workspaces.remove_folder!(@ops, linked, files_approved: true, wait: 5))
+      end
+      assert File.exist?(File.join(linked, "wt", ".git"))
+
+      # Then nothing runs there, something still does, or the scan fails (the reap's own cwd went too).
+      { "none" => [], "alive" => [{ pid: 4242, comm: "node", uid: Process.uid, tty: "??" }], "unknown" => nil }.each do |name, after|
+        gone = session("late-gone-#{name}")
+        key = real(gone)
+        Names.write(key, "renamed-#{name}", project: "ops", branch: nil)
+        on_first_scan(-> { FileUtils.rm_rf(gone) }, after: after) do
+          assert_nil Workspaces.remove_folder!(@ops, gone, files_approved: true, wait: 0.3), name
+        end
+        refute_includes Names.read_all[1], key, "and switchboard forgets it"
+      end
+    end
+
+    # Value: protects=a process started in the folder while its checkouts are scanned still
+    # keeps it; fails_when=nothing looks again right before the removal; why_new=the wait
+    # comes before that scan; seam=WorkspaceList.scan, Processes.in_tree
+    def test_the_reap_keeps_a_folder_something_started_in_during_the_scan
+      dir = session("late-start")
+      File.write(File.join(dir, "notes.md"), "x")
+      scan = WorkspaceList.method(:scan).unbind.bind(WorkspaceList)
+      procs = []
+      quiet do
+        stub_method(Processes, :in_tree, ->(*, **) { procs }) do
+          started = ->(*args, **opts) { scan.call(*args, **opts).tap { procs = [{ pid: 4242, comm: "zsh", uid: Process.uid, tty: "??" }] } }
+          stub_method(WorkspaceList, :scan, started) do
+            assert_match(/process 4242 \(zsh\) is still running in it/, Workspaces.remove_folder!(@ops, dir, files_approved: true))
           end
         end
       end
       assert File.exist?(File.join(dir, "notes.md"))
+    end
+
+    # Value: protects=the sidebar's reap waits for a session that's still closing, and keeps
+    # the folder of one that never does; fails_when=wait_closed looks once, or its answer is
+    # ignored; why_new=it was only tested alone, never waiting; seam=Tmux.sessions_strict
+    def test_the_reap_waits_for_the_session_to_close
+      dir = session("closing")
+      open = { path: dir }
+      quiet do
+        stub_method(Tmux, :sessions_strict, -> { [open] }) do
+          assert_equal "its session didn't close", Workspaces.remove_folder!(@ops, dir, wait: 0.2)
+        end
+        assert Dir.exist?(dir)
+        assert_empty DeleteReceipt.all
+        looks = 0
+        stub_method(Tmux, :sessions_strict, -> { (looks += 1) < 3 ? [open] : [] }) do
+          assert_nil Workspaces.remove_folder!(@ops, dir, wait: 5)
+        end
+      end
+      refute Dir.exist?(dir)
+    end
+
+    # Value: protects=the command the sidebar's `d` runs: confirmed files go, a kept folder's
+    # row comes back and tmux says why; fails_when=the approval is dropped on the way, or the
+    # hide marker isn't cleared; why_new=the sidebar's tests stop at the spawn; seam=Tmux
+    # (the messages), Process.daemon
+    def test_the_reap_command_removes_approved_files_or_brings_the_row_back
+      said = []
+      run = lambda do |dir, *flags|
+        PendingDelete.mark(dir)
+        quiet do
+          stub_method(Process, :daemon, ->(*) {}) do
+            stub_method(Tmux, :notify_everyone, ->(msg, **) { said << msg }) do
+              CLI.run(["reap-worktree", @ops, dir, "", Workspaces::FOLDER_REAP, *flags])
+            end
+          end
+        end
+        assert_empty PendingDelete.pending([dir])
+      end
+      dir = session("reaped")
+      File.write(File.join(dir, "notes.md"), "x")
+      run.call(dir)
+      assert File.exist?(File.join(dir, "notes.md"))
+      assert_equal ["switchboard: kept reaped (files appeared in it after the confirm); its session is closed"], said
+      run.call(dir, Workspaces::FILES_APPROVED)
+      refute Dir.exist?(dir)
+      assert_equal 1, said.size, "a delete that worked says nothing"
+    end
+
+    # `change` happens while the reap's first look still finds a process; later ones find `after`.
+    def on_first_scan(change, after: [])
+      looks = 0
+      scan = lambda do |*, **|
+        next after if (looks += 1) > 1
+
+        change.call
+        [{ pid: 4242, comm: "node", uid: Process.uid, tty: "??" }]
+      end
+      quiet { stub_method(Processes, :in_tree, scan) { yield } }
     end
 
     # --- prune and doctor -----------------------------------------------------------------
