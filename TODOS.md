@@ -740,6 +740,17 @@ safe today; each is narrow).
   reading `@attention` and the dot states; it needs its own key, since `n` is scoped to a
   search. **Priority:** P3.
 
+## json 3.x follow-ups
+
+- **One bad `\u` escape makes json 3.x reject a whole Claude session file.** *Why:*
+  `JSON.parse` in json 3.1.0 raises on a lone surrogate (`unpaired trailing surrogate`),
+  where 2.18.3 returned an invalid string that `scrub_strings` then cleaned. `read_json`
+  rescues to nil, so that session loses its ⇅ link and drops out of the other session-file
+  checks. `test_a_lone_surrogate_in_one_file_never_takes_the_others_down` already fails
+  wherever the json 3.1.0 gem is installed; CI still has Ruby's bundled 2.x. *Start in:*
+  `ClaudeSessions.read_json`, replace lone surrogate escapes before parsing, and check it
+  under both versions. **Priority:** P0.
+
 ## `switchboard delete` follow-ups
 
 - **The sidebar's `d` could use delete's remote-aware unpushed check.** *Why:* `d`'s
