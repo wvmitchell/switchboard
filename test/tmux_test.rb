@@ -489,6 +489,96 @@ module Switchboard
       assert_equal ['bad ##(touch x) ##{pane_id} 100%%y'], calls.map(&:last).uniq, "strftime reads % too"
     end
 
+    # Value: protects=a long notice that doesn't freeze the panes under it; fails_when=-C is dropped, or
+    # its refusal (tmux before 3.6) loses the notice; why_new=new; seam=Tmux.system; no_claim=tmux's drawing
+    def test_notify_live_holds_with_live_panes_and_falls_back
+      calls = []
+      stub_method(Tmux, :display_time, -> { "750" }) do
+        stub_method(Tmux, :system, ->(*args, **) { calls << args.drop(2); true }) { Tmux.notify_live("50%", client: "/dev/ttys001", hold: 10_000) }
+        assert_equal [["display-message", "-c", "/dev/ttys001", "-C", "-d", "10000", "50%%"]], calls
+
+        calls.clear
+        stub_method(Tmux, :system, ->(*args, **) { calls << args.drop(2); !args.include?("-C") }) { Tmux.notify_live("hi", client: "/dev/ttys001", hold: 10_000) }
+        assert_equal ["display-message", "-c", "/dev/ttys001", "-d", Tmux::NOTIFY_MS.to_s, "hi"], calls.last
+      end
+    end
+
+    def test_notify_live_keeps_a_longer_or_endless_display_time
+      { "30000" => "30000", "0" => "0" }.each do |own, held|
+        calls = []
+        stub_method(Tmux, :display_time, -> { own }) do
+          stub_method(Tmux, :system, ->(*args, **) { calls << args; true }) { Tmux.notify_live("hi", client: "c", hold: 10_000) }
+        end
+        assert_equal held, calls[0][calls[0].index("-d") + 1]
+      end
+    end
+
+    # --- clients: who pressed the key -----------------------------------------
+
+    def attached(tty, pid, session, activity, control: 0, features: "256,clipboard", termtype: "iTerm2 3.7.9")
+      "#{[tty, tty, pid, session, activity, control, 120, features, termtype].join("\t")}\n"
+    end
+
+    def acting(rows, pane_reply: "$1\t0\n")
+      stub_method(Tmux, :query, ->(cmd, *) { cmd == "display-message" ? pane_reply : rows }) { Tmux.acting_client("%1") }
+    end
+
+    # Value: protects=the page opens for the person who pressed the key; fails_when=another session's
+    # client is considered, or a guess is returned instead of nil; why_new=new; seam=Tmux.query;
+    # no_claim=tmux's own activity stamps
+    def test_acting_client_is_the_newest_on_the_panes_session
+      rows = attached("/dev/ttys000", 10, "$1", 100) + attached("/dev/ttys009", 20, "$1", 200) + attached("/dev/ttys003", 30, "$2", 300)
+      c = acting(rows)
+      assert_equal ["/dev/ttys009", 20, 120, "iTerm2 3.7.9"], [c.tty, c.pid, c.width, c.termtype]
+    end
+
+    def test_acting_client_is_nil_when_it_would_be_a_guess
+      two = attached("/dev/ttys000", 10, "$1", 200) + attached("/dev/ttys009", 20, "$1", 200)
+      assert_nil acting(two), "a tie"
+      assert_nil acting(attached("/dev/ttys000", 10, "$1", 200), pane_reply: "$1\t1\n"), "a grouped session"
+      assert_nil acting(attached("/dev/ttys000", 10, "$1", 200, control: 1)), "a control-mode client alone"
+      assert_nil acting(attached("/dev/ttys000", 10, "$1", 100, control: 1) + attached("/dev/ttys009", 20, "$1", 200)), "or beside another"
+      assert_nil acting(nil), "tmux can't list clients"
+      assert_nil acting(attached("/dev/ttys000", 10, "$1", 1), pane_reply: nil), "or find the pane"
+      assert_nil Tmux.acting_client(nil), "not in tmux"
+    end
+
+    def test_client_at_needs_both_the_tty_and_the_pid
+      rows = attached("/dev/ttys009", 20, "$1", 200, features: "", termtype: "")
+      stub_method(Tmux, :query, ->(*) { rows }) do
+        assert_equal [[], ""], Tmux.client_at("/dev/ttys009", 20).then { |c| [c.features, c.termtype] }, "an older tmux reports neither"
+        assert_nil Tmux.client_at("/dev/ttys009", 21), "the tty name was reused"
+      end
+    end
+
+    # Value: protects=we say "clipboard" only when tmux could send one, and honour `set-clipboard off`;
+    # fails_when=the exit code alone decides (tmux exits 0 having sent nothing); why_new=new;
+    # seam=Tmux.query, IO.popen; no_claim=the terminal accepting the copy
+    def test_copy_to_needs_the_feature_and_the_users_setting
+      client = ->(features) { Tmux::Client.new(name: "/dev/ttys009", features: features) }
+      ran = []
+      copied = StringIO.new
+      exits = "true"
+      popen = lambda do |argv, *_, **, &write|
+        ran << argv
+        write.call(copied)
+        system(exits) # sets $?
+      end
+      stub_method(IO, :popen, popen) do
+        stub_method(Tmux, :query, ->(*) { "external\n" }) do
+          assert Tmux.copy_to(client.(%w[256 clipboard]), "u")
+          assert_equal %w[tmux -u load-buffer -w -b switchboard-link -t /dev/ttys009 -], ran[0]
+          assert_equal "u", copied.string
+          refute Tmux.copy_to(client.(%w[256]), "u")
+          assert_equal 1, ran.size, "without the feature, nothing runs"
+          exits = "false"
+          refute Tmux.copy_to(client.(%w[clipboard]), "u"), "tmux refused"
+        end
+        stub_method(Tmux, :query, ->(*) { "off\n" }) { refute Tmux.copy_to(client.(%w[clipboard]), "u") }
+      end
+      assert_equal 2, ran.size, "set-clipboard off runs nothing"
+    end
+
     # Value: protects=a worker's notice reaches every attached client (its own "current client" may
     # be a session nobody is in), held for the caller's display_time; fails_when=-c is dropped, only
     # one client gets it, or the hold is ignored; why_new=ship 5 red team; seam=none

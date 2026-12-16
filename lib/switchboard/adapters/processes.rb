@@ -76,6 +76,16 @@ module Switchboard
       false
     end
 
+    # Did `pid` come in over SSH: is an sshd above it? nil when the table can't say. macOS
+    # titles one `sshd-session: user@ttys009`; Linux's comm is the bare name.
+    def under_sshd?(pid, table)
+      return nil unless table
+
+      matched_ancestor?(pid, table.select { |_, p| sshd?(p[:comm]) }.keys.to_set, table)
+    end
+
+    def sshd?(comm) = comm.to_s.match?(%r{(\A|/)sshd(-session)?(:|\z)})
+
     # Every process whose working folder is `real` or under it, except this process and a
     # tmux server: [{ pid:, start:, comm:, tty:, uid: }], or nil when the scan can't be trusted
     # to be complete. Only the kernel cwd counts; a process that merely has a file open in

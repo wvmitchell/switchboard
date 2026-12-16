@@ -191,6 +191,18 @@ safe today; each is narrow).
   vs network. Low priority — `projects_root` defaults to `~` (writable) and the
   generic errors match today's posture.
 
+## Opening pages over SSH (v0.98.0) follow-ups
+
+- **Open links from panes where you're sitting, too.** *Why:* only the sidebar's `o` / `O` follow
+  you over SSH. A link opened by an agent or a shell (`gh pr create --web`, an OAuth login) still
+  opens on the remote machine, and that's probably the more common case. *Start in:*
+  `OpenLink.deliver`, which takes any URL; a pane would reach it through `BROWSER` / `GH_BROWSER`.
+  *Open question:* it changes every pane's environment, and a pane's own client has to be picked
+  without a keypress. **Priority:** P2.
+- **Say "no PR" and show `gh` failures for local `o` / `O`.** *Why:* they're still silent at the
+  machine itself, while the same key explains itself over SSH. *Start in:* `Actions.spawn_gh`;
+  `OpenLink.gh_problem` already has the wording. **Priority:** P3.
+
 ## PR-badge refresh (issue #19) follow-ups
 
 - **Opt-in gh-runtime smoke for the sticky-cache query contracts.** The sweep now
