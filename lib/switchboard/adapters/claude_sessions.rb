@@ -282,14 +282,22 @@ module Switchboard
     # UTF-8 whatever the locale: under tmux's C locale a default read is US-ASCII,
     # and a session named with a smart quote would fail to parse and lose its cues.
     def read_json(file)
-      scrub_strings(JSON.parse(File.read(file, encoding: "UTF-8").scrub))
+      scrub_strings(JSON.parse(replace_lone_surrogates(File.read(file, encoding: "UTF-8").scrub)))
     rescue StandardError
       nil
     end
 
-    # A \u escape decodes AFTER the scrub above, so a lone surrogate still parses to an
-    # invalid string, and the first strip/gsub/match on it raises. Scrub every parsed
-    # string: a bad field then reads as unrecognized, never as a crash.
+    # Half of a \u surrogate pair (an emoji cut in two) is a parse error to json 3, which would
+    # lose the whole file. Other escapes are matched only to step over them, so an escaped
+    # backslash before a `u` isn't read as one.
+    ESCAPE = /\\u[dD][89abAB]\h{2}\\u[dD][c-fC-F]\h{2}|(?<lone>\\u[dD][89a-fA-F]\h{2})|\\./m
+
+    def replace_lone_surrogates(json)
+      json.gsub(ESCAPE) { |escape| $~[:lone] ? "\\ufffd" : escape }
+    end
+
+    # Older json lets some invalid strings through, and the first strip/gsub/match on one
+    # raises. Scrub every parsed string: a bad field then reads as unrecognized, never as a crash.
     def scrub_strings(value)
       case value
       when String then value.scrub

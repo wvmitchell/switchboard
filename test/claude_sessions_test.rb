@@ -141,6 +141,15 @@ module Switchboard
       assert_nil ClaudeSessions.activity([rec("Busy")]), "exact strings only"
     end
 
+    # Value: protects=a name holding half an emoji doesn't lose the file, and nothing else is rewritten;
+    # fails_when=an escaped backslash before a `u` or a whole pair is taken for half of one; why_new=
+    # remote_link_test covers only the lone half; seam=none; no_claim=other JSON oddities
+    def test_read_json_replaces_only_half_characters
+      file = path("s.json")
+      File.write(file, '{"half":"a\udcffb","cut":"\ud83dx","whole":"\ud83d\ude00","text":"C:\\\\udcff"}')
+      assert_equal({ "half" => "a\u{FFFD}b", "cut" => "\u{FFFD}x", "whole" => "\u{1F600}", "text" => 'C:\udcff' }, ClaudeSessions.read_json(file))
+    end
+
     # --- claude_command?: recognizing a running Claude ---------------------------
 
     def test_a_node_launched_claude_counts_as_claude
