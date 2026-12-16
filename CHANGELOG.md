@@ -10,6 +10,22 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.98.0] — `o` and `O` work over SSH (2026-12-16)
+
+### Added
+- Press `o` or `O` while connected over SSH and the page opens on the machine you're sitting at,
+  not the one switchboard runs on. iTerm2 opens it (it asks first, once per site if you let it).
+  Other terminals get the link on the clipboard, and on the status line either way.
+- Over SSH the status line says what happened: no PR for the branch, `gh` not logged in, a lookup
+  that timed out. Before, the key did nothing you could see.
+- At the machine itself, both keys work as before. mosh and Tailscale's own SSH server aren't
+  recognised, so pages still open on the remote machine there. See "Open pages over SSH" in
+  `docs/howto-keybindings.md`.
+
+### Fixed
+- With version 3 of Ruby's json library installed, a Claude session whose name held half of a
+  cut-off emoji lost its `⇅` and `◷` marks. Its file is read again.
+
 ## [0.97.5] — A deleted folder-project session no longer comes back (2026-12-16)
 
 ### Fixed
