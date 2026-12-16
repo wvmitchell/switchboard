@@ -198,6 +198,7 @@ module Switchboard
         node = current
         args = Actions.browse_args(node)
         return unless args
+        return if node.creation && !File.directory?(node.path) # still building: no folder to ask gh from
 
         kind = node.kind == "proj" ? "project" : "repo"
         open_where_you_are(node, kind, args[2]) { spawn_gh(*args, chdir: node.path) } # args[2]: the --branch, if any

@@ -44,6 +44,7 @@ module Switchboard
     def to_args(client, dir, kind, branch = nil) = [client.tty, client.pid.to_s, dir, kind, branch].compact
 
     def parse(args)
+      args = args.map { |a| a.dup.force_encoding(Encoding::UTF_8) } # a C-locale ARGV won't join gh's text
       tty, pid, dir, kind, branch = args
       return nil unless args.size.between?(4, 5) && tty.start_with?("/dev/") && pid.match?(/\A\d+\z/) && KINDS.include?(kind)
       return nil if branch ? branch.empty? || branch.start_with?("-") : kind == "pr" # a dash-led name would be a gh flag

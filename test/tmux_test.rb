@@ -557,19 +557,26 @@ module Switchboard
     def test_copy_to_needs_the_feature_and_the_users_setting
       client = ->(features) { Tmux::Client.new(name: "/dev/ttys009", features: features) }
       ran = []
-      popen = lambda do |argv, *_, **|
+      copied = StringIO.new
+      exits = "true"
+      popen = lambda do |argv, *_, **, &write|
         ran << argv
-        system("true") # sets $?
+        write.call(copied)
+        system(exits) # sets $?
       end
       stub_method(IO, :popen, popen) do
         stub_method(Tmux, :query, ->(*) { "external\n" }) do
           assert Tmux.copy_to(client.(%w[256 clipboard]), "u")
           assert_equal %w[tmux -u load-buffer -w -b switchboard-link -t /dev/ttys009 -], ran[0]
+          assert_equal "u", copied.string
           refute Tmux.copy_to(client.(%w[256]), "u")
+          assert_equal 1, ran.size, "without the feature, nothing runs"
+          exits = "false"
+          refute Tmux.copy_to(client.(%w[clipboard]), "u"), "tmux refused"
         end
         stub_method(Tmux, :query, ->(*) { "off\n" }) { refute Tmux.copy_to(client.(%w[clipboard]), "u") }
       end
-      assert_equal 1, ran.size
+      assert_equal 2, ran.size, "set-clipboard off runs nothing"
     end
 
     # Value: protects=a worker's notice reaches every attached client (its own "current client" may

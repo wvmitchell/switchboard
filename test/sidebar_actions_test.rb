@@ -975,7 +975,8 @@ module Switchboard
     end
 
     def over_ssh(client = Tmux::Client.new(name: "/dev/ttys009", tty: "/dev/ttys009", pid: 20), &block)
-      stub_method(OpenLink, :remote_client, ->(_pane) { client }, &block)
+      ENV["TMUX_PANE"] = "%7"
+      stub_method(OpenLink, :remote_client, ->(pane) { client if pane == "%7" }, &block) # our own pane, or nobody's found
     end
 
     # Value: protects=the keypress reaches delivery: what the sidebar spawns is what the worker reads;
@@ -998,6 +999,24 @@ module Switchboard
         req = OpenLink.parse(argv.drop(2))
         assert_equal ["/dev/ttys009", 20, *want], [req.tty, req.pid, req.dir, req.kind, req.branch]
         assert opts[:pgroup], "closing the pane mustn't take the worker with it"
+      end
+    end
+
+    # Value: protects=a row still building gets no advice about a lost folder; fails_when=O asks gh from a
+    # folder that isn't there yet; why_new=creation rows have a path but no folder; seam=Process.spawn;
+    # no_claim=none beyond protects
+    def test_O_does_nothing_on_a_row_whose_folder_isnt_built_yet
+      ENV["SWITCHBOARD_BIN"] = "/opt/sb"
+      spawned = 0
+      building = tree_node(kind: "ws", path: path("soon")).tap { |n| n[:creation] = { "state" => "building" } }
+      stub_method(Process, :spawn, ->(*, **) { spawned += 1; 7 }) do
+        stub_method(Process, :detach, ->(pid) { pid }) do
+          over_ssh { sidebar(nodes: [proj("app"), building], cursor: 1).send(:open_repo) }
+          assert_equal 0, spawned
+          FileUtils.mkdir_p(path("soon"))
+          over_ssh { sidebar(nodes: [proj("app"), building], cursor: 1).send(:open_repo) }
+          assert_equal 1, spawned, "once it's there, O works"
+        end
       end
     end
 

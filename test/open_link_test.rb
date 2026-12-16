@@ -16,7 +16,7 @@ module Switchboard
     end
 
     def fake_gh(script)
-      File.write(path("fake", "gh"), "#!/bin/sh\necho \"$@\" > #{path('gh-args')}\n#{script}\n")
+      File.write(path("fake", "gh"), "#!/bin/sh\necho \"$@\" > #{path('gh-args')}; pwd -P > #{path('gh-dir')}\n#{script}\n")
       File.chmod(0o755, path("fake", "gh"))
     end
 
@@ -46,6 +46,7 @@ module Switchboard
         { kind: "repo", branch: nil } => "browse --no-browser", { kind: "project", branch: nil } => "browse --no-browser" }.each do |req, args|
         assert_equal [URL, nil], find("echo #{URL}; echo 'a new release is out' >&2", **req)
         assert_equal args, File.read(path("gh-args")).chomp
+        assert_equal File.realpath(path("wt")), File.read(path("gh-dir")).chomp, "gh reads the repo from the row's folder"
       end
     end
 
@@ -64,6 +65,14 @@ module Switchboard
         "printf '%s\\n%s\\n' #{URL} #{URL}" => "gh returned no usable link: #{URL}"
       }.each { |script, text| assert_equal [nil, text], find(script), script }
       assert_equal [nil, "`gh browse` failed (exit 1)"], find("exit 1", kind: "repo")
+    end
+
+    # Value: protects=gh's own reason survives a C locale; fails_when=a byte-tagged branch is joined with
+    # gh's UTF-8 text; why_new=the suite runs in UTF-8; seam=none; no_claim=none beyond protects
+    def test_a_branch_from_a_c_locale_joins_ghs_text
+      req = OpenLink.parse([TTY, "20", path("wt"), "pr", "caf\u00e9".b])
+      fake_gh("echo 'r\u00e9seau' >&2; exit 1")
+      assert_equal "`gh pr view caf\u00e9` failed: r\u00e9seau", OpenLink.find_url(req)[1]
     end
 
     def test_a_missing_gh_and_a_missing_folder_are_told_apart
@@ -123,6 +132,7 @@ module Switchboard
       assert_equal ["sent to your clipboard: #{URL}", [send, [:redraw], [:copy, URL]]], deliver(client, wrote: :short)
       assert_equal ["sent to your clipboard: #{URL}", [[:copy, URL]]], deliver(client("WezTerm"))
       assert_equal ["open this: #{URL}", [[:copy, URL]]], deliver(client(""), copies: false)
+      assert_equal ["open this: #{URL}", [send, [:copy, URL]]], deliver(client, wrote: :unsent, copies: false)
       assert_equal [nil, []], deliver(nil), "the client left"
     end
 
@@ -187,14 +197,14 @@ module Switchboard
 
     def test_only_a_client_surely_on_ssh_is_remote
       pressed = client
-      stub_method(Processes, :table, -> { {} }) do
-        stub_method(Tmux, :acting_client, ->(_) { pressed }) do
+      stub_method(Processes, :table, -> { :table }) do
+        stub_method(Tmux, :acting_client, ->(pane) { pressed if pane == "%1" }) do
           { true => TTY, false => nil, nil => nil }.each do |ssh, want|
-            got = stub_method(Processes, :under_sshd?, ->(*) { ssh }) { OpenLink.remote_client("%1") }
-            want ? assert_equal(want, got.tty) : assert_nil(got)
+            got = stub_method(Processes, :under_sshd?, ->(pid, table) { ssh if [pid, table] == [20, :table] }) { OpenLink.remote_client("%1") }
+            want ? assert_equal(want, got&.tty) : assert_nil(got)
           end
+          assert_nil OpenLink.remote_client("%2"), "nobody placed at that pane"
         end
-        stub_method(Tmux, :acting_client, ->(_) {}) { assert_nil OpenLink.remote_client("%1") }
       end
     end
   end

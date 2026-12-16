@@ -62,5 +62,12 @@ module Switchboard
       assert_equal :unsent, Iterm.send_url(path("a-file"), URL), "not a terminal"
       assert_empty File.read(path("a-file"))
     end
+
+    # Value: protects=never writing to another user's terminal; fails_when=the ownership check goes;
+    # why_new=the other refusals don't reach it; seam=none; no_claim=none beyond protects
+    def test_a_device_someone_else_owns_is_unsent
+      skip "root owns /dev/null" if Process.euid.zero?
+      assert_equal :unsent, Iterm.send_url(File::NULL, URL)
+    end
   end
 end
