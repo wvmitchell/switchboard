@@ -67,7 +67,7 @@ module Switchboard
       out = stub_method(sb, :winsize, -> { [12, 40] }) { capture_stdout { sb.send(:render) } }
       rows = painted_rows(out)
       assert_equal sb.send(:header, 40)[1], rows[2], "the update line on row 2"
-      assert_includes strip_ansi(rows[3]), "app", "the tree starts on row 3"
+      assert_match(/app/, strip_ansi(rows[3]), "the tree starts on row 3")
     end
 
     # --- reading the cache (rebuild) ----------------------------------------
