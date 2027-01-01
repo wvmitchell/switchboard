@@ -1,0 +1,29 @@
+{
+  "$schema": "https://github.com/garrytan/gstack/blob/main/docs/pregate.md#pregate-v1",
+  "runner": "bin/test {files}",
+  "dependencies": {
+    "test/smoke/**": [],
+    "test/support/sidebar_case.rb": [
+      "test/sidebar_actions_test.rb",
+      "test/sidebar_dispatch_test.rb",
+      "test/sidebar_edges_test.rb",
+      "test/sidebar_input_test.rb",
+      "test/sidebar_link_view_test.rb",
+      "test/sidebar_mouse_test.rb",
+      "test/sidebar_offstage_test.rb",
+      "test/sidebar_paste_test.rb",
+      "test/sidebar_prompt_test.rb",
+      "test/sidebar_reload_test.rb",
+      "test/sidebar_remote_link_test.rb",
+      "test/sidebar_render_test.rb",
+      "test/sidebar_rows_test.rb",
+      "test/sidebar_search_test.rb",
+      "test/sidebar_tank_test.rb",
+      "test/sidebar_test.rb",
+      "test/sidebar_update_test.rb",
+      "test/workspace_order_test.rb"
+    ],
+    "test/support/smoke_shard.rb": ["test/smoke_shard_test.rb"]
+  },
+  "warn": ["lanes"]
+}
