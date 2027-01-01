@@ -136,13 +136,14 @@ module Switchboard
     end
 
     PINNED = [
-      %w[folder_project_smoke_test.rb keybinding_smoke_test.rb lifecycle_test.rb offstage_smoke_test.rb],
-      %w[answered_dialog_smoke_test.rb codex_hook_smoke_test.rb isolated_server_smoke_test.rb order_smoke_test.rb
-         prewarm_test.rb session_name_smoke_test.rb],
-      %w[boot_smoke_test.rb dispatch_smoke_test.rb remote_link_smoke_test.rb sandbox_smoke_test.rb
+      %w[boot_smoke_test.rb codex_hook_smoke_test.rb isolated_server_smoke_test.rb keybinding_smoke_test.rb
+         lifecycle_test.rb offstage_smoke_test.rb],
+      %w[answered_dialog_smoke_test.rb order_smoke_test.rb paste_smoke_test.rb session_name_smoke_test.rb
+         sync_output_smoke_test.rb],
+      %w[dispatch_smoke_test.rb prewarm_test.rb remote_link_smoke_test.rb sandbox_smoke_test.rb
          upgrade_reload_smoke_test.rb worktree_creation_command_smoke_test.rb],
-      %w[delete_smoke_test.rb home_tank_smoke_test.rb mouse_smoke_test.rb paste_smoke_test.rb resume_smoke_test.rb
-         sidebar_reload_smoke_test.rb]
+      %w[delete_smoke_test.rb folder_project_smoke_test.rb home_tank_smoke_test.rb mouse_smoke_test.rb
+         resume_smoke_test.rb sidebar_reload_smoke_test.rb]
     ].freeze
   end
 end

@@ -36,8 +36,7 @@ module Switchboard
 
         @mouse = want
         @mouse_press = nil
-        print(want ? MOUSE_ON : MOUSE_OFF)
-        $stdout.flush
+        write_modes(want ? MOUSE_ON : MOUSE_OFF)
       end
 
       def tmux_mouse?

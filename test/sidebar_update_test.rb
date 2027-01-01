@@ -65,8 +65,9 @@ module Switchboard
     def test_the_tree_starts_one_row_lower_while_the_line_shows
       sb = with_cue(sidebar(nodes: [proj("app"), ws("a")]))
       out = stub_method(sb, :winsize, -> { [12, 40] }) { capture_stdout { sb.send(:render) } }
-      assert_includes out, "\e[2;1H\e[K#{sb.send(:header, 40)[1]}", "the update line on row 2"
-      assert_match(/\e\[3;1H\e\[K[^\e]*(\e\[[0-9;]*m)*[^\n]*app/, out, "the tree starts on row 3")
+      rows = painted_rows(out)
+      assert_equal sb.send(:header, 40)[1], rows[2], "the update line on row 2"
+      assert_includes strip_ansi(rows[3]), "app", "the tree starts on row 3"
     end
 
     # --- reading the cache (rebuild) ----------------------------------------

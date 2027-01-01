@@ -105,12 +105,64 @@ module Switchboard
                 [FAILED, "✘", "workspace setup failed"], ["#{LINK_LIVE_FG}#{LINK_GLYPH}\e[0m", "⇅", LINK_LIVE_LABEL],
                 ["#{LINK_STALE_FG}#{LINK_GLYPH}\e[0m", "⇅", "phone link, idle a while"]].freeze
 
+      # Sync output (DECSET 2026): the terminal holds what arrives between these and shows it
+      # at once. Without it tmux forwards a repaint in pieces, and over SSH the gaps show as
+      # rows blinking out and back. Terminals and tmuxes that don't know the mode ignore it.
+      SYNC_BEGIN = "\e[?2026h"
+      SYNC_END   = "\e[?2026l"
+      CSI = /\e\[[0-9;?]*[ -\/]*[@-~]/ # a control sequence: no width on screen
+
       private
 
       def winsize
         $stdout.winsize
       rescue StandardError
         [40, 40]
+      end
+
+      # The only three ways the sidebar writes to its pane (test/sidebar_writer_guard_test.rb
+      # holds this). Glyphs go out as one sync-output batch, flushed, so a frame is on the
+      # pty before we count it drawn; a write that fails part-way closes the batch it may have
+      # opened before re-raising, so the pane can't stay held.
+      def paint_frame(out) = paint_glyphs(out)
+
+      # Anything drawn outside the tree frame: overlays, prompts, menus, the error line.
+      # `tail_modes` (a caret move, showing the cursor) lands after the last glyph and
+      # before SYNC_END, so the caret shows where the batch leaves it.
+      def paint_untracked(glyphs, tail_modes = "") = paint_glyphs("#{glyphs}#{tail_modes}")
+
+      # Terminal modes only (cursor, focus, paste, mouse): no glyphs, so no batch.
+      def write_modes(seq)
+        $stdout.write(seq)
+        $stdout.flush
+      end
+
+      def paint_glyphs(body)
+        $stdout.write("#{SYNC_BEGIN}#{body}#{SYNC_END}")
+        $stdout.flush
+      rescue StandardError
+        begin
+          $stdout.write(SYNC_END)
+        rescue StandardError
+          nil # the pane is gone; the original error says so
+        end
+        raise
+      end
+
+      # One row at `row`, written over what's there and then erased to the end of the line,
+      # so no row is ever blank between an erase and its text (a client without sync output
+      # would show that gap). A row exactly `cols` wide skips the erase: after its last cell
+      # the cursor waits to wrap, and an erase there would clear that cell.
+      def paint_row(row, text, cols)
+        full = columns(text.gsub(CSI, "")) >= cols
+        "\e[#{row};1H#{text}\e[0m#{full ? '' : "\e[K"}"
+      end
+
+      # Blank the rows between the content and the footer one at a time: a `\e[0J` would
+      # erase the footer too, and on a client without sync output it shows blank until
+      # the footer is written again.
+      def clear_rows(from, to)
+        (from..to).map { |r| "\e[#{r};1H\e[K" }.join
       end
 
       # A SINGLE line: the context-sensitive nav verb + the `? help` gateway. The
@@ -285,26 +337,27 @@ module Switchboard
         @painted_top = top      # rows sit on lines top+1.. (a click's hit test)
         @painted_bar = (row_key(current) if @focused && current) # a click here opens it
         adds_w, dels_w, pr_w = column_widths(@rows) # fixed columns, measured once (#118)
-        out = +"\e[H"
+        out = +""
         head.each_with_index do |text, i|
-          out << "\e[#{i + 1};1H\e[K#{text}" # header lines carry (and reset) their own ANSI
+          out << paint_row(i + 1, text, cols) # header lines carry (and reset) their own ANSI
         end
         visible.each_with_index do |node, i|
           active = @offset + i == @cursor
-          out << "\e[#{top + i + 1};1H\e[K" << line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w)
+          out << paint_row(top + i + 1, line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w), cols)
         end
-        # Erase rows left over from a previous, longer state (e.g. after a
-        # collapse), then draw the footer hints on the bottom rows.
-        out << "\e[#{top + visible.size + 1};1H\e[0J"
+        # Blank rows left over from a previous, longer state (e.g. after a collapse),
+        # then draw the footer hints on the bottom rows.
+        foot_top = rows - foot.size + 1
+        out << clear_rows(top + visible.size + 1, foot_top - 1)
         foot.each_with_index do |text, i|
-          out << "\e[#{rows - foot.size + 1 + i};1H\e[K\e[2m#{trunc(text, cols)}\e[0m"
+          out << paint_row(foot_top + i, "\e[2m#{trunc(text, cols)}", cols)
         end
-        $stdout.write(out)
+        paint_frame(out)
       end
 
-      # The ? help overlay (issue #62). Paints one page of the key map with the same
-      # cursor-addressed \e[K / \e[0J no-flash technique as render (no full \e[2J, so
-      # the per-tick repaint while it's open doesn't flicker), with a dim hint pinned to
+      # The ? help overlay (issue #62). Paints one page of the key map the same way as
+      # render (every row written in place or blanked, one sync-output batch, no full
+      # \e[2J, so the per-tick repaint while it's open doesn't flicker), with a dim hint pinned to
       # the bottom row. The page index is clamped here because the pane can shrink
       # while help is open, leaving fewer pages than the one we were on. Painting more
       # than one page makes the paging keys sticky (help_key): a resize between this
@@ -315,13 +368,13 @@ module Switchboard
         @help_paged ||= pages.size > 1
         @help_page = @help_page.clamp(0, pages.size - 1)
         lines = pages[@help_page]
-        out = +"\e[H"
+        out = +""
         lines.each_with_index do |text, i|
-          out << "\e[#{i + 1};1H\e[K#{text}" # each line carries (and resets) its own ANSI
+          out << paint_row(i + 1, text, cols) # each line carries (and resets) its own ANSI
         end
-        out << "\e[#{lines.size + 1};1H\e[0J" # erase below the last line (incl. any old footer)
-        out << "\e[#{rows};1H\e[K\e[2m#{trunc(help_page_hint(@help_page, pages.size, @help_paged), cols)}\e[0m"
-        $stdout.write(out)
+        out << clear_rows(lines.size + 1, rows - 1) # below the last line (incl. any old footer)
+        out << paint_row(rows, "\e[2m#{trunc(help_page_hint(@help_page, pages.size, @help_paged), cols)}", cols)
+        paint_untracked(out)
       end
 
       # The overlay split into pages of rows-1 lines (the hint keeps the bottom row),
@@ -374,7 +427,7 @@ module Switchboard
       # dead pane still propagates as before.
       def render_link_view
         frame = link_view_frame
-        return $stdout.write(frame) if frame
+        return paint_untracked(frame) if frame
 
         @link_view = nil # close BEFORE repainting, or render would route straight back here
         # Say why, non-blocking, but only on screen: a hidden pane's warm repaint can land
@@ -388,10 +441,10 @@ module Switchboard
         rows, cols = winsize
         lines, hint = link_view_lines(rows, cols)
         lines = lines.first([rows - 1, 0].max) # a fallback's wrapped URL can outgrow a short pane
-        out = +"\e[H"
-        lines.each_with_index { |text, i| out << "\e[#{i + 1};1H\e[K#{text}" }
-        out << "\e[#{lines.size + 1};1H\e[0J"
-        out << "\e[#{rows};1H\e[K#{NOTE_FG}#{trunc(hint, cols)}\e[0m"
+        out = +""
+        lines.each_with_index { |text, i| out << paint_row(i + 1, text, cols) }
+        out << clear_rows(lines.size + 1, rows - 1)
+        out << paint_row(rows, "#{NOTE_FG}#{trunc(hint, cols)}", cols)
       rescue StandardError => e
         @link_view_error = e.class
         nil
@@ -845,13 +898,14 @@ module Switchboard
 
       # The row's plain text fit to `width` columns. ws and proj rows go through
       # cue_budget (truncating the whole string from the right cut the cues first, so
-      # they vanished under the cursor bar on a long name); branch rows stay a plain cut.
+      # they vanished under the cursor bar on a long name); branch rows stay a plain cut,
+      # in columns like the rest, so a wide name can't run past the pane and wrap.
       def fit_plain(node, width)
         parts = case node.kind
                 when "ws"   then ws_parts(node)
                 when "proj" then proj_parts(node)
                 end
-        return trunc(plain(node), width) unless parts
+        return fit_columns(plain(node), width) unless parts
 
         prefix, name, cues = parts
         name_cols, kept = cue_budget(width, columns(prefix), cues)

@@ -462,6 +462,50 @@ reverse-video cursor bar. Only a project's or workspace's name is ever marked, s
 The footer stays one line in every state, so starting a search doesn't move the tree. A
 narrow pane shortens the query, not the count.
 
+## How a frame reaches the pane
+
+The sidebar repaints often: every few seconds for a scan, and about eight times a second
+while a dot animates. Each repaint used to erase every row and write it again. tmux passes
+that on to your terminal as it reads it, and when one of its reads ended between a row's
+erase and its text, the terminal showed that row blank for a moment. Over SSH, where the
+bytes arrive in network packets, those moments were long enough to see as the sidebar
+tearing. So a frame now reaches the pane in a form that can't be shown half-drawn.
+
+### One batch per frame
+
+Every frame goes out as one sync-output batch: `\e[?2026h`, the frame, `\e[?2026l`
+(terminal mode 2026). A terminal that knows the mode holds everything between the two and
+draws it at once; tmux 3.8 honours it per pane and passes the batch on to a terminal that
+supports it, in-band, so it survives SSH. A terminal or tmux that doesn't know the mode
+ignores it, and the next two rules still keep the tearing small there.
+
+### Each row is written, then the rest erased
+
+A row is written over what's already there, and only the rest of the line is erased after
+it (`<text>\e[0m\e[K`), so no row is ever blank between an erase and its text. The reset
+before the erase stops the cursor bar's reverse video from painting the cleared cells. A
+row exactly as wide as the pane skips the erase: after its last cell the cursor waits to
+wrap, and an erase there would clear that cell. Rows between the tree and the footer are
+blanked one at a time rather than with one erase-to-end (`\e[0J`), which would blank the
+footer too until it was written again.
+
+### Three ways to write, and a test that holds them
+
+Everything the sidebar draws goes through one of three helpers in `Render`:
+`paint_frame` for the tree, `paint_untracked` for everything else that draws (the `?` and
+`p` overlays, prompts, the `a` menu, the error line), and `write_modes` for terminal modes
+that draw nothing (the cursor, focus and paste reporting, mouse mode). The two paint
+helpers wrap their bytes in the batch and flush. A write that fails part-way closes the
+batch it may have opened before the error goes on, and starting or stopping a sidebar
+closes one too, so a sidebar that died mid-frame can't leave its pane held.
+`test/sidebar_writer_guard_test.rb` fails on any other `print`, `puts` or `$stdout` write
+in the sidebar's files, naming the line and the helper to use, so the next feature that
+draws something can't skip the batch.
+
+To check what a sidebar actually sends, tap its pane with
+`tmux pipe-pane -O -t <pane> 'cat > <file>'` for a few seconds: each frame should start
+with `\e[?2026h` and end with `\e[?2026l`.
+
 ## The `?` help overlay
 
 `?` draws a full-pane key map over the tree (`render_help`). Any real
@@ -510,8 +554,10 @@ leaves the search on.
 `pulsing?` returns false while `@help` is set, since a static screen shouldn't repaint on
 the `PULSE` cadence. Closing isn't slowed: dismissal is input-driven, so the keypress wakes
 `IO.select` at once and the next pass renders the tree. The gate only lengthens the idle
-wake while help is up. `render_help` uses the same cursor-addressed, no-flash paint as
-`render` (`\e[K` and `\e[0J`, never a full `\e[2J`), with a hint pinned to the bottom row.
+wake while help is up. `render_help` paints the way `render` does (one batch, every row
+written in place or blanked, never a full `\e[2J`; see
+[How a frame reaches the pane](#how-a-frame-reaches-the-pane)), with a hint pinned to the
+bottom row.
 
 ### A short pane pages; it never cuts
 

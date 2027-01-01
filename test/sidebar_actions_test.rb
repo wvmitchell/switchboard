@@ -531,10 +531,12 @@ module Switchboard
         end
       end.first
       assert result
-      assert_includes out, "\e[1;1H\e[Ka-very-lo…"
-      assert_includes out, "\e[2;1H\e[K#{sb.send(:fit_columns, wide, 10)}\e"
-      assert_includes out, "\e[3;1H\e[Kc"
-      refute_includes out, "\e[4;1H", "the bottom row stays the prompt's"
+      rows = painted_rows(out)
+      assert_equal "a-very-lo…", rows[1]
+      assert_equal sb.send(:fit_columns, wide, 10), rows[2]
+      assert_equal "c", rows[3]
+      refute rows.key?(4), "the bottom row stays the prompt's"
+      assert out.start_with?(Sidebar::SYNC_BEGIN) && out.end_with?(Sidebar::SYNC_END), "one sync-output batch"
     end
 
     # Value: protects=a listed name can't display differently from the branch it deletes; fails_when=paint_above_prompt stops running names through shown, so a bidi override reorders them; why_new=no test covered it, and this list is the only safeguard on -D; seam=winsize; no_claim=every terminal's rendering

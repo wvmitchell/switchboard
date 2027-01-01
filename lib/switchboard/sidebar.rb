@@ -904,19 +904,21 @@ module Switchboard
     def setup
       $stdin.raw!
       # ?1004h opts this pane into focus reporting — without it tmux won't send
-      # the focus in/out escapes (\e[I / \e[O) we use to dim instantly.
-      print "\e[?25l\e[?1004h\e[?2004h" # hide cursor, request focus events, bracket pastes
+      # the focus in/out escapes (\e[I / \e[O) we use to dim instantly. SYNC_END first:
+      # an image that died (or exec'd) mid-frame may have left a batch open.
+      write_modes("#{SYNC_END}\e[?25l\e[?1004h\e[?2004h") # hide cursor, request focus events, bracket pastes
       sync_mouse
       # Clear — unless a code reload exec'd us in place: the old image's frame stays up
       # until ours overwrites it, so the swap shows no blank frame (#48).
-      print "\e[2J" unless @reloader.resume
+      paint_untracked("\e[2J") unless @reloader.resume
     end
 
     def teardown
       @reloader.restore_reload_trap
       $stdin.cooked!
-      print Mouse::MOUSE_OFF unless @mouse == false
-      print "\e[?2004l\e[?1004l\e[?25h" # stop bracketing pastes and focus events, show cursor
+      write_modes(SYNC_END) # never leave a shell behind a held batch
+      write_modes(Mouse::MOUSE_OFF) unless @mouse == false
+      write_modes("\e[?2004l\e[?1004l\e[?25h") # stop bracketing pastes and focus events, show cursor
     rescue StandardError
       nil
     end

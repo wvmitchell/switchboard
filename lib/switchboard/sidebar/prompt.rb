@@ -15,11 +15,11 @@ module Switchboard
 
       # Single-key y/N confirmation on the bottom row.
       def confirm(message)
-        rows, = winsize
-        print "\e[#{rows};1H\e[K\e[?25h#{shown(message)} [y/N] "
-        $stdout.flush
+        rows, cols = winsize
+        ask = "#{shown(message)} [y/N] "
+        paint_untracked(paint_row(rows, ask, cols), "\e[#{rows};#{prompt_caret(ask, cols)}H\e[?25h")
         answer = read_char
-        print "\e[?25l"
+        write_modes("\e[?25l")
         answer.to_s.downcase == "y"
       end
 
@@ -33,7 +33,7 @@ module Switchboard
         return false if lines.size > rows - 1
 
         top = rows - lines.size
-        print lines.each_with_index.map { |text, i| "\e[#{top + i};1H\e[K#{fit_columns(shown(text), cols)}" }.join
+        paint_untracked(lines.each_with_index.map { |text, i| paint_row(top + i, fit_columns(shown(text), cols), cols) }.join)
         true
       end
 
@@ -77,7 +77,7 @@ module Switchboard
       rescue StandardError
         nil
       ensure
-        print "\e[?25l"
+        write_modes("\e[?25l")
       end
 
       # Keys already read past the one that opened the prompt fill it, but can't act on it:
@@ -254,10 +254,12 @@ module Switchboard
         # the width count; the dim SGR is applied only at print time.
         hint   = buf.empty? ? hint : ""
         view   = tail ? tail_view(prefix, buf, cols - hint.length) : trunc(prefix + buf, cols - hint.length)
-        print "\e[#{rows};1H\e[K#{view}#{hint.empty? ? '' : "\e[2m#{hint}\e[0m"}"
-        caret = [columns(view) + 1, cols].min # 1-based, parked right after the visible input
-        print "\e[#{rows};#{caret}H\e[?25h"
-        $stdout.flush
+        paint_untracked(paint_row(rows, "#{view}#{hint.empty? ? '' : "\e[2m#{hint}"}", cols), "\e[#{rows};#{prompt_caret(view, cols)}H\e[?25h")
+      end
+
+      # Where the cursor waits after a prompt's text (1-based): right after it, never past the pane.
+      def prompt_caret(text, cols)
+        [columns(text) + 1, cols].min
       end
 
       # The prompt line with the END of the input visible once it overflows: the label,
@@ -292,8 +294,7 @@ module Switchboard
       # readable before the next repaint wipes it.
       def flash(message)
         rows, cols = winsize
-        print "\e[#{rows};1H\e[K\e[31m#{trunc(shown(message), cols - 11)}\e[0m — any key "
-        $stdout.flush
+        paint_untracked(paint_row(rows, "\e[31m#{trunc(shown(message), cols - 11)}\e[0m — any key ", cols))
         read_char(leaving_closes: true)
       end
 

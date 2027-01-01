@@ -106,6 +106,15 @@ module Switchboard
 
     def strip_ansi(str) = str.gsub(/\e\[[0-9;]*m/, "")
 
+    # What a paint wrote on each screen row: row => the text as drawn (its own ANSI kept),
+    # without the row's cursor address, trailing reset and erase, or the sync-output pair.
+    # A row that was only blanked maps to "".
+    def painted_rows(out)
+      out.scan(/\e\[(\d+);1H((?:(?!\e\[\d+;\d+H).)*)/m).to_h do |row, text|
+        [row.to_i, text.delete_suffix(Sidebar::SYNC_END).sub(/(?:\e\[0m)?(?:\e\[K)?\z/, "")]
+      end
+    end
+
     def open_pr(id) = { "identifier" => id, "status" => "open" }
 
     def capture_stdout
