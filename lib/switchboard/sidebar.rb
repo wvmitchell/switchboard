@@ -217,7 +217,7 @@ module Switchboard
         maybe_reexec # returns only when no reload is due (or it failed safe)
         open_due_click
         publish_selection # the tank's `selected`: once per pass, after keys and any keep_cursor
-        render if @visible && !@idle_read # never paint a hidden pane
+        render if render_due?
         # Wake often enough to animate the spinner/blink, but only while a dot is
         # on screen; otherwise sit on the slow REFRESH/IDLE interval. State scans
         # stay gated to REFRESH (scan_due?) so the fast frames don't hammer tmux.
@@ -929,6 +929,10 @@ module Switchboard
       nil
     end
 
+    # Never paint a hidden pane. A read of only ignored reports skips its repaint, unless a
+    # resize is waiting: its wake carries no key, and the grid may have reflowed.
+    def render_due? = @visible && (!@idle_read || @paint_stale)
+
     # A resize can leave the pane's grid reflowed even when the size ends where it began
     # (shrink, then restore), which the size compare in paint_frame can't see; flag the
     # painted frame stale and wake the loop so it repaints at once. Installed once per
@@ -938,10 +942,10 @@ module Switchboard
       return if @resize_trap_installed
 
       reloader = @reloader
-      @prev_resize_trap = trap("WINCH") do
+      @prev_resize_trap = trap("WINCH") do |signo|
         @paint_stale = true
         reloader.wake
-        @prev_resize_trap.call if @prev_resize_trap.respond_to?(:call)
+        @prev_resize_trap.call(signo) if @prev_resize_trap.respond_to?(:call)
       end
       @resize_trap_installed = true
     rescue ArgumentError, SystemCallError

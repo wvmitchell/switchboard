@@ -182,6 +182,29 @@ module Switchboard
         "\e[#{row};1H#{text}\e[0m#{full ? '' : "\e[K"}"
       end
 
+      # A tree-frame row, clipped to the pane: the diff assumes each row writes only its own
+      # cells, and one a column too wide wraps onto the next row, which a diffed frame skips.
+      def frame_row(row, text, cols) = paint_row(row, clip_columns(text, cols), cols)
+
+      # `text` cut to `width` columns with its escapes kept (they take no cells).
+      def clip_columns(text, width)
+        return text if columns(text.gsub(CSI, "")) <= width
+        return "" if width <= 0
+
+        out = +""
+        used = 0
+        text.scrub.scan(Regexp.union(CSI, /./m)) do |tok|
+          next out << tok if tok.start_with?("\e")
+
+          w = columns(tok)
+          break if used + w > width - 1
+
+          out << tok
+          used += w
+        end
+        "#{out}…"
+      end
+
       # Blank the rows between the content and the footer one at a time: a `\e[0J` would
       # erase the footer too, and on a client without sync output it shows blank until
       # the footer is written again.
@@ -365,18 +388,18 @@ module Switchboard
         adds_w, dels_w, pr_w = column_widths(@rows) # fixed columns, measured once (#118)
         frame = {}
         head.each_with_index do |text, i|
-          frame[i + 1] = paint_row(i + 1, text, cols) # header lines carry (and reset) their own ANSI
+          frame[i + 1] = frame_row(i + 1, text, cols) # header lines carry (and reset) their own ANSI
         end
         visible.each_with_index do |node, i|
           active = @offset + i == @cursor
-          frame[top + i + 1] = paint_row(top + i + 1, line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w), cols)
+          frame[top + i + 1] = frame_row(top + i + 1, line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w), cols)
         end
         # Blank rows left over from a previous, longer state (e.g. after a collapse),
         # then draw the footer hints on the bottom rows.
         foot_top = rows - foot.size + 1
         (top + visible.size + 1...foot_top).each { |r| frame[r] = clear_row(r) }
         foot.each_with_index do |text, i|
-          frame[foot_top + i] = paint_row(foot_top + i, "\e[2m#{trunc(text, cols)}", cols)
+          frame[foot_top + i] = frame_row(foot_top + i, "\e[2m#{trunc(text, cols)}", cols)
         end
         paint_frame(frame, [rows, cols])
       end

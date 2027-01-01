@@ -51,6 +51,7 @@ module Switchboard
       end
 
       pid = tmux("display-message", "-p", "-t", home_pane, fmt("pane_pid")).strip.to_i
+      assert_operator pid, :>, 1, "the home sidebar's pid (STOP to 0 would freeze this test)"
       warmed = capture(home_pane)
       Process.kill("STOP", pid)
       begin

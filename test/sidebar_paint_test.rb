@@ -103,6 +103,62 @@ module Switchboard
       text = sb.send(:fit_plain, rows_of(sb).last, 20)
       assert_operator sb.send(:columns, text), :<=, 20
       assert text.end_with?("…")
+
+      # ...and in a frame: a changed wide branch rewrites its own row, not the one below it.
+      wide = br("界" * 30)
+      sb = sidebar(nodes: [proj("app"), expanded_ws("multi", path: "/wt/m", branch: "x"), wide, ws("below")], focused: false)
+      below = row_of(render_out(sb, cols: 20), "below")
+      wide[:branch] = "x#{"界" * 29}" # the visible start changes
+      sb.send(:recompute_rows)
+      rows = segments(render_out(sb, cols: 20)).map(&:first)
+      assert_equal [below - 1], rows, "only the branch row, inside the pane"
+    end
+
+    # Value: protects=an open overlay neither spends a resize flag nor skips its own stamp: the size
+    # and 60 s checks are the tree frame's, and an overlay counts as a whole repaint; fails_when=the
+    # overlay path consumes @paint_stale (the tree would then diff against a reflowed grid) or stops
+    # stamping @last_full_paint; why_new=the plan named both, no test held them; seam=none;
+    # no_claim=none beyond protects
+    def test_an_open_overlay_leaves_the_resize_flag_and_stamps_a_whole_repaint
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      sb.instance_variable_set(:@help, true)
+      sb.instance_variable_set(:@help_page, 0)
+      sb.instance_variable_set(:@paint_stale, true)
+      sb.instance_variable_set(:@last_full_paint, sb.send(:monotonic) - 1_000)
+      stub_method(sb, :help_sections, ->(*) { [["help"]] }) { render_out(sb) }
+      assert sb.instance_variable_get(:@paint_stale), "the flag waits for the tree frame"
+      assert_operator sb.send(:monotonic) - sb.instance_variable_get(:@last_full_paint), :<, 5, "the overlay stamped it"
+    end
+
+    # Value: protects=the help and link overlays blank every row between their content and the
+    # hint, once each, top to bottom, in one batch; fails_when=clear_rows' range is off by one (a
+    # tree row survives under the overlay) or a \e[0J returns; why_new=the overlay tests read
+    # content only; seam=none; no_claim=none beyond protects
+    def test_overlays_blank_every_row_between_their_content_and_the_hint
+      sb = sidebar(nodes: [proj("app"), ws("alpha", path: "/wt/a")])
+      sb.instance_variable_set(:@pane_switch_keys, [])
+      sb.instance_variable_set(:@help, true)
+      help = render_out(sb, rows: 80)
+      assert_includes strip_ansi(help), "any key to close", "the help overlay painted"
+      link = RemoteLink::Link.new(pid: 7, bridge_id: "session_01AbCdEfGhJkMnPqRsTuVwXy", kind: "interactive",
+                                  started_at: 0, stale: false)
+      sb.instance_variable_set(:@links, { "/wt/a" => [link] })
+      sb.instance_variable_set(:@help, false)
+      sb.instance_variable_set(:@cursor, 1)
+      sb.send(:dispatch, "p")
+      refute_nil sb.instance_variable_get(:@link_view), "the link overlay opened"
+      qr = render_out(sb, rows: 80)
+      { "help" => help, "link" => qr }.each do |name, out|
+        assert out.start_with?(Sidebar::SYNC_BEGIN) && out.end_with?(Sidebar::SYNC_END), "#{name}: one batch"
+        refute_includes out, "\e[0J", name
+        segs = segments(out)
+        assert_equal (1..80).to_a, segs.map(&:first), "#{name}: every row written or blanked, once, in order"
+        last = segs[0...-1].rindex { |_, raw| raw != "\e[K" }
+        assert_operator last, :<, 78, "#{name}: a tall pane leaves rows to blank"
+        (last + 1...79).each { |i| assert_equal "\e[K", segs[i].last, "#{name}: row #{i + 1} blanked" }
+        refute_equal "\e[K", segs.last.last, "#{name}: the hint is drawn on the bottom row"
+      end
     end
 
     # Value: protects=a write that fails part-way can't leave the pane held in an open batch,
@@ -294,6 +350,13 @@ module Switchboard
         end
       end
       assert_equal (1..12).to_a, segments(render_out(sb)).map(&:first), "a coalesced poke while already visible"
+
+      # Value: protects=only the off-to-on edge resets; fails_when=set_visible drops its
+      # `!@visible` guard, so every tick's re-sample repaints whole and the diff never runs;
+      # why_new=no test set an on-screen pane visible again; seam=none; no_claim=none beyond protects
+      render_out(sb)
+      sb.send(:set_visible, true)
+      assert_equal "", render_out(sb), "a tick re-sampling an on-screen pane keeps the diff"
     end
 
     # Value: protects=a resize flags the frame without touching the width logic, wakes the loop,
@@ -303,7 +366,7 @@ module Switchboard
     def test_the_resize_trap_flags_a_repaint_and_is_installed_once
       sb = sidebar
       calls = 0
-      prev = trap("WINCH") { calls += 1 }
+      prev = trap("WINCH", ->(_signo) { calls += 1 }) # strict arity: the chain passes signo
       reloader = sb.instance_variable_get(:@reloader)
       reloader.install_reload_trap
       sb.send(:install_resize_trap)
@@ -321,6 +384,56 @@ module Switchboard
     ensure
       reloader&.restore_reload_trap
       trap("WINCH", prev || "DEFAULT")
+    end
+
+    # Value: protects=no tree-frame row ever writes past the pane, so a changed row can't wrap
+    # onto an unchanged one the diff skips; fails_when=a header, tree or footer row is sent
+    # wider than cols (character-based trunc, a badged row at a narrow width); why_new=the diff
+    # made overflow stick; seam=stubbed row text; no_claim=the overlays, which repaint whole
+    def test_no_frame_row_is_wider_than_the_pane
+      sb = sidebar(nodes: [proj("app"), ws("a")], focused: false)
+      stub_method(sb, :header, ->(*) { ["\e[2m#{'名' * 30}\e[0m"] }) do
+        stub_method(sb, :line, ->(*) { "\e[1m#{'x' * 50}\e[0m" }) do
+          painted_rows(render_out(sb, cols: 20)).each_value do |text|
+            assert_operator sb.send(:columns, strip_ansi(text)), :<=, 20, "row #{text.inspect}"
+          end
+        end
+      end
+      assert_equal "ab", sb.send(:clip_columns, "ab", 2), "a row that fits is untouched"
+      assert_equal "\e[1mab…", sb.send(:clip_columns, "\e[1mabcd", 3), "escapes are kept, cells counted"
+    end
+
+    # Value: protects=the pokes that repaint whole still do while a search is being typed,
+    # and a sidebar switch drops the diff (tmux's children write to this pane); fails_when=
+    # search_key swallows C-l, or switch keeps @painted; why_new=the diff made both stick;
+    # seam=stubbed Tmux.go; no_claim=tmux's own output (smoke)
+    def test_a_search_poke_and_a_switch_repaint_whole
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      sb.instance_variable_get(:@search).start(nil)
+      sb.send(:dispatch, "\f")
+      assert_nil sb.instance_variable_get(:@painted), "C-l while typing a search"
+      assert sb.instance_variable_get(:@search).typing?, "the search stays open"
+
+      render_out(sb)
+      stub_method(Tmux, :session_for, ->(*) { "sb/x" }) do
+        stub_method(Tmux, :go, ->(*, **) {}) { sb.send(:switch, sb.instance_variable_get(:@rows).last) }
+      end
+      assert_nil sb.instance_variable_get(:@painted), "a switch"
+    end
+
+    # Value: protects=a resize's wake repaints even after a read of only ignored reports;
+    # fails_when=render_due? ignores @paint_stale; why_new=the trap is new; seam=ivars;
+    # no_claim=the run loop itself
+    def test_a_pending_resize_overrides_an_idle_read
+      sb = sidebar
+      sb.instance_variable_set(:@visible, true)
+      sb.instance_variable_set(:@idle_read, true)
+      refute sb.send(:render_due?)
+      sb.instance_variable_set(:@paint_stale, true)
+      assert sb.send(:render_due?)
+      sb.instance_variable_set(:@visible, false)
+      refute sb.send(:render_due?), "never a hidden pane"
     end
 
     # Value: protects=no tree frame is drawn while a prompt is open (resets rely on it);

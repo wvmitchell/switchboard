@@ -511,6 +511,11 @@ painted (`@painted`). A frame with nothing changed sends nothing at all, so an i
 costs no bytes, on screen or in an off-screen warm repaint. The `?` and `p` overlays aren't
 diffed: they're static and rarely open, and they repaint whole (still in one batch).
 
+The diff also assumes each row writes only its own cells, so every tree-frame row is cut
+to the pane's width in columns (`clip_columns`) before it's compared. A row one column too
+wide would wrap its tail onto the row below, and a diffed frame that skipped that row would
+leave the tail there.
+
 The risk is a stale `@painted`: if anything else drew on the pane, the diff would trust a
 screen that's no longer there and leave a wrong row up until its content next changed. So
 anything that might have touched the screen drops `@painted`, and the next frame goes out
@@ -523,10 +528,14 @@ whole:
   pane comes on screen, whichever path noticed (the switch-in poke, the tick's catch-up,
   a focus report). Every poke on a visible pane drops it too, because a switch away and
   back between two visibility checks never looks like coming on screen, and because `C-l`,
-  the key people press to redraw, is that same poke.
+  the key people press to redraw, is that same poke. A poke that lands while you type a `/`
+  search still drops it.
+- **A switch.** The tmux commands a switch runs share the sidebar's pane, so an error one
+  prints lands on it; the sidebar drops `@painted` once they return.
 - **A resize.** A change of size sends a whole frame. A resize that ends where it began
   (shrink, then restore) leaves tmux's grid reflowed at the same size, so a `SIGWINCH`
-  trap flags the frame stale and wakes the loop. It keeps its own flag: `@resized` means a
+  trap flags the frame stale and wakes the loop, which repaints even if its last read was
+  only ignored mouse reports. It keeps its own flag: `@resized` means a
   pending width change and would save a width.
 - **A failed write.** `@painted` is cleared before a frame is written and set only once the
   write lands, so a write that fails part-way leaves the next frame whole.

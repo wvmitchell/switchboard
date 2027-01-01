@@ -117,6 +117,7 @@ module Switchboard
         fresh = Tmux.session_for(wt).nil?
         start = entry_command(node, wt)
         Tmux.go(wt, start: start)
+        @painted = nil # tmux's children share this pane: an error one printed sits under the frame
         Resume.launched(node.path) if fresh && @entry_resumes
         drop_queued_keys
       end
