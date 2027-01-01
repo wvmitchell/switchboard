@@ -114,7 +114,10 @@ poke reloads and repaints. That stale-then-snap is the flash.
 Pre-warming removes it for the common case. The trick is that a tmux pane keeps
 its screen grid even while off screen (`render` itself doesn't check `@visible`; its
 callers do), so you can paint a hidden pane *before* the user arrives and the fresh
-frame is already there on switch-in. So the off-screen branch of `tick` does a small
+frame is already there on switch-in. (The line diff doesn't change that: it decides how
+many bytes reach the grid, not what the grid holds; see
+[how a frame reaches the pane](explanation-sidebar-views.md#how-a-frame-reaches-the-pane).)
+So the off-screen branch of `tick` does a small
 amount of work again, but only when it's worth it. It runs `warm_reload` plus
 `render` only when three cheap gates all pass, checked cheapest first:
 

@@ -117,6 +117,7 @@ module Switchboard
         fresh = Tmux.session_for(wt).nil?
         start = entry_command(node, wt)
         Tmux.go(wt, start: start)
+        @painted = nil # tmux's children share this pane: an error one printed sits under the frame
         Resume.launched(node.path) if fresh && @entry_resumes
         drop_queued_keys
       end
@@ -359,10 +360,10 @@ module Switchboard
       # repo already on disk, clone one from a URL, or create a brand-new one.
       def add
         rows, cols = winsize
-        print "\e[#{rows};1H\e[K\e[?25h#{trunc('add — [l] local · [c] clone · [n] new · [f] folder', cols)}"
-        $stdout.flush
+        menu = trunc("add — [l] local · [c] clone · [n] new · [f] folder", cols)
+        paint_untracked(paint_row(rows, menu, cols), "\e[#{rows};#{prompt_caret(menu, cols)}H\e[?25h")
         choice = read_char(leaving_closes: true)
-        print "\e[?25l"
+        write_modes("\e[?25l")
         case choice&.downcase
         when "l" then add_local
         when "c" then add_clone
@@ -388,8 +389,7 @@ module Switchboard
         return reload_in_place if blank_input?(url)
 
         rows, cols = winsize
-        print "\e[#{rows};1H\e[K#{trunc("cloning #{url}…", cols)}"
-        $stdout.flush
+        paint_untracked(paint_row(rows, trunc("cloning #{url}…", cols), cols))
         _, err = Registrar.clone(@config, url)
         after_project_change(err)
       end

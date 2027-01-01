@@ -422,7 +422,7 @@ module Switchboard
       sb = open(linked)
       frame = stub_method(sb, :winsize, ->(*) { [30, 20] }) { sb.send(:link_view_frame) }
       refute_nil frame, "the frame built without hitting the backstop"
-      hint = frame[/\e\[30;1H\e\[K(.*)\z/m, 1]
+      hint = painted_rows(frame)[30]
       refute_nil hint, "the hint is addressed to row 30"
       assert_operator strip_ansi(hint).length, :<=, 20
       assert strip_ansi(hint).start_with?("→ widen"), strip_ansi(hint)

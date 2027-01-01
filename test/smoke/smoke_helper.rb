@@ -164,10 +164,27 @@ module Switchboard
     # Drain the PTY master so tmux's screen writes never fill the kernel pty buffer and
     # stall (or get the client dropped) — the duration-dependent render-flake source.
     def start_drain
+      @record_lock = Mutex.new
+      @recorded = nil
       @drain = Thread.new do
-        loop { @pty.readpartial(4096) }
+        loop do
+          chunk = @pty.readpartial(4096)
+          @record_lock.synchronize { @recorded << chunk if @recorded }
+        end
       rescue StandardError
         nil # EOF/closed on teardown — done
+      end
+    end
+
+    # The bytes tmux sends the attached client while the block runs: what a terminal would
+    # draw, which is where tearing shows (a pane's own output, pipe-pane's view, can't).
+    def record_client
+      @record_lock.synchronize { @recorded = +"".b }
+      yield
+      @record_lock.synchronize do
+        out = @recorded
+        @recorded = nil
+        out
       end
     end
 

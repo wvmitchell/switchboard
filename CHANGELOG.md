@@ -10,6 +10,19 @@ worktrees' hooks too. See the "Upgrading" section in the README.
 Issue and PR numbers cited for v0.49.1 and earlier (and in older code comments)
 refer to the project's earlier, private repository; the public tracker starts at #1.
 
+## [0.98.1] — The sidebar stops tearing (2027-01-01)
+
+### Fixed
+- The sidebar no longer flickers or shows half-drawn rows while a dot pulses, most
+  visibly over SSH. Each frame now reaches your terminal in one piece on terminals and
+  tmux versions that support synchronized output (tmux 3.8 with the `sync` feature).
+  Elsewhere each row is drawn before the rest of it is cleared, so a row is never blank.
+- A pulsing dot sends one changed row instead of the whole sidebar, and an idle sidebar
+  sends nothing, so there's far less repaint traffic over a slow link. Press `C-l` to
+  redraw in full at any time, and the sidebar redraws itself in full at least once a
+  minute.
+- A long branch name in wide characters (CJK) no longer runs past the pane's edge.
+
 ## [0.98.0] — `o` and `O` work over SSH (2026-12-16)
 
 ### Added

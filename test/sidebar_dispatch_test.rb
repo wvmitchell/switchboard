@@ -576,7 +576,7 @@ module Switchboard
 
       # Value: protects=the prompt's caret parks right after a wide typed task, in columns; fails_when=draw_prompt places the caret by String#length, so it lands mid-text on CJK/emoji; why_new=the prompt tests only measure the line, never the caret move; seam=none; no_claim=a real terminal's own width table (40-col fallback winsize)
       out = capture_stdout { sb.send(:draw_prompt, "app task", "修正する 🐛", tail: true) }
-      typed = out[/\e\[\d+;1H\e\[K(.*?)\e\[\d+;\d+H/m, 1]
+      typed = painted_rows(out).values.last
       assert_equal "app task › 修正する 🐛", typed
       assert_match(/\e\[\d+;#{display_cols(typed) + 1}H\e\[\?25h/, out, "caret right after the 🐛")
     end

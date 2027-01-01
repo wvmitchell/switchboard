@@ -203,6 +203,19 @@ safe today; each is narrow).
   machine itself, while the same key explains itself over SSH. *Start in:* `Actions.spawn_gh`;
   `OpenLink.gh_problem` already has the wording. **Priority:** P3.
 
+## Sidebar tearing (sync output + line diff) follow-ups
+
+- **Send the home tank's frames as atomic updates too.** *Why:* the sidebar fix sends each
+  frame inside a sync-output pair (`\e[?2026h` … `\e[?2026l`). The tank already redraws only
+  changed rows, but its multi-row frames, and the `\e[2J` clear it sends on resize, can still
+  reach the terminal in pieces over SSH. Nobody has reported it, and it wasn't part of the
+  measured flash. *Start in:* `Tank::Runner#draw` (wrap a non-empty frame, skip an empty one)
+  and `apply_resize` (`tank/runner.rb:155`): set a pending-clear flag instead of writing
+  `\e[2J`, because `live` calls `apply_resize` before `draw`. Also close any open pair first in
+  `Terminal.enter`/`restore`, `plain_fallback` and `HomeTank::LAUNCHER`'s abnormal-exit
+  restore. *Open question:* the launcher script is versioned (`sb-tank-launcher v1`), so
+  editing it should follow the tank launcher's contract. **Priority:** P3.
+
 ## PR-badge refresh (issue #19) follow-ups
 
 - **Opt-in gh-runtime smoke for the sticky-cache query contracts.** The sweep now

@@ -614,7 +614,7 @@ module Switchboard
         sb = sidebar(nodes: nodes, cursor: cursor)
         out = nil
         stub_method(sb, :winsize, ->(*) { [rows, 40] }) { out = capture_stdout { sb.send(:render) } }
-        painted = out.scan(/\e\[(\d+);1H\e\[K((?:(?!\e\[\d+;1H).)*)/m).to_h { |y, text| [y.to_i, strip_ansi(text).strip] }
+        painted = painted_rows(out).transform_values { |text| strip_ansi(text).strip }
         hits = painted.filter_map do |y, text|
           node = rows_of(sb).find { |n| row_key(sb, n) == sb.send(:row_key_at, y) } or next
           assert_equal (node.kind == "proj" ? "▾ #{node.project}" : node.name), text, "line #{y} (#{rows} rows)"

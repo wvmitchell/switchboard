@@ -33,6 +33,7 @@ module Switchboard
       "sandbox_smoke_test.rb" => 9,
       "session_name_smoke_test.rb" => 37,
       "sidebar_reload_smoke_test.rb" => 18,
+      "sync_output_smoke_test.rb" => 6,
       "upgrade_reload_smoke_test.rb" => 12,
       "worktree_creation_command_smoke_test.rb" => 3,
     }.freeze

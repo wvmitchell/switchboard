@@ -328,3 +328,4 @@ the full table of what each creature does.
 - [Explanation: agent presence](explanation-agent-presence.md) — why the dot, sound, and bold all ride one signal.
 - [Explanation: sidebar lifecycle](explanation-sidebar-lifecycle.md) — why the view preferences (fold, full header, width) live on disk.
 - [Reference: config](reference-config.md) — `diff_counts`, `remote_link_stale_after`, `sounds`, and the rest.
+- [How to: install and upgrade](howto-install-and-upgrade.md#the-sidebar-tears-or-shows-a-stale-row) — if the sidebar tears or shows a stale row.

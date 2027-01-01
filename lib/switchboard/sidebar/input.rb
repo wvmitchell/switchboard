@@ -570,6 +570,7 @@ module Switchboard
       # Key handling while typing. Always true: a typed q is a query character, not a teardown.
       def search_key(key)
         case key
+        when *POKE_BYTES then @painted = nil # C-l and switch-in pokes still repaint whole
         when "\e"       then end_search(to_origin: true)
         when "\r", "\n" then enter_search
         when "\t"       then commit_search

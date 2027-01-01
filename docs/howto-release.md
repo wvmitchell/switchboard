@@ -92,6 +92,29 @@ brew update && brew info wvmitchell/switchboard/switchboard # shows vX.Y.Z
 Each release run prints its decision as a notice, for example
 `v0.50.0: new version` or `v0.50.0: already released; refreshing the tap`.
 
+### Check a change to how the sidebar paints, over SSH
+
+A change to how the sidebar draws (anything in `lib/switchboard/sidebar/render.rb`'s paint
+helpers) gets one check before it merges that the test suites can't make: on a real
+terminal over SSH, where tearing shows. The smoke layer proves each frame is one batch and
+written in the right order, but its frames never land on a tmux read boundary, so it can't
+reproduce the tearing itself.
+
+1. From your laptop, SSH to the machine and run `bin/switchboard sandbox` in the branch's
+   checkout. It runs that checkout's code, not the installed one.
+2. Watch the `auth-token-refresh` row, which the sandbox seeds with a spinning ⠋ (it keeps
+   spinning for 15 minutes, as long as you don't open that workspace). Watch it through at
+   least three 3-second ticks. Pass: no row blinks out and back.
+3. From a shell inside the sandbox (so `tmux` reaches the sandbox's server, not your real one),
+   tap the sidebar's pane for 20 seconds (`tmux pipe-pane -O -t <pane> 'cat > <file>'`, then
+   `tmux pipe-pane -t <pane>`). Pass: the spinner changes frame at least six times (so a
+   still sidebar can't pass), every frame is one `\e[?2026h` … `\e[?2026l` batch, and the
+   median frame writes at most 2 rows (the counting one-liner is under
+   [the sidebar tears or shows a stale row](howto-install-and-upgrade.md#the-sidebar-tears-or-shows-a-stale-row)). Delete the capture afterwards: pane output
+   can hold task text and links.
+
+A fail blocks the release.
+
 ## Troubleshooting
 
 - **The run says `waiting on every CI gate to pass for main's tip`.** `test` or
