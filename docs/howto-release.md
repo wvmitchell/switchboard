@@ -107,8 +107,10 @@ reproduce the tearing itself.
    least three 3-second ticks. Pass: no row blinks out and back.
 3. From a shell inside the sandbox (so `tmux` reaches the sandbox's server, not your real one),
    tap the sidebar's pane for 20 seconds (`tmux pipe-pane -O -t <pane> 'cat > <file>'`, then
-   `tmux pipe-pane -t <pane>`): the spinner should change frame many times, and every frame
-   should be one `\e[?2026h` … `\e[?2026l` batch. Delete the capture afterwards: pane output
+   `tmux pipe-pane -t <pane>`). Pass: the spinner changes frame at least six times (so a
+   still sidebar can't pass), every frame is one `\e[?2026h` … `\e[?2026l` batch, and the
+   median frame writes at most 2 rows (the counting one-liner is under
+   [the sidebar tears or shows a stale row](howto-install-and-upgrade.md#the-sidebar-tears-or-shows-a-stale-row)). Delete the capture afterwards: pane output
    can hold task text and links.
 
 A fail blocks the release.

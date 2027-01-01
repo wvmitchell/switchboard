@@ -371,10 +371,11 @@ minute. Press `C-l` in the sidebar, or switch away and back, to redraw it at onc
 To measure, tap the sidebar's pane for 20 seconds and count the rows each frame writes:
 
 ```sh
-tmux pipe-pane -O -t <pane> 'cat > /tmp/sidebar.out'   # wait 20 s
+out=$(mktemp)                                   # private to you
+tmux pipe-pane -O -t <pane> "cat > $out"       # wait 20 s
 tmux pipe-pane -t <pane>
-ruby -e 'f = File.binread(ARGV[0]).scan(/\e\[\?2026h.*?\e\[\?2026l/m); p f.map { _1.scan(/\e\[\d+;1H/).size }' /tmp/sidebar.out
-rm /tmp/sidebar.out   # pane output can hold task text and links
+ruby -e 'f = File.binread(ARGV[0]).scan(/\e\[\?2026h.*?\e\[\?2026l/m); p f.map { _1.scan(/\e\[\d+;1H/).size }' "$out"
+rm "$out"   # pane output can hold task text and links
 ```
 
 A frame where only a dot moved writes one row; a whole frame writes every row of the pane.
