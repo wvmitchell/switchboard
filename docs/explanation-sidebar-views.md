@@ -502,9 +502,49 @@ closes one too, so a sidebar that died mid-frame can't leave its pane held.
 in the sidebar's files, naming the line and the helper to use, so the next feature that
 draws something can't skip the batch.
 
+### Only the rows that changed are sent
+
+A spinning dot changes one row, yet every frame used to resend the whole pane: about 3 KB,
+eight times a second, over SSH too. Now the tree frame is a map of every screen row to what
+it should show, and `paint_frame` sends only the rows that differ from the frame it last
+painted (`@painted`). A frame with nothing changed sends nothing at all, so an idle tree
+costs no bytes, on screen or in an off-screen warm repaint. The `?` and `p` overlays aren't
+diffed: they're static and rarely open, and they repaint whole (still in one batch).
+
+The risk is a stale `@painted`: if anything else drew on the pane, the diff would trust a
+screen that's no longer there and leave a wrong row up until its content next changed. So
+anything that might have touched the screen drops `@painted`, and the next frame goes out
+whole:
+
+- **Drawing over the tree.** `paint_untracked` drops it on every call, so the overlays,
+  prompts, the `a` menu and the error line all do, and the guard test keeps every such
+  writer on it.
+- **Coming on screen.** `set_visible`, the one place visibility changes, drops it when the
+  pane comes on screen, whichever path noticed (the switch-in poke, the tick's catch-up,
+  a focus report). Every poke on a visible pane drops it too, because a switch away and
+  back between two visibility checks never looks like coming on screen, and because `C-l`,
+  the key people press to redraw, is that same poke.
+- **A resize.** A change of size sends a whole frame. A resize that ends where it began
+  (shrink, then restore) leaves tmux's grid reflowed at the same size, so a `SIGWINCH`
+  trap flags the frame stale and wakes the loop. It keeps its own flag: `@resized` means a
+  pending width change and would save a width.
+- **A failed write.** `@painted` is cleared before a frame is written and set only once the
+  write lands, so a write that fails part-way leaves the next frame whole.
+- **Time.** A whole frame goes out at least every 60 seconds anyway (`FULL_EVERY`), so
+  anything the rest missed heals by itself.
+
+One thing that used to heal at once now waits for that backstop: text written to the pane
+by something outside the sidebar (a Ruby warning, say). Every process the sidebar starts
+sends its output to `/dev/null`, so it's rare, and it's gone within a minute or on the next
+`C-l`.
+
+A frame drawn off screen still becomes the frame you see on arrival: the diff changes how
+many bytes reach tmux's grid, not what the grid holds.
+
 To check what a sidebar actually sends, tap its pane with
 `tmux pipe-pane -O -t <pane> 'cat > <file>'` for a few seconds: each frame should start
-with `\e[?2026h` and end with `\e[?2026l`.
+with `\e[?2026h` and end with `\e[?2026l`, and a frame where only a dot moved should write
+one row.
 
 ## The `?` help overlay
 

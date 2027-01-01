@@ -111,7 +111,7 @@ module Switchboard
     def test_a_failed_write_closes_the_batch_and_raises
       tty = Tty.new(fail_on: 1)
       with_tty(tty) do
-        assert_raises(Errno::EIO) { sidebar.send(:paint_frame, "\e[1;1Hx") }
+        assert_raises(Errno::EIO) { sidebar.send(:paint_frame, { 1 => "\e[1;1Hx" }, [24, 40]) }
       end
       assert_equal Sidebar::SYNC_END, tty.writes.last, "the batch is closed after the failure"
     end
@@ -123,7 +123,7 @@ module Switchboard
       tty = Tty.new
       sb = sidebar
       with_tty(tty) do
-        sb.send(:paint_frame, "a")
+        sb.send(:paint_frame, { 1 => "a" }, [24, 40])
         sb.send(:paint_untracked, "b")
         sb.send(:write_modes, "\e[?25l")
       end
@@ -177,6 +177,173 @@ module Switchboard
       assert_equal 1, tty.writes.size
       assert tty.writes.first.start_with?(Sidebar::SYNC_BEGIN)
       assert tty.writes.first.end_with?(Sidebar::SYNC_END)
+    end
+
+    # --- the line diff ---------------------------------------------------------------------
+
+    def tree = [proj("app"), ws("a"), ws("b"), ws("c")]
+
+    # The screen row a paint drew `text` on (ANSI stripped, trimmed).
+    def row_of(out, text) = segments(out).find { |_, raw| strip_ansi(raw.delete_suffix("\e[K")).strip == text }&.first
+
+    # Value: protects=an unchanged frame (on screen or an off-screen warm) sends nothing;
+    # fails_when=render always writes, or writes an empty batch; why_new=the diff is new;
+    # seam=none; no_claim=tmux forwarding (unit, StringIO stdout)
+    def test_a_second_render_with_nothing_changed_writes_nothing
+      sb = sidebar(nodes: tree, focused: false)
+      refute_empty render_out(sb)
+      assert_equal "", render_out(sb), "no bytes, not even an empty batch"
+      sb.instance_variable_set(:@visible, false) # an off-screen warm render takes the same path
+      assert_equal "", render_out(sb)
+    end
+
+    # Value: protects=only the rows that changed go out; fails_when=the diff compares the wrong
+    # key or resends the frame; why_new=the diff is new; seam=none; no_claim=none beyond protects
+    def test_one_changed_row_rewrites_only_that_row
+      sb = sidebar(nodes: tree, focused: false)
+      a_row = row_of(render_out(sb), "a")
+      sb.instance_variable_set(:@agents, { rows_of(sb)[1].path => :done })
+      assert_equal [a_row], segments(render_out(sb)).map(&:first), "just the a row"
+    end
+
+    # Value: protects=a shrink clears exactly the rows that lost content; fails_when=leftover
+    # rows keep old text under a diff; why_new=the old frame cleared with one \e[0J; seam=none;
+    # no_claim=none beyond protects
+    def test_a_shrink_clears_exactly_the_rows_that_lost_content
+      sb = sidebar(nodes: tree, focused: false)
+      p_row = row_of(render_out(sb), "▾ app")
+      sb.instance_variable_set(:@collapsed, Set["app"])
+      sb.send(:recompute_rows)
+      segs = segments(render_out(sb)).to_h
+      assert_includes strip_ansi(segs[p_row]), "app", "the project row redraws folded"
+      (1..3).each { |i| assert_equal "\e[K", segs[p_row + i], "the row that held ws #{i} is cleared" }
+      assert_empty segs.keys - [p_row, p_row + 1, p_row + 2, p_row + 3, 12], "nothing else changed but maybe the footer"
+    end
+
+    # Value: protects=a new size, a resize flagged by SIGWINCH, and the 60 s backstop each send a
+    # whole frame; fails_when=any of the three stops forcing one; why_new=the diff is new; seam=a
+    # stubbed clock; no_claim=tmux reflow itself
+    def test_size_changes_resizes_and_the_backstop_repaint_whole
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      assert_equal (1..14).to_a, segments(render_out(sb, rows: 14)).map(&:first), "a new size"
+      render_out(sb, rows: 14)
+      sb.instance_variable_set(:@paint_stale, true)
+      assert_equal (1..14).to_a, segments(render_out(sb, rows: 14)).map(&:first), "a resize at the same size"
+      assert_equal "", render_out(sb, rows: 14), "and the flag is spent"
+      sb.instance_variable_set(:@last_full_paint, sb.send(:monotonic) - Sidebar::FULL_EVERY - 1)
+      assert_equal (1..14).to_a, segments(render_out(sb, rows: 14)).map(&:first), "the backstop"
+    end
+
+    # Value: protects=anything drawn over the tree makes the next tree frame whole; fails_when=an
+    # overlay, prompt or error line leaves the diff trusting a screen it drew over; why_new=the
+    # diff is new; seam=none; no_claim=none beyond protects
+    def test_drawing_over_the_tree_makes_the_next_frame_whole
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      capture_stdout { sb.send(:paint_untracked, "\e[12;1Hsomething") }
+      assert_equal (1..12).to_a, segments(render_out(sb)).map(&:first)
+    end
+
+    # Value: protects=a write that landed part-way can't hide behind an empty diff; fails_when=the
+    # painted frame is kept after a failed write; why_new=the failure path is new; seam=none (a fake
+    # $stdout); no_claim=real pty timing
+    def test_a_failed_write_makes_the_next_frame_whole
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      sb.instance_variable_set(:@agents, { rows_of(sb)[1].path => :done })
+      with_tty(Tty.new(fail_on: 1)) do
+        stub_method(sb, :winsize, ->(*) { [12, 40] }) { assert_raises(Errno::EIO) { sb.send(:render) } }
+      end
+      sb.instance_variable_set(:@agents, {})
+      assert_equal (1..12).to_a, segments(render_out(sb)).map(&:first), "back to the original, sent whole"
+    end
+
+    # Value: protects=pulsing and click hit tests still see what is on screen when nothing was
+    # written; fails_when=the empty-diff return moves above the bookkeeping; why_new=the early
+    # return is new; seam=none; no_claim=none beyond protects
+    def test_an_empty_diff_still_records_what_is_on_screen
+      sb = sidebar(nodes: tree, focused: true, cursor: 1)
+      render_out(sb)
+      top = sb.instance_variable_get(:@painted_top)
+      %i[@visible_rows @painted_top @painted_bar].each { |v| sb.instance_variable_set(v, nil) }
+      assert_equal "", render_out(sb)
+      refute_nil sb.instance_variable_get(:@visible_rows)
+      assert_equal top, sb.instance_variable_get(:@painted_top)
+      refute_nil sb.instance_variable_get(:@painted_bar)
+    end
+
+    # Value: protects=every way onto the screen repaints whole: set_visible's edge (tick's
+    # catch-up, focus_in) and any visible poke, coalesced or with @visible never going false (a
+    # quick switch back, C-l); fails_when=a path is missed and stale rows survive a switch-in;
+    # why_new=the diff is new; seam=Tmux.visible? stubbed; no_claim=tmux hooks (smoke)
+    def test_every_way_onto_the_screen_repaints_whole
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      sb.send(:set_visible, false)
+      sb.send(:set_visible, true)
+      assert_equal (1..12).to_a, segments(render_out(sb)).map(&:first), "set_visible's off-to-on edge"
+
+      render_out(sb)
+      sb.instance_variable_set(:@visible, true)
+      stub_method(Tmux, :visible?, ->(*) { true }) do
+        stub_method(sb, :reload_due?, -> { false }) do
+          stub_method(sb, :locate, -> {}) do
+            stub_method(sb, :republish_tank, -> {}) { sb.send(:reload_and_refresh) }
+          end
+        end
+      end
+      assert_equal (1..12).to_a, segments(render_out(sb)).map(&:first), "a coalesced poke while already visible"
+    end
+
+    # Value: protects=a resize flags the frame without touching the width logic, wakes the loop,
+    # and the trap is installed once and put back; fails_when=it reuses @resized (commits a width),
+    # installs twice, or leaks on teardown; why_new=the trap is new; seam=none (a real WINCH to
+    # self); no_claim=none beyond protects
+    def test_the_resize_trap_flags_a_repaint_and_is_installed_once
+      sb = sidebar
+      calls = 0
+      prev = trap("WINCH") { calls += 1 }
+      reloader = sb.instance_variable_get(:@reloader)
+      reloader.install_reload_trap
+      sb.send(:install_resize_trap)
+      sb.send(:install_resize_trap) # a second install is a no-op
+      Process.kill("WINCH", Process.pid)
+      sleep 0.05
+      assert sb.instance_variable_get(:@paint_stale)
+      refute sb.instance_variable_get(:@resized), "no width change pending"
+      assert_equal 1, calls, "the previous handler ran once"
+      assert IO.select([reloader.wake_r], nil, nil, 0), "the loop is woken"
+      sb.send(:restore_resize_trap)
+      Process.kill("WINCH", Process.pid)
+      sleep 0.05
+      assert_equal 2, calls, "teardown put the previous handler back"
+    ensure
+      reloader&.restore_reload_trap
+      trap("WINCH", prev || "DEFAULT")
+    end
+
+    # Value: protects=no tree frame is drawn while a prompt is open (resets rely on it);
+    # fails_when=a C-l poke mid-prompt renders over the prompt; why_new=the invariant was
+    # implicit; seam=scripted reads; no_claim=none beyond protects
+    def test_a_poke_during_a_prompt_does_not_render
+      sb = sidebar(nodes: tree)
+      rendered = false
+      stub_method(sb, :render, -> { rendered = true }) do
+        with_reads(sb, "\f", "\e") { sb.send(:prompt_line, "name") }
+      end
+      refute rendered
+    end
+
+    # Value: protects=the resume payload (a cross-version contract) never carries paint state: a
+    # new image never knows the screen; fails_when=someone adds @painted to the payload;
+    # why_new=paint state is new; seam=none; no_claim=none beyond protects
+    def test_the_resume_payload_carries_no_paint_state
+      sb = sidebar(nodes: tree, focused: false)
+      render_out(sb)
+      sb.instance_variable_set(:@paint_stale, true)
+      keys = JSON.parse(sb.send(:resume_payload)).keys
+      assert_equal %w[announce answered cursor hook_states notify offset v], keys.sort
     end
   end
 end

@@ -7,7 +7,8 @@ module Switchboard
   # The sidebar's frames against a REAL tmux server, with a real, animating sidebar.
   #
   # What it proves, from the pane's own bytes (pipe-pane): every row the sidebar draws sits
-  # inside a sync-output batch, and every row is written before the rest of it is erased.
+  # inside a sync-output batch, every row is written before the rest of it is erased, and
+  # after the first frame only the rows that changed are sent (a median of at most 2).
   # Those two are the fix for the tearing seen over SSH, where tmux forwarded a repaint in
   # pieces and the gaps between an erase and its text showed.
   #
@@ -60,6 +61,7 @@ module Switchboard
 
       assert_rows_inside_batches(pane_out)
       assert_written_before_erased(pane_out)
+      assert_only_changed_rows_sent(pane_out)
 
       branch = sync_branch?(pane) ? "sync" : "fallback"
       warn "[sync-output smoke] branch=#{branch} #{tmux_version}"
@@ -106,6 +108,14 @@ module Switchboard
       rows = pane_out.scan(/\e\[(\d+);1H((?:(?!\e\[\d+;\d+H).)*)/m)
       bad = rows.find { |_, raw| raw.start_with?("\e[K") && raw.delete_suffix("\e[?2026l") != "\e[K" }
       assert_nil bad, "row #{bad&.first} was erased before it was drawn: #{diag('', pane_out)}"
+    end
+
+    # The line diff: after the first frame, a blink frame sends the row that changed, not the
+    # whole pane (a 3 s scan can touch a few more rows on one frame, hence the median).
+    def assert_only_changed_rows_sent(pane_out)
+      counts = pane_out.scan(BATCH).drop(1).map { |b| b.scan(/\e\[\d+;1H/).size }
+      median = counts.sort[counts.size / 2]
+      assert_operator median.to_i, :<=, 2, "rows per frame #{counts.inspect}: #{diag("", pane_out)}"
     end
 
     # The client stream: no text reaches the client outside a batch (modes and cursor

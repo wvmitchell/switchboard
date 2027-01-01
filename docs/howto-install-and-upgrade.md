@@ -347,6 +347,40 @@ switchboard doctor
 
 ## Troubleshooting
 
+### The sidebar tears or shows a stale row
+
+Rows blinking out and back, mostly over SSH, is tearing: a frame reaching your terminal in
+pieces. The sidebar sends each frame as one sync-output batch, which a terminal shows
+whole only if both tmux and the terminal support it. To see which you have:
+
+```sh
+switchboard version
+switchboard doctor
+tmux -V
+tmux list-clients -F '#{client_tty} #{client_termfeatures}'
+```
+
+tmux 3.8 honours sync output per pane, and `sync` in your client's features means your
+terminal does. Without both you get the rest of the fix (only changed rows are sent, and
+each row is written before the rest of it is erased), so tearing is rarer but can still
+happen on a big repaint.
+
+A row that looks stale (a dot or name that should have changed) should fix itself within a
+minute. Press `C-l` in the sidebar, or switch away and back, to redraw it at once.
+
+To measure, tap the sidebar's pane for 20 seconds and count the rows each frame writes:
+
+```sh
+tmux pipe-pane -O -t <pane> 'cat > /tmp/sidebar.out'   # wait 20 s
+tmux pipe-pane -t <pane>
+ruby -e 'f = File.binread(ARGV[0]).scan(/\e\[\?2026h.*?\e\[\?2026l/m); p f.map { _1.scan(/\e\[\d+;1H/).size }' /tmp/sidebar.out
+rm /tmp/sidebar.out   # pane output can hold task text and links
+```
+
+A frame where only a dot moved writes one row; a whole frame writes every row of the pane.
+
+### Other problems
+
 - **After going back to an older release, clicks in the sidebar type stray text or close
   menus.** The older sidebar inherited the newer one's mouse reporting. Press your toggle
   key (`prefix-s` by default) twice: the sidebar restarts on the installed code without it.

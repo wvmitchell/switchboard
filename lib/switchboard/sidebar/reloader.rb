@@ -59,6 +59,13 @@ module Switchboard
         nil
       end
 
+      # Wake the loop through the same pipe (the resize trap uses it too).
+      def wake
+        @wake_w&.write_nonblock(".", exception: false)
+      rescue IOError
+        nil
+      end
+
       def drain_wake
         loop { @wake_r.read_nonblock(64) }
       rescue IO::WaitReadable, EOFError, IOError

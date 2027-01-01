@@ -312,6 +312,7 @@ module Switchboard
     # path) and in reload_and_refresh (the poke path), each of which already knows
     # whether it has reloaded — so set_visible never reloads and can't double-fire.
     def set_visible(on)
+      @painted = nil if on && !@visible # coming on screen, by any path: the next frame goes out whole
       @visible = on
     end
 
@@ -863,6 +864,9 @@ module Switchboard
       set_visible(Tmux.visible?(ENV["TMUX_PANE"]))
       end_search_if_hidden
       return locate unless @visible    # hidden background poke: badges are cached, nothing to paint
+      # Every visible poke repaints whole: a switch away and back between visibility samples
+      # never shows set_visible's edge, and C-l, the key people press to repaint, is this poke.
+      @painted = nil
       unless reload_due? # coalesce a rapid switch storm into one heavy reload
         @reloader.silence_pending_reload
         republish_tank # the tank wakes on the last clean scan instead of waiting for the next
@@ -908,18 +912,48 @@ module Switchboard
       # an image that died (or exec'd) mid-frame may have left a batch open.
       write_modes("#{SYNC_END}\e[?25l\e[?1004h\e[?2004h") # hide cursor, request focus events, bracket pastes
       sync_mouse
+      install_resize_trap
       # Clear — unless a code reload exec'd us in place: the old image's frame stays up
       # until ours overwrites it, so the swap shows no blank frame (#48).
       paint_untracked("\e[2J") unless @reloader.resume
     end
 
     def teardown
+      restore_resize_trap
       @reloader.restore_reload_trap
       $stdin.cooked!
       write_modes(SYNC_END) # never leave a shell behind a held batch
       write_modes(Mouse::MOUSE_OFF) unless @mouse == false
       write_modes("\e[?2004l\e[?1004l\e[?25h") # stop bracketing pastes and focus events, show cursor
     rescue StandardError
+      nil
+    end
+
+    # A resize can leave the pane's grid reflowed even when the size ends where it began
+    # (shrink, then restore), which the size compare in paint_frame can't see; flag the
+    # painted frame stale and wake the loop so it repaints at once. Installed once per
+    # process, apart from the reload trap (a failed exec installs that one again), with its
+    # own flag: @resized means a pending width change and commits a width.
+    def install_resize_trap
+      return if @resize_trap_installed
+
+      reloader = @reloader
+      @prev_resize_trap = trap("WINCH") do
+        @paint_stale = true
+        reloader.wake
+        @prev_resize_trap.call if @prev_resize_trap.respond_to?(:call)
+      end
+      @resize_trap_installed = true
+    rescue ArgumentError, SystemCallError
+      nil
+    end
+
+    def restore_resize_trap
+      return unless @resize_trap_installed
+
+      trap("WINCH", @prev_resize_trap || "DEFAULT")
+      @resize_trap_installed = false
+    rescue ArgumentError, SystemCallError
       nil
     end
 

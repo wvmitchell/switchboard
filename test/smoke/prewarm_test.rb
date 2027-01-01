@@ -35,5 +35,31 @@ module Switchboard
       # ...and we never left the workspace — the buffer went fresh with NO switch-in.
       assert_equal sess, client_session, "the dot appeared without ever switching back to HOME"
     end
+
+    # The warm frame IS the arrival frame, with the line diff in place: what the hidden sidebar
+    # last wrote into its grid is exactly what the client sees on switching back. The sidebar
+    # is frozen (SIGSTOP) across the switch, so the switch's own C-l repaint can't run and
+    # mask a stale grid; a steady ● keeps the frame from legitimately changing meanwhile.
+    def test_the_warmed_grid_is_what_a_switch_back_shows
+      sess = create_workspace(enter: true)
+      home_pane = sidebar_pane_ids(HOME).first or flunk "home keeps its sidebar"
+      wt = File.realpath(worktree_path(sess.sub(%r{\Asb/proj/}, "")))
+      FileUtils.mkdir_p(AgentState.state_dir)
+      File.write(File.join(AgentState.state_dir, "smoke"), "done\t#{wt}\t#{Time.now.to_i}\n")
+      wait_until("the off-screen home sidebar warms in the ● done dot", timeout: 60, interval: 0.5) do
+        capture(home_pane).include?("●")
+      end
+
+      pid = tmux("display-message", "-p", "-t", home_pane, fmt("pane_pid")).strip.to_i
+      warmed = capture(home_pane)
+      Process.kill("STOP", pid)
+      begin
+        switch_client(HOME)
+        assert_equal warmed, capture(home_pane), "the switch-in shows exactly the warmed grid"
+      ensure
+        Process.kill("CONT", pid)
+      end
+      wait_until("the resumed sidebar keeps drawing", timeout: 10) { capture(home_pane).include?("Switchboard") }
+    end
   end
 end

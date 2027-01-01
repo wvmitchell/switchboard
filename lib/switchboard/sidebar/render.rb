@@ -111,6 +111,7 @@ module Switchboard
       SYNC_BEGIN = "\e[?2026h"
       SYNC_END   = "\e[?2026l"
       CSI = /\e\[[0-9;?]*[ -\/]*[@-~]/ # a control sequence: no width on screen
+      FULL_EVERY = 60 # seconds between whole repaints, which heal anything drawn behind the painted frame's back
 
       private
 
@@ -124,12 +125,35 @@ module Switchboard
       # holds this). Glyphs go out as one sync-output batch, flushed, so a frame is on the
       # pty before we count it drawn; a write that fails part-way closes the batch it may have
       # opened before re-raising, so the pane can't stay held.
-      def paint_frame(out) = paint_glyphs(out)
+      #
+      # The tree frame is diffed: `frame` maps every screen row to what it should show
+      # (written or blanked), and only rows that differ from the last painted frame go out;
+      # none differing writes nothing at all. A whole frame goes out when nothing is painted
+      # yet (start, or a reset: anything else drew on the pane), the size changed, a resize
+      # flagged the grid stale, or FULL_EVERY passed. @painted is cleared before the write
+      # and set only once it lands, so a write that fails part-way leaves the next frame whole.
+      def paint_frame(frame, size)
+        stale = @paint_stale
+        @paint_stale = false # read and cleared first: a resize landing mid-render flags the next frame
+        full = stale || @painted.nil? || @painted[:size] != size || elapsed?(@last_full_paint, FULL_EVERY)
+        rows = full ? frame : frame.reject { |row, seg| @painted[:frame][row] == seg }
+        return if rows.empty?
+
+        @painted = nil
+        paint_glyphs(rows.sort.map(&:last).join)
+        @painted = { size: size, frame: frame }
+        @last_full_paint = monotonic if full
+      end
 
       # Anything drawn outside the tree frame: overlays, prompts, menus, the error line.
       # `tail_modes` (a caret move, showing the cursor) lands after the last glyph and
-      # before SYNC_END, so the caret shows where the batch leaves it.
-      def paint_untracked(glyphs, tail_modes = "") = paint_glyphs("#{glyphs}#{tail_modes}")
+      # before SYNC_END, so the caret shows where the batch leaves it. It draws over the
+      # tree, so the next tree frame goes out whole.
+      def paint_untracked(glyphs, tail_modes = "")
+        @painted = nil
+        @last_full_paint = monotonic
+        paint_glyphs("#{glyphs}#{tail_modes}")
+      end
 
       # Terminal modes only (cursor, focus, paste, mouse): no glyphs, so no batch.
       def write_modes(seq)
@@ -162,8 +186,10 @@ module Switchboard
       # erase the footer too, and on a client without sync output it shows blank until
       # the footer is written again.
       def clear_rows(from, to)
-        (from..to).map { |r| "\e[#{r};1H\e[K" }.join
+        (from..to).map { |r| clear_row(r) }.join
       end
+
+      def clear_row(row) = "\e[#{row};1H\e[K"
 
       # A SINGLE line: the context-sensitive nav verb + the `? help` gateway. The
       # action keys (a/n/o/O/r/d/e/R/H/q) used to be crammed into two more lines ONLY
@@ -337,22 +363,22 @@ module Switchboard
         @painted_top = top      # rows sit on lines top+1.. (a click's hit test)
         @painted_bar = (row_key(current) if @focused && current) # a click here opens it
         adds_w, dels_w, pr_w = column_widths(@rows) # fixed columns, measured once (#118)
-        out = +""
+        frame = {}
         head.each_with_index do |text, i|
-          out << paint_row(i + 1, text, cols) # header lines carry (and reset) their own ANSI
+          frame[i + 1] = paint_row(i + 1, text, cols) # header lines carry (and reset) their own ANSI
         end
         visible.each_with_index do |node, i|
           active = @offset + i == @cursor
-          out << paint_row(top + i + 1, line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w), cols)
+          frame[top + i + 1] = paint_row(top + i + 1, line(node, active, cols, adds_w: adds_w, dels_w: dels_w, pr_w: pr_w), cols)
         end
         # Blank rows left over from a previous, longer state (e.g. after a collapse),
         # then draw the footer hints on the bottom rows.
         foot_top = rows - foot.size + 1
-        out << clear_rows(top + visible.size + 1, foot_top - 1)
+        (top + visible.size + 1...foot_top).each { |r| frame[r] = clear_row(r) }
         foot.each_with_index do |text, i|
-          out << paint_row(foot_top + i, "\e[2m#{trunc(text, cols)}", cols)
+          frame[foot_top + i] = paint_row(foot_top + i, "\e[2m#{trunc(text, cols)}", cols)
         end
-        paint_frame(out)
+        paint_frame(frame, [rows, cols])
       end
 
       # The ? help overlay (issue #62). Paints one page of the key map the same way as
